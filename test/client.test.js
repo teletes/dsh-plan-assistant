@@ -482,3 +482,31 @@ test('the pinned group, calendar, tags, import, and notes rendering are wired', 
   assert.match(source, /weekStats/)
   assert.match(source, /dsh-plan-stats/)
 })
+
+test('the 4.5 layout, quadrant-board, and inbox keys exist in both dictionaries', () => {
+  const { dict } = captureLocale()
+  const required = [
+    'layout.label', 'layout.timeline', 'layout.quadrant', 'kbd.layout',
+    'quad.unsorted', 'quad.unsorted.hint', 'quad.count', 'quad.empty', 'quad.drop.hint',
+    'quad.hint.q1', 'quad.hint.q2', 'quad.hint.q3', 'quad.hint.q4',
+  ]
+  for (const key of required) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+})
+
+test('the Today layout toggle and quadrant board are wired', () => {
+  assert.match(source, /todayLayout/)
+  assert.match(source, /switchLayout/)
+  assert.match(source, /'dsh.plan-assistant\.layout'/)
+  assert.match(source, /dsh-plan-viewtoggle/)
+  assert.match(source, /dsh-plan-matrix/)
+  assert.match(source, /dsh-plan-axis-x/)
+  assert.match(source, /dsh-plan-axis-y/)
+  assert.match(source, /dsh-plan-inbox/)
+  assert.match(source, /dsh-plan-quad-over/)
+  assert.match(source, /quadDropOn/)
+  assert.match(source, /renderQuadRow/)
+  assert.match(source, /quadBuckets/)
+})

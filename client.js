@@ -243,6 +243,19 @@ window.__ModuleLoader__.load({
       'import.submit': 'Import',
       'import.empty': 'Nothing to import yet.',
       'import.done': 'Imported {plans} plan(s) and {todos} todo(s).',
+      'layout.label': 'Layout',
+      'layout.timeline': 'Timeline',
+      'layout.quadrant': 'Quadrants',
+      'kbd.layout': 'Toggle timeline / quadrants',
+      'quad.unsorted': 'Unsorted',
+      'quad.unsorted.hint': 'Drag onto a quadrant below to set its priority',
+      'quad.count': '{count} item(s)',
+      'quad.empty': 'Drop here, or use the row matrix icon',
+      'quad.drop.hint': 'Drop to set this quadrant',
+      'quad.hint.q1': 'Do first',
+      'quad.hint.q2': 'Schedule',
+      'quad.hint.q3': 'Minimize',
+      'quad.hint.q4': 'Consider dropping',
     };
 
     const zh = {
@@ -434,6 +447,19 @@ window.__ModuleLoader__.load({
       'import.submit': '导入',
       'import.empty': '还没有可导入的内容。',
       'import.done': '已导入 {plans} 个计划、{todos} 条待办。',
+      'layout.label': '布局',
+      'layout.timeline': '时间轴',
+      'layout.quadrant': '四象限',
+      'kbd.layout': '切换时间轴 / 四象限',
+      'quad.unsorted': '未分类',
+      'quad.unsorted.hint': '拖到下方象限即设置优先级',
+      'quad.count': '{count} 项',
+      'quad.empty': '拖到这里，或点行内矩阵图标',
+      'quad.drop.hint': '拖到该象限',
+      'quad.hint.q1': '先做',
+      'quad.hint.q2': '安排时间',
+      'quad.hint.q3': '减少干扰',
+      'quad.hint.q4': '考虑放弃',
     };
 
     /** Tab values in toolbar order. */
@@ -445,6 +471,7 @@ window.__ModuleLoader__.load({
       ['N', 'kbd.new'],
       ['/', 'kbd.search'],
       ['1 2 3 4', 'kbd.tabs'],
+      ['V', 'kbd.layout'],
       ['↑ ↓ j k', 'kbd.move'],
       ['Space', 'kbd.toggle'],
       ['E', 'kbd.edit'],
@@ -1197,6 +1224,19 @@ window.__ModuleLoader__.load({
       },
         h('path', { d: 'M9.5 2.5 13.5 6.5 10 8l-2.5 4.5-1-1L5 8.5l-2.5-1L7 5z' }),
         h('path', { d: 'm5 11-2.5 2.5' }),
+      );
+    }
+
+    /** Small timeline glyph for the Today layout toggle. */
+    function TimelineGlyph() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.5,
+        strokeLinecap: 'round',
+      },
+        h('path', { d: 'M8 2v12' }),
+        h('circle', { cx: 8, cy: 5.5, r: 2 }),
+        h('circle', { cx: 8, cy: 11, r: 2 }),
       );
     }
 
@@ -3877,6 +3917,177 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   box-shadow: 0 8px 28px color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
 }
+.dsh-plan-viewtoggle {
+  flex: none;
+  display: flex;
+  align-self: center;
+  padding: 2px;
+  gap: 2px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+}
+.dsh-plan-vt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dsh-plan-vt svg { display: block; }
+@media (hover: hover) {
+  .dsh-plan-vt:hover { color: var(--dsw-alias-label-primary); }
+}
+.dsh-plan-vt.on {
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+.dsh-plan-vt:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-inbox {
+  margin-top: 12px;
+  padding: 10px 12px 10px;
+  border: 1.5px dashed color-mix(in srgb, var(--dsw-alias-label-primary) 28%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, transparent);
+}
+.dsh-plan-inbox-over {
+  border-color: var(--dsw-alias-brand-primary);
+  border-style: solid;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, transparent);
+}
+.dsh-plan-inbox-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 2px 6px;
+}
+.dsh-plan-inbox-name { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dsh-plan-inbox-hint { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.dsh-plan-inbox-count { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dsh-plan-inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dsh-plan-matrix {
+  display: grid;
+  grid-template-columns: 24px 1fr 1fr;
+  grid-template-rows: 22px auto auto;
+  gap: 6px;
+  margin-top: 10px;
+}
+.dsh-plan-axis-x {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.dsh-plan-axis-y {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+.dsh-plan-quad {
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  overflow: hidden;
+  transition: border-color 0.12s, background 0.12s;
+}
+.dsh-plan-quad-over {
+  border-color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, transparent);
+}
+.dsh-plan-quad-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+}
+.dsh-plan-quad-dot { flex: none; width: 8px; height: 8px; border-radius: 3px; }
+.dsh-plan-quad-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; }
+.dsh-plan-quad-hint { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.dsh-plan-quad-count { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dsh-plan-quad-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px 6px;
+  margin: 0;
+  list-style: none;
+}
+.dsh-plan-quad-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 8px;
+  padding: 6px 6px;
+  border-radius: 10px;
+}
+@media (hover: hover) {
+  .dsh-plan-quad-row:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+}
+.dsh-plan-quad-time {
+  flex: none;
+  margin-top: 3px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dsh-plan-quad-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+.dsh-plan-quad-q1 { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); }
+.dsh-plan-quad-q1 .dsh-plan-quad-dot { background: var(--dsw-alias-state-error-primary); }
+.dsh-plan-quad-q1 .dsh-plan-quad-name { color: var(--dsw-alias-state-error-primary); }
+.dsh-plan-quad-q1.dsh-plan-quad-over {
+  border-color: var(--dsw-alias-state-error-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 6%, transparent);
+}
+.dsh-plan-quad-q2 { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 32%, transparent); }
+.dsh-plan-quad-q2 .dsh-plan-quad-dot { background: var(--dsw-alias-brand-primary); }
+.dsh-plan-quad-q2 .dsh-plan-quad-name { color: var(--dsw-alias-brand-primary); }
+.dsh-plan-quad-q3 .dsh-plan-quad-dot { background: var(--dsw-alias-label-secondary); }
+.dsh-plan-quad-q4 .dsh-plan-quad-dot { background: color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent); }
+.dsh-plan-quad-q4 .dsh-plan-quad-name { color: var(--dsw-alias-label-secondary); }
 .dsh-plan-empty {
   padding: 32px 8px;
   color: var(--dsw-alias-label-secondary);
@@ -3966,6 +4177,17 @@ window.__ModuleLoader__.load({
       const [importOpen, setImportOpen] = React.useState(false);
       // The per-row quadrant picker: the todo id plus the fixed anchor point.
       const [prioPick, setPrioPick] = React.useState(null);
+      // The Today tab's layout: 'timeline' or 'quadrant', remembered per browser.
+      const [todayLayout, setTodayLayout] = React.useState(() => {
+        try {
+          return window.localStorage.getItem('dsh.plan-assistant.layout') === 'quadrant' ? 'quadrant' : 'timeline';
+        } catch (_error) {
+          return 'timeline';
+        }
+      });
+      // The quadrant board's drag: the dragged todo id and the hovered target.
+      const quadDragRef = React.useRef(null);
+      const [quadDragOver, setQuadDragOver] = React.useState(null);
       const revRef = React.useRef(0);
       const migratedRef = React.useRef(false);
 
@@ -4438,6 +4660,30 @@ window.__ModuleLoader__.load({
             return next;
           }),
         );
+      };
+
+      /** Switch the Today tab between the timeline and quadrant layouts. */
+      const switchLayout = (next) => {
+        setTodayLayout(next);
+        try { window.localStorage.setItem('dsh.plan-assistant.layout', next); } catch (_error) {
+          // A blocked store keeps the choice for this session only.
+        }
+      };
+
+      /**
+       * Drop one dragged quad row onto a quadrant (or the unsorted inbox):
+       * the target becomes the todo's quadrant — the drag is the triage.
+       */
+      const quadDropOn = (target) => {
+        const draggedId = quadDragRef.current;
+        quadDragRef.current = null;
+        setQuadDragOver(null);
+        if (draggedId === null) return;
+        const dragged = todos.find((todo) => todo.id === draggedId);
+        if (dragged === undefined) return;
+        const nextPriority = target === 'unsorted' ? undefined : target;
+        if (dragged.priority === nextPriority) return;
+        setTodoPriority(dragged, nextPriority);
       };
 
       /** Drop one pinned row before another: the midpoint of the neighbors' order keys. */
@@ -4954,6 +5200,11 @@ window.__ModuleLoader__.load({
         if (key === '2') { event.preventDefault(); setTab('calendar'); return; }
         if (key === '3') { event.preventDefault(); setTab('plans'); return; }
         if (key === '4') { event.preventDefault(); setTab('all'); return; }
+        if (key === 'v' || key === 'V') {
+          event.preventDefault();
+          if (tab === 'today') switchLayout(todayLayout === 'timeline' ? 'quadrant' : 'timeline');
+          return;
+        }
         if (key === 'ArrowDown' || key === 'j') { event.preventDefault(); moveKbd(1); return; }
         if (key === 'ArrowUp' || key === 'k') { event.preventDefault(); moveKbd(-1); return; }
         if (key === 'a' || key === 'A') { event.preventDefault(); selectAllVisible(); return; }
@@ -5709,6 +5960,22 @@ window.__ModuleLoader__.load({
           'aria-label': t('week.next'),
           onClick: () => { shiftViewDay(7); },
         }, '›'),
+        h('div', { className: 'dsh-plan-viewtoggle', role: 'group', 'aria-label': t('layout.label') },
+          h('button', {
+            type: 'button',
+            className: 'dsh-plan-vt' + (todayLayout === 'timeline' ? ' on' : ''),
+            'aria-pressed': todayLayout === 'timeline',
+            title: t('layout.timeline'),
+            onClick: () => { switchLayout('timeline'); },
+          }, h(TimelineGlyph), t('layout.timeline')),
+          h('button', {
+            type: 'button',
+            className: 'dsh-plan-vt' + (todayLayout === 'quadrant' ? ' on' : ''),
+            'aria-pressed': todayLayout === 'quadrant',
+            title: t('layout.quadrant'),
+            onClick: () => { switchLayout('quadrant'); },
+          }, h(QuadrantGlyph, { active: undefined }), t('layout.quadrant')),
+        ),
         !viewingToday ? h('button', {
           type: 'button',
           className: 'dsh-plan-clear',
@@ -5735,6 +6002,135 @@ window.__ModuleLoader__.load({
       } else {
         for (const item of dayOpen) timelineRows.push(renderTimelineRow(item));
       }
+
+      // ── The quadrant layout: the day's open todos triaged by matrix ──
+
+      /** One compact time label for a quad row (same-day span, or a clock). */
+      const quadTimeOf = (item) => {
+        const clockOf = (ms) => pad2(new Date(ms).getHours()) + ':' + pad2(new Date(ms).getMinutes());
+        if (item.start !== undefined && item.due !== undefined
+          && startOfDay(item.start) === startOfDay(item.due)) return clockOf(item.start) + '–' + clockOf(item.due);
+        if (item.start !== undefined && item.due === undefined) return clockOf(item.start) + ' →';
+        if (item.start !== undefined) return clockOf(item.start);
+        if (item.due !== undefined) return clockOf(item.due);
+        return '';
+      };
+      // The day's open todos by quadrant; unprioritized ones wait in the inbox.
+      const quadBuckets = { q1: [], q2: [], q3: [], q4: [], unsorted: [] };
+      for (const item of dayOpen) {
+        if (item.priority !== undefined && PRIORITY_RANK[item.priority] !== undefined) quadBuckets[item.priority].push(item);
+        else quadBuckets.unsorted.push(item);
+      }
+      /** One compact quadrant-board row: draggable, time as a chip. */
+      const renderQuadRow = (item) => {
+        const isOverdue = !item.done && item.due !== undefined && item.due < now;
+        const inProgress = !item.done && item.start !== undefined && item.start <= now
+          && (item.due === undefined || item.due > now);
+        const statusText = isOverdue ? t('status.overdue')
+          : inProgress ? t('status.now')
+            : (item.id === nextUpId ? t('status.next') : null);
+        const statusClass = isOverdue ? 'dsh-plan-status dsh-plan-status-danger'
+          : inProgress ? 'dsh-plan-status'
+            : (item.id === nextUpId ? 'dsh-plan-status dsh-plan-status-next' : null);
+        const time = quadTimeOf(item);
+        const shortTitle = item.text.length > 80 ? item.text.slice(0, 80) + '…' : item.text;
+        return h('li', {
+          key: item.id,
+          className: 'dsh-plan-quad-row'
+            + (selection.has(item.id) ? ' dsh-plan-row-sel' : '')
+            + (kbdId === item.id ? ' dsh-plan-kbd-focus' : ''),
+          draggable: true,
+          'data-kbd-id': item.id,
+          onDragStart: (event) => {
+            quadDragRef.current = item.id;
+            if (event.dataTransfer !== null) {
+              event.dataTransfer.effectAllowed = 'move';
+              try { event.dataTransfer.setData('text/plain', item.id); } catch (_error) { /* older engines */ }
+            }
+          },
+          onDragEnd: () => { quadDragRef.current = null; setQuadDragOver(null); },
+        },
+          renderSelectToggle(item),
+          h('input', {
+            type: 'checkbox',
+            className: 'dsh-plan-check',
+            checked: item.done,
+            'aria-label': shortTitle,
+            onChange: () => { toggle(item.id); },
+          }),
+          h('div', { className: 'dsh-plan-main-col' },
+            renderTextOrEditor(item),
+            renderNotesLine(item),
+          ),
+          statusClass !== null ? h('span', { className: statusClass }, statusText) : null,
+          item.repeat !== undefined ? h('span', {
+            className: 'dsh-plan-repeat',
+            title: (repeatText(item.repeat, t) || '') + ' · ' + t('repeat.hint'),
+            'aria-label': t('repeat.badge'),
+          }, '↻') : null,
+          time !== '' ? h('span', { className: 'dsh-plan-quad-time' }, time) : null,
+          h('span', { className: 'dsh-plan-acts' },
+            renderPriorityToggle(item),
+            renderPinToggle(item),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-remove',
+              'aria-label': t('remove', { title: shortTitle }),
+              title: t('remove', { title: item.text }),
+              onClick: () => { remove(item.id); },
+            }, h(RemoveGlyph)),
+          ),
+        );
+      };
+      /** One matrix cell: a quadrant panel that doubles as a drop zone. */
+      const renderQuadCell = (quadrant) => {
+        const items = quadBuckets[quadrant];
+        return h('section', {
+          className: 'dsh-plan-quad dsh-plan-quad-' + quadrant
+            + (quadDragOver === quadrant ? ' dsh-plan-quad-over' : ''),
+          'aria-label': t('priority.' + quadrant),
+          onDragOver: (event) => { event.preventDefault(); setQuadDragOver(quadrant); },
+          onDragLeave: () => { setQuadDragOver((prev) => (prev === quadrant ? null : prev)); },
+          onDrop: (event) => { event.preventDefault(); quadDropOn(quadrant); },
+        },
+          h('div', { className: 'dsh-plan-quad-head' },
+            h('span', { className: 'dsh-plan-quad-dot' }),
+            h('span', { className: 'dsh-plan-quad-name' }, t('priority.' + quadrant)),
+            h('span', { className: 'dsh-plan-quad-hint' }, t('quad.hint.' + quadrant)),
+            h('span', { className: 'dsh-plan-quad-count' }, String(items.length)),
+          ),
+          items.length > 0
+            ? h('ul', { className: 'dsh-plan-quad-list' }, items.map(renderQuadRow))
+            : h('div', { className: 'dsh-plan-quad-empty' }, t('quad.empty')),
+        );
+      };
+      const quadrantArea = h('div', null,
+        quadBuckets.unsorted.length > 0 ? h('section', {
+          className: 'dsh-plan-inbox' + (quadDragOver === 'unsorted' ? ' dsh-plan-inbox-over' : ''),
+          'aria-label': t('quad.unsorted'),
+          onDragOver: (event) => { event.preventDefault(); setQuadDragOver('unsorted'); },
+          onDragLeave: () => { setQuadDragOver((prev) => (prev === 'unsorted' ? null : prev)); },
+          onDrop: (event) => { event.preventDefault(); quadDropOn('unsorted'); },
+        },
+          h('div', { className: 'dsh-plan-inbox-head' },
+            h('span', { className: 'dsh-plan-inbox-name' }, t('quad.unsorted')),
+            h('span', { className: 'dsh-plan-inbox-hint' }, t('quad.unsorted.hint')),
+            h('span', { className: 'dsh-plan-inbox-count' }, t('quad.count', { count: quadBuckets.unsorted.length })),
+          ),
+          h('ul', { className: 'dsh-plan-inbox-list' }, quadBuckets.unsorted.map(renderQuadRow)),
+        ) : null,
+        h('div', { className: 'dsh-plan-matrix', role: 'grid', 'aria-label': t('layout.quadrant') },
+          h('span', null),
+          h('div', { className: 'dsh-plan-axis-x' }, t('priority.urgent')),
+          h('div', { className: 'dsh-plan-axis-x' }, t('priority.not.urgent')),
+          h('div', { className: 'dsh-plan-axis-y' }, t('priority.important')),
+          renderQuadCell('q1'),
+          renderQuadCell('q2'),
+          h('div', { className: 'dsh-plan-axis-y' }, t('priority.not.important')),
+          renderQuadCell('q3'),
+          renderQuadCell('q4'),
+        ),
+      );
 
       const todayBlock = h('div', null,
         dayNav,
@@ -5797,10 +6193,12 @@ window.__ModuleLoader__.load({
           h('ul', { className: 'dsh-plan-list', 'aria-label': t('group.overdue') },
             overdueTodos.map((item) => renderTodoRow(item, true))),
         ) : null,
-        dayOpen.length > 0 ? h('div', { className: 'dsh-plan-group' },
-          (viewingToday ? t('group.today') : dayLabel), ' · ', String(dayOpen.length)) : null,
-        timelineRows.length > 0 ? h('ul', { className: 'dsh-plan-tl', 'aria-label': t('group.today') },
-          timelineRows) : null,
+        ...(todayLayout === 'quadrant' ? [quadrantArea] : [
+          dayOpen.length > 0 ? h('div', { className: 'dsh-plan-group' },
+            (viewingToday ? t('group.today') : dayLabel), ' · ', String(dayOpen.length)) : null,
+          timelineRows.length > 0 ? h('ul', { className: 'dsh-plan-tl', 'aria-label': t('group.today') },
+            timelineRows) : null,
+        ]),
         dayDone.length > 0 ? h('button', {
           type: 'button',
           className: 'dsh-plan-done-toggle',
