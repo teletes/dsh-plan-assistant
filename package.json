@@ -1,6 +1,6 @@
 ﻿{
   "name": "@local/plan-assistant",
-  "version": "4.8.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,7 +9,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "tool.js", "routes.js", "store.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "test"],
+  "files": ["index.js", "tool.js", "routes.js", "store.js", "prompt.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "test", "testkit"],
   "scripts": {
     "test": "node --test"
   },

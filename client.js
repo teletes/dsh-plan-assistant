@@ -8,16 +8,22 @@
  * The data is shared with the Host and has two levels: plans are multi-day
  * goals with an optional deadline, todos are day-scoped tasks with an
  * optional start/due time block, notes, and an optional owning plan. The
- * panel offers three tabs:
+ * panel offers four tabs:
  *
- * - Today: a day agenda with date navigation — overdue todos first (one
- *   click postpones to tomorrow), then the day's time-blocked items, with
- *   in-progress and next-up highlights.
+ * - Today: a day agenda with date navigation — pinned group, overdue triage
+ *   (one click postpones to tomorrow), then the day's time-blocked items on a
+ *   timeline or an Eisenhower quadrant board, with in-progress and next-up
+ *   highlights.
+ * - Calendar: a month grid with drag rescheduling and an undated tray.
  * - Plans: one card per plan with a progress bar and deadline; expanding a
  *   card shows its steps, adds new dated steps inside the plan, and can
- *   detach steps or edit the plan title inline.
+ *   detach steps or edit the plan title inline. The plan generator's goal bar
+ *   sits above the cards: one sentence opens a five-step wizard whose draft
+ *   an agent in a background conversation researches and the panel writes
+ *   after the user's confirmation.
  * - All: the full todo list with filters, inline text/notes editing, a
- *   recoverable recently-deleted section, and ICS/JSON export.
+ *   recoverable recently-deleted section, markdown/JSON import, and ICS/JSON
+ *   export.
  *
  * The panel reads and writes through the plugin's authenticated routes on
  * the shared `/api` channel, so the user and the agent (the `plan` tool)

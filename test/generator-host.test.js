@@ -8,6 +8,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildGeneratorPrompt, buildAnswerPrompt, buildCancelPrompt, buildSkipResearchPrompt, parseGoalInput } from '../prompt.js'
 import { planToolDefinition } from '../tool.js'
 import { itemsRoute } from '../routes.js'
@@ -196,4 +198,41 @@ test('answers, skips, and cancels reach the conversation; confirm writes the pla
   assert.ok(sent.some((text) => text.includes('取消')))
   assert.equal((await post(store, deps, { action: 'generation.updateParsed', id: second.generation.id, budgetMinPerDay: 120 })).status, 400)
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('the Host wiring launches a conversation and writes a plan end to end (real dsh runtime)', async (t) => {
+  // Runs the real index.js under the installed DSH runtime with a fake session
+  // controller: the route's launch/send calls, the registered tool, and the
+  // panel commit all go through the same store. Skips when the runtime is absent.
+  const exe = process.env.DSH_NODE_EXECUTABLE
+  const installDir = process.env.DSH_INSTALL_DIR
+  if (exe === undefined || installDir === undefined || !fs.existsSync(exe)) {
+    t.skip('the DSH Electron runtime is not available from this test run')
+    return
+  }
+  const bundleDir = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
+  const hooks = pathToFileURL(path.join(bundleDir, 'testkit', 'smoke-hooks.mjs')).href
+  const bootstrap = 'data:text/javascript,' + encodeURIComponent("import { register } from 'node:module'; register(" + JSON.stringify(hooks) + ")")
+  const stdout = await new Promise((resolve, reject) => {
+    let out = ''
+    let err = ''
+    const child = spawn(exe, ['--import', bootstrap, path.join(bundleDir, 'testkit', 'smoke-apply.mjs'), bundleDir], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      windowsHide: true,
+    })
+    child.stdout.on('data', (chunk) => { out += chunk })
+    child.stderr.on('data', (chunk) => { err += chunk })
+    child.on('error', reject)
+    child.on('close', (code) => {
+      if (code === 0) resolve(out)
+      else reject(new Error('probe exited ' + code + ':\n' + err + out))
+    })
+  })
+  const result = JSON.parse(stdout.trim().split('\n').pop())
+  assert.equal(result.ok, true)
+  assert.equal(result.prompts, 2)
+  assert.equal(result.plan, 'Smoke')
+  assert.equal(result.todos, 2)
+  assert.equal(result.status, 'committed')
+  assert.equal(result.done, true)
 })
