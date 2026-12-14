@@ -1417,12 +1417,11 @@ export function createStore(dataFile, legacyFile) {
     return record
   }
 
-  /** Replace the parsed goal fields (the wizard's Understand step). */
+  /** Replace the parsed goal fields (the wizard's Understand step); the status stays. */
   function updateGenerationParsed(id, patch) {
     const record = requireActiveGeneration(id, 'updateParsed')
     record.parsed = sanitizeParsed({ ...record.parsed, ...(patch !== null && typeof patch === 'object' ? patch : {}) })
     record.updatedAt = Date.now()
-    if (record.status === 'parsing') record.status = 'researching'
     rev += 1
     persist()
     return record

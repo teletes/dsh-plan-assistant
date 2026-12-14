@@ -176,10 +176,18 @@ export function itemsRoute(store, deps = {}) {
         case 'generation.create': {
           if (typeof body.goal !== 'string' || body.goal.trim() === '') return fail(400, 'invalid-input')
           store.expireStaleGenerations(GENERATION_STALE_MS)
-          const language = body.language === 'en' ? 'en' : 'zh'
           const parsed = parseGoalInput(body.goal, Date.now())
           if (typeof body.budgetMinPerDay === 'number') parsed.budgetMinPerDay = body.budgetMinPerDay
+          // The record waits in `parsing` until the user confirms the fields and starts the research.
           const record = store.createGeneration(body.goal, parsed, {})
+          return Response.json({ ...state(), generation: record })
+        }
+        case 'generation.start': {
+          // Launch the background conversation (or fall back to manual mode with the prompt to copy).
+          const record = store.findGeneration(body.id)
+          if (record === undefined) return fail(404, 'not-found')
+          if (record.status !== 'parsing') return fail(400, 'invalid-input')
+          const language = body.language === 'en' ? 'en' : 'zh'
           const prompt = buildGeneratorPrompt({ goal: record.goal, generationId: record.id, parsed: record.parsed, language })
           let launched = false
           if (launch !== undefined) {
@@ -231,6 +239,13 @@ export function itemsRoute(store, deps = {}) {
         case 'generation.approve': {
           store.approveGeneration(body.id)
           return ok()
+        }
+        case 'generation.prompt': {
+          // Manual mode: the prompt the user pastes into a conversation of their own.
+          const record = store.findGeneration(body.id)
+          if (record === undefined) return fail(404, 'not-found')
+          const prompt = buildGeneratorPrompt({ goal: record.goal, generationId: record.id, parsed: record.parsed, language: body.language === 'en' ? 'en' : 'zh' })
+          return Response.json({ prompt })
         }
         case 'generation.cancel': {
           const record = store.cancelGeneration(body.id)

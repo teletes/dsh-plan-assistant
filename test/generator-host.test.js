@@ -138,7 +138,10 @@ test('generation.create launches a conversation, or falls back to manual with th
     body: JSON.stringify({ action: 'generation.create', goal: '两周备考雅思，每天 2 小时' }),
   }))
   assert.equal(response.status, 200)
-  const body = await response.json()
+  const body = await (await post(store, {
+    launch: async (prompt, meta) => { launched.push({ prompt, meta }); return { sessionId: 'sess-1' } },
+    send: async () => {},
+  }, { action: 'generation.start', id: (await response.json()).generation.id })).json()
   assert.equal(body.generation.status, 'researching')
   assert.equal(body.generation.mode, 'session')
   assert.equal(body.generation.sessionId, 'sess-1')
@@ -147,12 +150,19 @@ test('generation.create launches a conversation, or falls back to manual with th
   assert.ok(launched[0].prompt.includes(body.generation.id))
   assert.equal(launched[0].meta.title, '备考雅思')
   assert.equal(body.generations.length, 1)
+  // Fields can be corrected before the research starts; a started record refuses edits.
+  const edited = await (await post(store, {}, { action: 'generation.updateParsed', id: body.generation.id, budgetMinPerDay: 240 })).json()
+  assert.equal(edited.generations[0].parsed.budgetMinPerDay, 240)
   // Without a launcher the record is manual and the prompt comes back for the panel to copy.
-  const bare = await post(store, {}, { action: 'generation.create', goal: 'learn to cook' })
+  const bareCreated = await (await post(store, {}, { action: 'generation.create', goal: 'learn to cook' })).json()
+  assert.equal(bareCreated.generation.status, 'parsing')
+  const bare = await post(store, {}, { action: 'generation.start', id: bareCreated.generation.id })
   const bareBody = await bare.json()
   assert.equal(bareBody.generation.mode, 'manual')
   assert.ok(bareBody.prompt.includes(bareBody.generation.id))
   assert.equal((await post(store, {}, { action: 'generation.create', goal: '  ' })).status, 400)
+  assert.equal((await post(store, {}, { action: 'generation.start', id: 'missing' })).status, 404)
+  assert.equal((await post(store, {}, { action: 'generation.start', id: bareBody.generation.id })).status, 400)
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
@@ -162,7 +172,9 @@ test('answers, skips, and cancels reach the conversation; confirm writes the pla
   const deps = { launch: async () => ({ sessionId: 'sess-2' }), send: async (sessionId, text) => { sent.push(text) } }
   const created = await (await post(store, deps, { action: 'generation.create', goal: 'launch the plugin' })).json()
   const id = created.generation.id
-  store.transitionGeneration(id, 'researching')
+  const started = await (await post(store, deps, { action: 'generation.start', id })).json()
+  assert.equal(started.generation.status, 'researching')
+  assert.equal(started.generation.sessionId, 'sess-2')
   store.setGenerationQuestions(id, [{ text: 'Market?', options: [{ label: 'a' }, { label: 'b', recommended: true }] }])
   assert.equal((await post(store, deps, { action: 'generation.answer', id, answers: { [store.findGeneration(id).questions[0].id]: store.findGeneration(id).questions[0].options[0].id } })).status, 200)
   assert.ok(sent.some((text) => text.includes('Market? → a')))
@@ -179,6 +191,7 @@ test('answers, skips, and cancels reach the conversation; confirm writes the pla
   // Cancelling an unknown record is a bad request; cancelling a live one notifies the agent.
   assert.equal((await post(store, deps, { action: 'generation.cancel', id: 'missing' })).status, 400)
   const second = await (await post(store, deps, { action: 'generation.create', goal: 'another' })).json()
+  assert.equal((await post(store, deps, { action: 'generation.start', id: second.generation.id })).status, 200)
   assert.equal((await post(store, deps, { action: 'generation.cancel', id: second.generation.id })).status, 200)
   assert.ok(sent.some((text) => text.includes('取消')))
   assert.equal((await post(store, deps, { action: 'generation.updateParsed', id: second.generation.id, budgetMinPerDay: 120 })).status, 400)

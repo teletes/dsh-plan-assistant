@@ -265,6 +265,81 @@ window.__ModuleLoader__.load({
       'quad.hint.q2': 'Schedule',
       'quad.hint.q3': 'Minimize',
       'quad.hint.q4': 'Consider dropping',
+      'gen.goal.placeholder': 'Describe a goal in one line — a whole plan gets drafted for you',
+      'gen.goal.hint': 'Deadline and daily time budget are recognized automatically · ',
+      'gen.goal.example': '"Ship the plugin to the market within a week"',
+      'gen.start': 'Generate plan',
+      'gen.banner.title': 'Generating "{title}"',
+      'gen.banner.open': 'Open conversation',
+      'gen.banner.resume': 'Review',
+      'gen.banner.manual': 'This host cannot open a conversation from the panel; paste the prompt into a new one and the wizard continues by itself.',
+      'gen.banner.copy': 'Copy prompt',
+      'gen.cancel': 'Cancel',
+      'gen.stage.parsing': 'Understand',
+      'gen.stage.researching': 'Research',
+      'gen.stage.asking': 'Decide',
+      'gen.stage.drafting': 'Draft',
+      'gen.stage.preview': 'Preview',
+      'gen.stage.committed': 'Written',
+      'gen.stage.failed': 'Failed',
+      'gen.stage.cancelled': 'Cancelled',
+      'gen.rail.deadline': 'Deadline {date}',
+      'gen.rail.budget': '{hours}h a day',
+      'gen.rail.facts': '{count} fact(s)',
+      'gen.rail.questions': '{count} question(s)',
+      'gen.rail.steps': '{count} steps',
+      'gen.wizard.title': 'Generate a plan',
+      'gen.wizard.step': 'Step {n} of 5',
+      'gen.wizard.notwritten': 'Nothing has been written yet',
+      'gen.wizard.elapsed': 'Started {time}',
+      'gen.wizard.source.session': 'Source: a background conversation',
+      'gen.wizard.source.manual': 'Source: a conversation you start',
+      'gen.wizard.minimize': 'Minimize',
+      'gen.understand.title': 'Check what I understood',
+      'gen.understand.sub': 'Each field can be edited; the research and the schedule follow these values.',
+      'gen.understand.start': 'Start research',
+      'gen.field.title': 'Goal title',
+      'gen.field.deadline': 'Deadline',
+      'gen.field.budget': 'Daily budget',
+      'gen.field.budget.value': '{hours}h a day',
+      'gen.field.scope': 'Scope',
+      'gen.field.none': 'Not set',
+      'gen.research.title': 'Researching the current state',
+      'gen.research.sub': 'Facts that change the plan appear here as they are found.',
+      'gen.research.empty': 'Waiting for the first fact…',
+      'gen.research.skip': 'Skip remaining research',
+      'gen.manual.body': 'This host cannot open a conversation from the panel. Copy the prompt below into a new conversation; the wizard continues by itself.',
+      'gen.decide.title': '{count} question(s) shape the plan',
+      'gen.decide.sub': 'Everything else uses the recommended defaults; you can skip all of them.',
+      'gen.decide.skip': 'Skip, use recommendations',
+      'gen.decide.submit': 'Apply and keep going',
+      'gen.decide.recommended': 'Recommended',
+      'gen.decide.facts': 'Research',
+      'gen.preview.title': '{steps} steps · {days} day(s)',
+      'gen.preview.buffer': '{count} buffer day(s)',
+      'gen.preview.over': 'Overruns the deadline',
+      'gen.preview.sub': 'Uncheck steps you do not want, edit times, drag to reorder; the total is recomputed.',
+      'gen.preview.removed': '{count} removed.',
+      'gen.preview.empty': 'Every step was removed.',
+      'gen.preview.day.count': '{count} step(s)',
+      'gen.preview.risks': 'Risks and fallbacks',
+      'gen.preview.dod': 'Done definition',
+      'gen.preview.back': 'Back to questions',
+      'gen.preview.write': 'Write plan · {count} steps',
+      'gen.preview.edit.time': 'Edit time',
+      'gen.preview.start': 'Start',
+      'gen.preview.end': 'End',
+      'gen.preview.save': 'Save',
+      'gen.preview.cancel': 'Cancel',
+      'gen.waiting.draft': 'Drafting the plan…',
+      'gen.write.title': 'Written to your plans',
+      'gen.write.body': 'Plan "{title}" now has {count} steps.',
+      'gen.write.open': 'Open the plan',
+      'gen.write.close': 'Close',
+      'gen.failed.title': 'The generation stopped',
+      'gen.failed.retry': 'Try again',
+      'gen.cancelled.title': 'This generation was cancelled',
+      'gen.cancelled.sub': 'Nothing was written. Start again whenever you like.',
     };
 
     const zh = {
@@ -476,6 +551,81 @@ window.__ModuleLoader__.load({
       'quad.hint.q2': '安排时间',
       'quad.hint.q3': '减少干扰',
       'quad.hint.q4': '考虑放弃',
+      'gen.goal.placeholder': '一句话描述目标，自动生成一整套计划',
+      'gen.goal.hint': '截止时间与每天投入会自动识别 · ',
+      'gen.goal.example': '「一周内完成插件开发并上线插件市场」',
+      'gen.start': '生成计划',
+      'gen.banner.title': '正在生成「{title}」',
+      'gen.banner.open': '打开对话',
+      'gen.banner.resume': '查看',
+      'gen.banner.manual': '当前宿主不支持从面板发起对话；把提示词粘贴到新对话里，向导会自动继续。',
+      'gen.banner.copy': '复制提示词',
+      'gen.cancel': '取消',
+      'gen.stage.parsing': '理解',
+      'gen.stage.researching': '调研',
+      'gen.stage.asking': '决策',
+      'gen.stage.drafting': '拆解',
+      'gen.stage.preview': '预览',
+      'gen.stage.committed': '写入',
+      'gen.stage.failed': '失败',
+      'gen.stage.cancelled': '已取消',
+      'gen.rail.deadline': '截止 {date}',
+      'gen.rail.budget': '每天 {hours} 小时',
+      'gen.rail.facts': '{count} 条事实',
+      'gen.rail.questions': '{count} 个问题',
+      'gen.rail.steps': '{count} 步',
+      'gen.wizard.title': '生成计划',
+      'gen.wizard.step': '第 {n} 步 · 共 5 步',
+      'gen.wizard.notwritten': '尚未写入任何内容',
+      'gen.wizard.elapsed': '开始于 {time}',
+      'gen.wizard.source.session': '来源：后台对话',
+      'gen.wizard.source.manual': '来源：由你发起的对话',
+      'gen.wizard.minimize': '收起',
+      'gen.understand.title': '先确认理解是否正确',
+      'gen.understand.sub': '每个字段都可以改，调研与排期会按这里的值进行。',
+      'gen.understand.start': '开始调研',
+      'gen.field.title': '目标',
+      'gen.field.deadline': '截止',
+      'gen.field.budget': '每天投入',
+      'gen.field.budget.value': '每天 {hours} 小时',
+      'gen.field.scope': '范围',
+      'gen.field.none': '未设置',
+      'gen.research.title': '正在调研现状',
+      'gen.research.sub': '会影响计划的事实会随调研逐条出现在这里。',
+      'gen.research.empty': '等待第一条事实…',
+      'gen.research.skip': '跳过剩余调研',
+      'gen.manual.body': '当前宿主不支持从面板发起对话。把提示词复制到新对话里，向导会自动继续。',
+      'gen.decide.title': '{count} 个问题会改变计划走向',
+      'gen.decide.sub': '其余细节已按推荐处理，可以直接跳过。',
+      'gen.decide.skip': '跳过，全部按推荐',
+      'gen.decide.submit': '采用所选，继续拆解',
+      'gen.decide.recommended': '推荐',
+      'gen.decide.facts': '调研',
+      'gen.preview.title': '{steps} 步 · {days} 天',
+      'gen.preview.buffer': '缓冲 {count} 天',
+      'gen.preview.over': '会超过截止日',
+      'gen.preview.sub': '勾掉不要的步骤、改时间、拖动排序；总时长会随之重算。',
+      'gen.preview.removed': '已去掉 {count} 步。',
+      'gen.preview.empty': '所有步骤都已去掉。',
+      'gen.preview.day.count': '{count} 步',
+      'gen.preview.risks': '风险与兜底',
+      'gen.preview.dod': '完成定义',
+      'gen.preview.back': '返回修改问题',
+      'gen.preview.write': '写入计划 · {count} 步',
+      'gen.preview.edit.time': '修改时间',
+      'gen.preview.start': '开始',
+      'gen.preview.end': '结束',
+      'gen.preview.save': '保存',
+      'gen.preview.cancel': '取消',
+      'gen.waiting.draft': '正在拆解草稿…',
+      'gen.write.title': '已写入计划',
+      'gen.write.body': '计划「{title}」已包含 {count} 步。',
+      'gen.write.open': '打开计划',
+      'gen.write.close': '关闭',
+      'gen.failed.title': '生成中断了',
+      'gen.failed.retry': '重试',
+      'gen.cancelled.title': '本次生成已取消',
+      'gen.cancelled.sub': '没有写入任何内容，随时可以重新开始。',
     };
 
     /** Tab values in toolbar order. */
@@ -4243,13 +4393,743 @@ window.__ModuleLoader__.load({
   text-align: center;
 }
 .dsh-plan-empty p { margin: 0; }
+
+/* ═══ Plan generator: goal bar, banner, wizard (GENERATOR-SPEC §6) ═══ */
+.dsh-plan-page { --plan-soft: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, transparent); --plan-soft-line: color-mix(in srgb, var(--dsw-alias-brand-primary) 22%, transparent); }
+.dsh-plan-btn {
+  flex: none; height: 32px; padding: 0 14px; border: 0; border-radius: 10px;
+  background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary-foreground, #fff);
+  font: inherit; font-size: 14px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px;
+  cursor: pointer; white-space: nowrap; transition: transform .12s ease, opacity .12s ease;
+}
+.dsh-plan-btn:hover { opacity: .88; }
+.dsh-plan-btn:active { transform: scale(.97); }
+.dsh-plan-btn:disabled { opacity: .5; cursor: default; transform: none; }
+.dsh-plan-btn svg { flex: none; }
+.dsh-plan-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsh-plan-gbtn {
+  flex: none; height: 32px; padding: 0 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px;
+  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 14px;
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; transition: transform .12s ease, border-color .12s ease;
+}
+.dsh-plan-gbtn:hover { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 40%, transparent); }
+.dsh-plan-gbtn:active { transform: scale(.97); }
+.dsh-plan-gbtn:disabled { opacity: .5; cursor: default; }
+.dsh-plan-gbtn-danger { color: var(--dsw-alias-state-error-primary); }
+.dsh-plan-linkbtn {
+  min-height: 24px; padding: 2px 0; border: 0; background: none; font: inherit; font-size: 14px;
+  color: var(--dsw-alias-brand-primary); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+}
+.dsh-plan-linkbtn:hover { text-decoration: underline; }
+.dsh-plan-kbd { font-size: 12px; color: var(--dsw-alias-label-secondary); padding: 0 6px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 5px; line-height: 20px; }
+
+/* Goal bar */
+.dsh-plan-goal { margin: 6px 0 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 16px; background: var(--dsw-alias-bg-base); box-shadow: 0 4px 16px color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+.dsh-plan-goal:focus-within { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); box-shadow: 0 0 0 3px var(--plan-soft); }
+.dsh-plan-goal-row { display: flex; align-items: flex-start; gap: 12px; padding: 14px 14px 8px 16px; }
+.dsh-plan-goal-icon { flex: none; width: 28px; height: 28px; border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); color: var(--dsw-alias-brand-primary); display: grid; place-items: center; }
+.dsh-plan-goal-input { flex: 1; min-width: 0; border: 0; background: none; font: inherit; font-size: 16px; font-weight: 500; line-height: 24px; color: var(--dsw-alias-label-primary); padding: 2px 0; }
+.dsh-plan-goal-input:focus { outline: none; }
+.dsh-plan-goal-input::placeholder { color: var(--dsw-alias-label-secondary); font-weight: 400; }
+.dsh-plan-goal-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 12px 12px 56px; }
+.dsh-plan-goal-hint { flex: 1; min-width: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-plan-goal-example { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-brand-primary); cursor: pointer; }
+.dsh-plan-goal-example:hover { text-decoration: underline; }
+.dsh-plan-goal-foot-r { flex: none; display: flex; align-items: center; gap: 8px; }
+
+/* Banner + stage rail */
+.dsh-plan-banner { display: flex; align-items: center; gap: 14px; margin: 4px 0 14px; padding: 10px 12px 10px 14px; border-radius: 14px; background: var(--plan-soft); box-shadow: inset 0 0 0 1px var(--plan-soft-line); }
+.dsh-plan-pulse { flex: none; width: 22px; height: 22px; border-radius: 50%; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); display: grid; place-items: center; }
+.dsh-plan-pulse::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-brand-primary); animation: dsh-plan-pulse 1.4s ease-in-out infinite; }
+@keyframes dsh-plan-pulse { 0%, 100% { transform: scale(.8); opacity: .6; } 50% { transform: scale(1.1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dsh-plan-pulse::before { animation: none; } }
+.dsh-plan-banner-main { flex: 1; min-width: 0; }
+.dsh-plan-banner-title { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsh-plan-banner-note { margin-top: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-banner-acts { flex: none; display: flex; align-items: center; gap: 10px; }
+.dsh-plan-stages { display: flex; align-items: center; margin-top: 6px; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.dsh-plan-stages .dsh-plan-stage { display: inline-flex; align-items: center; gap: 5px; }
+.dsh-plan-stages .dsh-plan-stage + .dsh-plan-stage::before { content: ''; width: 14px; height: 1px; margin: 0 7px; background: var(--dsw-alias-border-l2); }
+.dsh-plan-stage-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 30%, transparent); display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-stage-done { color: var(--dsw-alias-label-primary); }
+.dsh-plan-stage-done .dsh-plan-stage-dot { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: #fff; }
+.dsh-plan-stage-cur { color: var(--dsw-alias-label-primary); font-weight: 500; }
+.dsh-plan-stage-cur .dsh-plan-stage-dot { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 3px var(--plan-soft); }
+.dsh-plan-stage-check { width: 9px; height: 5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: rotate(-45deg) translateY(-1px); display: block; }
+.dsh-plan-stages .dsh-plan-stage-dot { width: 14px; height: 14px; }
+
+/* Wizard overlay */
+.dsh-plan-wiz { position: absolute; inset: 0; z-index: 30; display: flex; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
+.dsh-plan-wiz-side { flex: none; width: 236px; box-sizing: border-box; padding: 26px 18px 24px 28px; border-right: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base)); display: flex; flex-direction: column; }
+.dsh-plan-wiz-goal { margin: 6px 0 18px; font-size: 14px; line-height: 21px; font-weight: 500; }
+.dsh-plan-wiz-steps { list-style: none; margin: 0; padding: 0; }
+.dsh-plan-wiz-steps .dsh-plan-stage { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 0 0 18px; font-size: 14px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-wiz-steps .dsh-plan-stage::before { content: ''; position: absolute; left: 10px; top: 24px; bottom: 2px; width: 1.5px; background: var(--dsw-alias-border-l2); }
+.dsh-plan-wiz-steps .dsh-plan-stage:last-child::before { display: none; }
+.dsh-plan-wiz-steps .dsh-plan-stage-dot { width: 22px; height: 22px; background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base)); z-index: 1; }
+.dsh-plan-stage-label small { display: block; margin-top: 1px; font-size: 12px; font-weight: 400; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-wiz-foot { margin-top: auto; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-wiz-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.dsh-plan-wiz-body { flex: 1; min-height: 0; padding: 26px 40px 20px; overflow: auto; }
+.dsh-plan-wiz-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 40px 14px; border-top: 1px solid var(--dsw-alias-border-l2); }
+.dsh-plan-wiz-bar-l, .dsh-plan-wiz-bar-r { display: flex; align-items: center; gap: 10px; }
+.dsh-plan-bar-hint { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-wiz-step { max-width: 820px; }
+.dsh-plan-wiz-step-center { max-width: 520px; margin: 40px auto; text-align: center; }
+.dsh-plan-h2 { margin: 6px 0 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
+.dsh-plan-sub { margin: 6px 0 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-wiz-note { margin-top: 14px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-wiz-actions { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+.dsh-plan-wiz-actions-end { justify-content: flex-end; }
+.dsh-plan-written-icon { width: 48px; height: 48px; margin: 0 auto 14px; border-radius: 24px; background: var(--dsw-alias-brand-primary); display: grid; place-items: center; }
+.dsh-plan-written-icon .dsh-plan-stage-check { width: 16px; height: 9px; border-width: 3px; }
+
+/* Understand: fields */
+.dsh-plan-fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.dsh-plan-field { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent); background: var(--plan-soft); font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-field-label { white-space: nowrap; }
+.dsh-plan-field-input { border: 0; background: none; font: inherit; font-size: 14px; color: var(--dsw-alias-label-primary); padding: 0; min-width: 0; color-scheme: inherit; }
+.dsh-plan-field-input:focus { outline: none; }
+.dsh-plan-field-static { cursor: default; }
+.dsh-plan-field-scope { font-size: 14px; color: var(--dsw-alias-label-primary); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Research: facts */
+.dsh-plan-facts { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dsh-plan-fact { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-base); font-size: 14px; }
+.dsh-plan-fact-mark { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-secondary); }
+.dsh-plan-fact-ok .dsh-plan-fact-mark { background: color-mix(in srgb, var(--plan-q4) 14%, transparent); color: var(--plan-q4); }
+.dsh-plan-fact-warn .dsh-plan-fact-mark { background: color-mix(in srgb, var(--plan-q2) 16%, transparent); color: var(--plan-q2); }
+.dsh-plan-manual { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-interactive-bg-hover)); font-size: 14px; line-height: 22px; }
+.dsh-plan-manual p { margin: 0 0 10px; }
+
+/* Decide: questions */
+.dsh-plan-audit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; }
+.dsh-plan-audit-label { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: 2px; }
+.dsh-plan-fchip { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dsh-plan-fchip-ok { background: color-mix(in srgb, var(--plan-q4) 12%, transparent); color: var(--plan-q4); }
+.dsh-plan-fchip-warn { background: color-mix(in srgb, var(--plan-q2) 14%, transparent); color: var(--plan-q2); }
+.dsh-plan-q { margin-top: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; background: var(--dsw-alias-bg-base); }
+.dsh-plan-q-head { display: flex; align-items: baseline; gap: 10px; padding: 14px 16px 4px; }
+.dsh-plan-q-n { font-size: 12px; font-weight: 600; color: var(--dsw-alias-brand-primary); font-variant-numeric: tabular-nums; }
+.dsh-plan-q-title { margin: 0; font-size: 16px; font-weight: 600; }
+.dsh-plan-q-why { margin: 2px 0 6px 38px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 6px 14px 14px; }
+.dsh-plan-opt { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; cursor: pointer; transition: border-color .12s ease, background .12s ease; }
+.dsh-plan-opt:hover { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 36%, transparent); }
+.dsh-plan-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.dsh-plan-opt:focus-within { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.dsh-plan-radio { flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 36%, transparent); box-sizing: border-box; display: grid; place-items: center; }
+.dsh-plan-radio::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-brand-primary); transform: scale(0); transition: transform .14s ease; }
+.dsh-plan-opt-on { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); background: var(--plan-soft); }
+.dsh-plan-opt-on .dsh-plan-radio { border-color: var(--dsw-alias-brand-primary); }
+.dsh-plan-opt-on .dsh-plan-radio::before { transform: scale(1); }
+.dsh-plan-opt-body { min-width: 0; }
+.dsh-plan-opt-label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.dsh-plan-opt-detail { display: block; margin-top: 2px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); font-weight: 400; }
+.dsh-plan-tag { display: inline-block; font-size: 12px; font-weight: 500; line-height: 18px; padding: 0 6px; border-radius: 4px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); color: var(--dsw-alias-brand-primary); white-space: nowrap; }
+.dsh-plan-tag-muted { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-secondary); }
+
+/* Preview: outline + side boxes */
+.dsh-plan-two { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 24px; align-items: start; margin-top: 4px; }
+.dsh-plan-day { display: flex; align-items: center; gap: 10px; padding: 12px 6px 6px; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.dsh-plan-day b { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.dsh-plan-day-line { flex: 1; height: 1px; background: var(--dsw-alias-border-l2); }
+.dsh-plan-steps { list-style: none; margin: 0; padding: 0; border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; background: var(--dsw-alias-bg-base); overflow: hidden; }
+.dsh-plan-step { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-top: 1px solid var(--dsw-alias-border-l2); font-size: 14px; }
+.dsh-plan-step:first-child { border-top: 0; }
+.dsh-plan-step:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+.dsh-plan-step-off .dsh-plan-step-text { color: var(--dsw-alias-label-secondary); text-decoration: line-through; }
+.dsh-plan-grip { flex: none; width: 16px; color: var(--dsw-alias-label-secondary); opacity: .6; cursor: grab; user-select: none; }
+.dsh-plan-step:hover .dsh-plan-grip { opacity: 1; }
+.dsh-plan-pdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-label-secondary); }
+.dsh-plan-pdot-q1 { background: var(--plan-q1); }
+.dsh-plan-pdot-q2 { background: var(--plan-q2); }
+.dsh-plan-pdot-q3 { background: var(--plan-q3); }
+.dsh-plan-pdot-q4 { background: var(--plan-q4); }
+.dsh-plan-step-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; }
+.dsh-plan-step-when { flex: none; border: 0; background: none; padding: 2px 4px; border-radius: 6px; font: inherit; font-size: 12px; color: var(--dsw-alias-label-secondary); cursor: pointer; font-variant-numeric: tabular-nums; }
+.dsh-plan-step-when:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-brand-primary); }
+.dsh-plan-step-note { flex: none; max-width: 220px; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsh-plan-blockedit { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-interactive-bg-hover)); font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-blockedit label { display: flex; align-items: center; gap: 6px; }
+.dsh-plan-blockedit input { font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); }
+.dsh-plan-side { display: flex; flex-direction: column; gap: 10px; }
+.dsh-plan-box { border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; background: var(--dsw-alias-bg-base); padding: 12px 14px 10px; }
+.dsh-plan-box-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-box ul { list-style: none; margin: 0; padding: 0; }
+.dsh-plan-box li { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; font-size: 12px; line-height: 18px; }
+.dsh-plan-box li + li { border-top: 1px solid color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); }
+.dsh-plan-box li i { font-style: normal; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-risk-mark { flex: none; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: color-mix(in srgb, var(--plan-q2) 16%, transparent); color: var(--plan-q2); }
+.dsh-plan-dod-mark { flex: none; width: 14px; height: 14px; margin-top: 2px; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 30%, transparent); box-sizing: border-box; }
+@media (max-width: 900px) {
+  .dsh-plan-two { grid-template-columns: minmax(0, 1fr); }
+  .dsh-plan-wiz-side { width: 200px; padding-left: 20px; }
+  .dsh-plan-wiz-body { padding: 20px 24px; }
+  .dsh-plan-wiz-bar { padding: 12px 24px; }
+  .dsh-plan-opts { grid-template-columns: 1fr; }
+}
 `;
+
+    // ── Plan generator (the wizard; see GENERATOR-SPEC §6) ──
+
+    /** The wizard's five stages, in order; a record's status names its stage. */
+    const GEN_STAGES = ['parsing', 'researching', 'asking', 'preview', 'committed']
+    /** Stage index per status; `drafting` shares the preview's slot as its "working" state. */
+    const GEN_STAGE_OF = { parsing: 0, researching: 1, asking: 2, drafting: 3, preview: 4, committed: 4, failed: -1, cancelled: -1 }
+    /** Statuses that still count as an unfinished generation. */
+    const GEN_ACTIVE = ['parsing', 'researching', 'asking', 'drafting', 'preview']
+    /** Daily budgets the Understand step offers, in minutes. */
+    const GEN_BUDGETS = [120, 240, 360, 480, 600]
+
+    /** Sparkle glyph for the goal bar and the generate buttons. */
+    function SparkGlyph(props) {
+      const size = props !== undefined && props.size !== undefined ? props.size : 16
+      return h('svg', {
+        viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('path', { d: 'M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9z' }),
+        h('path', { d: 'M19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9z' }),
+      );
+    }
+
+    /** Group a record's scheduled blocks by local day, earliest first. Pure. */
+    function groupSchedule(record, edits) {
+      if (record === null || typeof record !== 'object' || !Array.isArray(record.schedule) || record.draft === undefined) return []
+      const removed = edits !== undefined && edits.removed !== undefined ? edits.removed : new Set()
+      const byId = new Map(record.draft.steps.map((step) => [step.id, step]))
+      const groups = new Map()
+      for (const block of record.schedule) {
+        const step = byId.get(block.id)
+        if (step === undefined || removed.has(block.id)) continue
+        const start = edits !== undefined && edits.time !== undefined && edits.time[block.id] !== undefined ? edits.time[block.id].start : block.start
+        const due = edits !== undefined && edits.time !== undefined && edits.time[block.id] !== undefined ? edits.time[block.id].due : block.due
+        const day = startOfDay(start)
+        if (!groups.has(day)) groups.set(day, [])
+        groups.get(day).push({ step, start, due })
+      }
+      return [...groups.entries()]
+        .sort((left, right) => left[0] - right[0])
+        .map(([day, blocks]) => ({ day, blocks: blocks.sort((left, right) => left.start - right.start) }))
+    }
+
+    /** Step count, day count, last due, and buffer days of a scheduled draft after local edits. Pure. */
+    function draftSummary(record, edits) {
+      if (record === null || typeof record !== 'object' || record.draft === undefined) return { steps: 0, days: 0 }
+      const removed = edits !== undefined && edits.removed !== undefined ? edits.removed : new Set()
+      const groups = groupSchedule(record, edits)
+      let steps = 0
+      let last = 0
+      for (const group of groups) {
+        for (const block of group.blocks) {
+          steps += 1
+          if (block.due > last) last = block.due
+        }
+      }
+      const deadline = record.draft.deadline !== undefined ? record.draft.deadline
+        : record.parsed !== undefined && record.parsed.deadline !== undefined ? record.parsed.deadline : undefined
+      let bufferDays
+      if (deadline !== undefined && last > 0) {
+        bufferDays = Math.max(0, Math.round((startOfDay(deadline) - startOfDay(last)) / 86400000))
+      }
+      return { steps, days: groups.length, last, ...(bufferDays !== undefined ? { bufferDays } : {}), over: deadline !== undefined && last > deadline }
+    }
+
+    /** "6h" / "6.5h" for a daily budget in minutes. */
+    function budgetHours(minutes) {
+      const hours = minutes / 60
+      return Number.isInteger(hours) ? String(hours) : hours.toFixed(1).replace(/\.0$/, '')
+    }
+
+    /** The one-line goal bar above the Plans tab: Enter or the button starts a generation. */
+    function GoalBar(props) {
+      const { t } = props
+      const [value, setValue] = React.useState('')
+      const submit = () => {
+        const goal = value.trim()
+        if (goal === '') return
+        setValue('')
+        props.onSubmit(goal)
+      }
+      return h('div', { className: 'dsh-plan-goal', 'data-testid': 'plan-goal' },
+        h('div', { className: 'dsh-plan-goal-row' },
+          h('span', { className: 'dsh-plan-goal-icon' }, h(SparkGlyph)),
+          h('input', {
+            className: 'dsh-plan-goal-input',
+            value,
+            placeholder: t('gen.goal.placeholder'),
+            'aria-label': t('gen.goal.placeholder'),
+            disabled: props.disabled === true,
+            onChange: (event) => { setValue(event.target.value); },
+            onKeyDown: (event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                submit()
+              }
+            },
+          }),
+        ),
+        h('div', { className: 'dsh-plan-goal-foot' },
+          h('span', { className: 'dsh-plan-goal-hint' },
+            t('gen.goal.hint'),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-goal-example',
+              onClick: () => { setValue(t('gen.goal.example')); },
+            }, t('gen.goal.example')),
+          ),
+          h('div', { className: 'dsh-plan-goal-foot-r' },
+            h('span', { className: 'dsh-plan-kbd' }, '↵'),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-btn',
+              disabled: props.disabled === true || value.trim() === '',
+              onClick: submit,
+            }, h(SparkGlyph, { size: 14 }), t('gen.start')),
+          ),
+        ),
+      );
+    }
+
+    /** The five-stage progress of one generation, horizontal (banner) or vertical (wizard rail). */
+    function StageRail(props) {
+      const { t, record, vertical } = props
+      const current = GEN_STAGE_OF[record.status] !== undefined ? GEN_STAGE_OF[record.status] : -1
+      const stageKey = (index) => 'gen.stage.' + GEN_STAGES[index]
+      return h(vertical ? 'ol' : 'div', {
+        className: vertical ? 'dsh-plan-wiz-steps' : 'dsh-plan-stages',
+        'aria-label': t('gen.wizard.title'),
+      }, GEN_STAGES.map((stage, index) => {
+        const done = current > index || record.status === 'committed'
+        const current_ = current === index && record.status !== 'committed'
+        return h(vertical ? 'li' : 'span', {
+          key: stage,
+          className: 'dsh-plan-stage' + (done ? ' dsh-plan-stage-done' : '') + (current_ ? ' dsh-plan-stage-cur' : ''),
+        },
+          h('span', { className: 'dsh-plan-stage-dot', 'aria-hidden': 'true' }, done ? h('span', { className: 'dsh-plan-stage-check' }) : current_ ? index + 1 : ''),
+          h('span', { className: 'dsh-plan-stage-label' },
+            t(stageKey(index)),
+            vertical && index === 0 && record.parsed !== undefined ? h('small', null, stageHint(record, index, t)) : null,
+            vertical && index === 1 && record.facts !== undefined ? h('small', null, t('gen.rail.facts', { count: record.facts.length })) : null,
+            vertical && index === 2 && record.questions !== undefined ? h('small', null, t('gen.rail.questions', { count: record.questions.length })) : null,
+            vertical && index === 4 && record.summary !== undefined ? h('small', null, t('gen.rail.steps', { count: record.draft !== undefined ? record.draft.steps.length : 0 })) : null,
+          ),
+        )
+      }))
+    }
+
+    /** The small line under the first rail entry: what was understood. */
+    function stageHint(record, index, t) {
+      if (index !== 0 || record.parsed === undefined) return null
+      const parts = []
+      if (record.parsed.deadline !== undefined) parts.push(t('gen.rail.deadline', { date: shortDateOf(record.parsed.deadline) }))
+      if (record.parsed.budgetMinPerDay !== undefined) parts.push(t('gen.rail.budget', { hours: budgetHours(record.parsed.budgetMinPerDay) }))
+      return parts.length > 0 ? parts.join(' · ') : null
+    }
+
+    /** The slim banner shown while a generation runs outside the wizard. */
+    function GenBanner(props) {
+      const { t, record } = props
+      const manual = record.mode === 'manual' && record.sessionId === undefined
+      return h('section', { className: 'dsh-plan-banner', role: 'status', 'aria-live': 'polite', 'data-testid': 'plan-gen-banner' },
+        h('span', { className: 'dsh-plan-pulse', 'aria-hidden': 'true' }),
+        h('div', { className: 'dsh-plan-banner-main' },
+          h('div', { className: 'dsh-plan-banner-title' }, t('gen.banner.title', { title: record.parsed !== undefined && record.parsed.title ? record.parsed.title : record.goal })),
+          h(StageRail, { t, record }),
+          manual && record.status === 'researching' ? h('div', { className: 'dsh-plan-banner-note' }, t('gen.banner.manual')) : null,
+        ),
+        h('div', { className: 'dsh-plan-banner-acts' },
+          manual ? h('button', { type: 'button', className: 'dsh-plan-linkbtn', onClick: () => { props.onCopyPrompt(); } }, t('gen.banner.copy')) : null,
+          record.status === 'preview' || record.status === 'asking'
+            ? h('button', { type: 'button', className: 'dsh-plan-btn', onClick: props.onOpen }, t('gen.banner.resume'))
+            : h('button', { type: 'button', className: 'dsh-plan-linkbtn', onClick: props.onOpen }, t('gen.banner.open')),
+          h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onCancel }, t('gen.cancel')),
+        ),
+      );
+    }
+
+    /** One editable field of the Understand step. */
+    function FieldChip(props) {
+      const { t, label, children } = props
+      return h('label', { className: 'dsh-plan-field' },
+        h('span', { className: 'dsh-plan-field-label' }, label),
+        children,
+      )
+    }
+
+    /** The Understand step: the parsed fields, each editable, then the start button. */
+    function UnderstandStep(props) {
+      const { t, record } = props
+      const parsed = record.parsed !== undefined ? record.parsed : {}
+      const [title, setTitle] = React.useState(parsed.title !== undefined ? parsed.title : '')
+      const [deadline, setDeadline] = React.useState(parsed.deadline !== undefined ? dateKeyOf(parsed.deadline) : '')
+      const [budget, setBudget] = React.useState(parsed.budgetMinPerDay !== undefined ? parsed.budgetMinPerDay : '')
+      const [saving, setSaving] = React.useState(false)
+      const budgets = GEN_BUDGETS.includes(budget) || budget === '' ? GEN_BUDGETS : [...GEN_BUDGETS, budget].sort((left, right) => left - right)
+      const submit = async (start) => {
+        const patch = {}
+        if (title.trim() !== '') patch.title = title.trim()
+        if (deadline !== '') {
+          const end = new Date(deadline + 'T23:59:59')
+          if (!Number.isNaN(end.getTime())) patch.deadline = end.getTime()
+        }
+        if (budget !== '') patch.budgetMinPerDay = budget
+        setSaving(true)
+        try {
+          await props.onPatch(patch, start)
+        } finally {
+          setSaving(false)
+        }
+      }
+      return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-understand' },
+        h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 1 })),
+        h('h2', { className: 'dsh-plan-h2' }, t('gen.understand.title')),
+        h('p', { className: 'dsh-plan-sub' }, t('gen.understand.sub')),
+        h('div', { className: 'dsh-plan-fields' },
+          h(FieldChip, { t, label: t('gen.field.title') },
+            h('input', { className: 'dsh-plan-field-input', value: title, onChange: (event) => { setTitle(event.target.value); }, 'aria-label': t('gen.field.title') })),
+          h(FieldChip, { t, label: t('gen.field.deadline') },
+            h('input', { className: 'dsh-plan-field-input', type: 'date', value: deadline, onChange: (event) => { setDeadline(event.target.value); }, 'aria-label': t('gen.field.deadline') })),
+          h(FieldChip, { t, label: t('gen.field.budget') },
+            h('select', {
+              className: 'dsh-plan-field-input',
+              value: budget,
+              onChange: (event) => { setBudget(event.target.value === '' ? '' : Number(event.target.value)); },
+              'aria-label': t('gen.field.budget'),
+            },
+              h('option', { value: '' }, t('gen.field.none')),
+              budgets.map((minutes) => h('option', { key: minutes, value: minutes }, t('gen.field.budget.value', { hours: budgetHours(minutes) }))),
+            )),
+          parsed.scope !== undefined ? h('span', { className: 'dsh-plan-field dsh-plan-field-static' },
+            h('span', { className: 'dsh-plan-field-label' }, t('gen.field.scope')),
+            h('span', { className: 'dsh-plan-field-scope' }, parsed.scope),
+          ) : null,
+        ),
+        h('div', { className: 'dsh-plan-wiz-note' }, t('gen.wizard.notwritten')),
+        h('div', { className: 'dsh-plan-wiz-actions' },
+          h('button', { type: 'button', className: 'dsh-plan-btn', disabled: saving, onClick: () => { void submit(true); } }, h(SparkGlyph, { size: 14 }), t('gen.understand.start')),
+        ),
+      )
+    }
+
+    /** The Research step: facts stream in as the agent reports them. */
+    function ResearchStep(props) {
+      const { t, record } = props
+      return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-research' },
+        h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 2 })),
+        h('h2', { className: 'dsh-plan-h2' }, t('gen.research.title')),
+        h('p', { className: 'dsh-plan-sub' }, t('gen.research.sub')),
+        record.mode === 'manual' && record.facts.length === 0 ? h('div', { className: 'dsh-plan-manual' },
+          h('p', null, t('gen.manual.body')),
+          h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onCopyPrompt }, t('gen.banner.copy')),
+        ) : null,
+        record.facts.length === 0
+          ? h('p', { className: 'dsh-plan-note' }, t('gen.research.empty'))
+          : h('ul', { className: 'dsh-plan-facts', 'aria-label': t('gen.decide.facts') },
+            record.facts.map((fact) => h('li', { key: fact.id, className: 'dsh-plan-fact dsh-plan-fact-' + fact.kind },
+              h('span', { className: 'dsh-plan-fact-mark', 'aria-hidden': 'true' }, fact.kind === 'ok' ? '✓' : fact.kind === 'warn' ? '!' : '·'),
+              h('span', { className: 'dsh-plan-fact-text' }, fact.text),
+            ))),
+        h('div', { className: 'dsh-plan-wiz-actions' },
+          h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onSkip }, t('gen.research.skip')),
+        ),
+      )
+    }
+
+    /** One question with its options; the recommended one is preselected. */
+    function QuestionCard(props) {
+      const { t, question, value, onPick } = props
+      return h('section', { className: 'dsh-plan-q', 'data-testid': 'plan-gen-question' },
+        h('div', { className: 'dsh-plan-q-head' },
+          h('span', { className: 'dsh-plan-q-n' }, String(props.index)),
+          h('h3', { className: 'dsh-plan-q-title' }, question.text),
+        ),
+        question.why !== undefined ? h('div', { className: 'dsh-plan-q-why' }, question.why) : null,
+        h('div', { className: 'dsh-plan-opts' }, question.options.map((option) => h('label', {
+          key: option.id,
+          className: 'dsh-plan-opt' + (value === option.id ? ' dsh-plan-opt-on' : ''),
+        },
+          h('input', { type: 'radio', name: question.id, checked: value === option.id, onChange: () => { onPick(question.id, option.id); } }),
+          h('span', { className: 'dsh-plan-radio', 'aria-hidden': 'true' }),
+          h('span', { className: 'dsh-plan-opt-body' },
+            h('span', { className: 'dsh-plan-opt-label' }, option.label, option.recommended ? h('span', { className: 'dsh-plan-tag' }, t('gen.decide.recommended')) : null),
+            option.detail !== undefined ? h('span', { className: 'dsh-plan-opt-detail' }, option.detail) : null,
+          ),
+        ))),
+      )
+    }
+
+    /** The Decide step: the agent's questions as cards, recommended answers preselected. */
+    function DecideStep(props) {
+      const { t, record } = props
+      const initial = {}
+      for (const question of record.questions) {
+        const recommended = question.options.find((option) => option.recommended)
+        initial[question.id] = question.answer !== undefined ? question.answer : recommended !== undefined ? recommended.id : question.options[0].id
+      }
+      const [answers, setAnswers] = React.useState(initial)
+      const [sending, setSending] = React.useState(false)
+      const submit = async () => {
+        setSending(true)
+        try {
+          await props.onAnswers(answers)
+        } finally {
+          setSending(false)
+        }
+      }
+      return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-decide' },
+        h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 3 })),
+        h('h2', { className: 'dsh-plan-h2' }, t('gen.decide.title', { count: record.questions.length })),
+        h('p', { className: 'dsh-plan-sub' }, t('gen.decide.sub')),
+        record.facts.length > 0 ? h('div', { className: 'dsh-plan-audit' },
+          h('span', { className: 'dsh-plan-audit-label' }, t('gen.decide.facts')),
+          record.facts.slice(-6).map((fact) => h('span', { key: fact.id, className: 'dsh-plan-fchip dsh-plan-fchip-' + fact.kind }, fact.text)),
+        ) : null,
+        record.questions.map((question, index) => h(QuestionCard, {
+          key: question.id,
+          t,
+          question,
+          index: index + 1,
+          value: answers[question.id],
+          onPick: (id, optionId) => { setAnswers({ ...answers, [id]: optionId }); },
+        })),
+        h('div', { className: 'dsh-plan-wiz-actions' },
+          h('button', { type: 'button', className: 'dsh-plan-gbtn', disabled: sending, onClick: () => { void props.onAnswers({}); } }, t('gen.decide.skip')),
+          h('button', { type: 'button', className: 'dsh-plan-btn', disabled: sending, onClick: () => { void submit(); } }, t('gen.decide.submit')),
+        ),
+      )
+    }
+
+    /** Inline start/due editor for one preview row. */
+    function BlockTimeEditor(props) {
+      const { t, block, onSave, onClose } = props
+      const [start, setStart] = React.useState(toDueInputValue(block.start))
+      const [due, setDue] = React.useState(toDueInputValue(block.due))
+      return h('div', { className: 'dsh-plan-blockedit', role: 'group', 'aria-label': t('gen.preview.edit.time') },
+        h('label', null, t('gen.preview.start'),
+          h('input', { type: 'datetime-local', value: start, onChange: (event) => { setStart(event.target.value); } })),
+        h('label', null, t('gen.preview.end'),
+          h('input', { type: 'datetime-local', value: due, onChange: (event) => { setDue(event.target.value); } })),
+        h('button', {
+          type: 'button',
+          className: 'dsh-plan-btn',
+          onClick: () => {
+            const startMs = new Date(start).getTime()
+            const dueMs = new Date(due).getTime()
+            if (Number.isNaN(startMs) || Number.isNaN(dueMs) || dueMs <= startMs) return
+            onSave({ start: startMs, due: dueMs })
+          },
+        }, t('gen.preview.save')),
+        h('button', { type: 'button', className: 'dsh-plan-linkbtn', onClick: onClose }, t('gen.preview.cancel')),
+      )
+    }
+
+    /** The Preview step: the scheduled draft grouped by day, editable, with risks and the done definition. */
+    function PreviewStep(props) {
+      const { t, record } = props
+      const [removed, setRemoved] = React.useState(() => new Set())
+      const [time, setTime] = React.useState({})
+      const [order, setOrder] = React.useState([])
+      const [editing, setEditing] = React.useState(null)
+      const [writing, setWriting] = React.useState(false)
+      const dragRef = React.useRef(null)
+      const edits = { removed, time, order }
+      const groups = groupSchedule(record, edits)
+      const summary = draftSummary(record, edits)
+      const removedCount = record.draft.steps.length - summary.steps
+      const toggle = (id) => {
+        const next = new Set(removed)
+        if (next.has(id)) next.delete(id)
+        else next.add(id)
+        setRemoved(next)
+      }
+      const move = (fromId, toId) => {
+        const ids = record.draft.steps.map((step) => step.id)
+        const currentOrder = order.length > 0 ? order.filter((id) => ids.includes(id)).concat(ids.filter((id) => !order.includes(id))) : ids
+        const from = currentOrder.indexOf(fromId)
+        const to = currentOrder.indexOf(toId)
+        if (from < 0 || to < 0 || from === to) return
+        const next = currentOrder.slice()
+        next.splice(from, 1)
+        next.splice(to, 0, fromId)
+        setOrder(next)
+      }
+      const write = async () => {
+        setWriting(true)
+        try {
+          await props.onConfirm({
+            removed: [...removed],
+            time,
+            order: order.filter((id) => !removed.has(id)),
+          })
+        } finally {
+          setWriting(false)
+        }
+      }
+      return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-preview' },
+        h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 4 })),
+        h('h2', { className: 'dsh-plan-h2' },
+          t('gen.preview.title', { steps: summary.steps, days: summary.days }),
+          summary.bufferDays !== undefined ? ' · ' + t('gen.preview.buffer', { count: summary.bufferDays }) : '',
+          summary.over ? ' · ' + t('gen.preview.over') : ''),
+        h('p', { className: 'dsh-plan-sub' }, t('gen.preview.sub') + (removedCount > 0 ? ' ' + t('gen.preview.removed', { count: removedCount }) : '')),
+        h('div', { className: 'dsh-plan-two' },
+          h('div', { className: 'dsh-plan-outline' },
+            groups.length === 0 ? h('p', { className: 'dsh-plan-note' }, t('gen.preview.empty')) : null,
+            groups.map((group) => [
+              h('div', { key: 'day-' + group.day, className: 'dsh-plan-day' },
+                h('b', null, dayLabelOf(group.day, startOfDay(Date.now()), t)),
+                h('span', null, t('gen.preview.day.count', { count: group.blocks.length })),
+                h('span', { className: 'dsh-plan-day-line' }),
+              ),
+              h('ul', { key: 'steps-' + group.day, className: 'dsh-plan-steps' }, group.blocks.map((block) => {
+                const step = block.step
+                const off = removed.has(step.id)
+                return h('li', {
+                  key: step.id,
+                  className: off ? 'dsh-plan-step dsh-plan-step-off' : 'dsh-plan-step',
+                  draggable: true,
+                  onDragStart: (event) => { dragRef.current = step.id; event.dataTransfer.effectAllowed = 'move'; },
+                  onDragOver: (event) => { event.preventDefault(); },
+                  onDrop: (event) => { event.preventDefault(); if (dragRef.current !== null) move(dragRef.current, step.id); dragRef.current = null; },
+                },
+                  h('span', { className: 'dsh-plan-grip', 'aria-hidden': 'true' }, '⠿'),
+                  h('input', {
+                    type: 'checkbox',
+                    className: 'dsh-plan-check',
+                    checked: !off,
+                    'aria-label': step.text,
+                    onChange: () => { toggle(step.id); },
+                  }),
+                  h('span', { className: 'dsh-plan-pdot dsh-plan-pdot-' + (step.priority !== undefined ? step.priority : 'none') }),
+                  h('span', { className: 'dsh-plan-step-text' }, step.text,
+                    step.phase !== undefined ? h('span', { className: 'dsh-plan-tag dsh-plan-tag-muted' }, step.phase) : null),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-plan-step-when',
+                    title: t('gen.preview.edit.time'),
+                    onClick: () => { setEditing(editing === step.id ? null : step.id); },
+                  }, formatDue(block.start, Date.now(), t, false) + ' – ' + formatDue(block.due, Date.now(), t, true)),
+                  step.notes !== undefined ? h('span', { className: 'dsh-plan-step-note', title: step.notes }, step.notes) : null,
+                )
+              })),
+            ]),
+            h('div', { className: 'dsh-plan-wiz-note' }, t('gen.wizard.notwritten')),
+          ),
+          h('aside', { className: 'dsh-plan-side' },
+            h('div', { className: 'dsh-plan-box' },
+              h('div', { className: 'dsh-plan-box-title' }, t('gen.preview.risks'), h('span', null, String(record.draft.risks.length))),
+              h('ul', null, record.draft.risks.map((risk, index) => h('li', { key: index },
+                h('span', { className: 'dsh-plan-risk-mark', 'aria-hidden': 'true' }, '!'),
+                h('span', null, risk.text, risk.fallback !== undefined ? h('i', null, '→ ' + risk.fallback) : null),
+              ))),
+            ),
+            h('div', { className: 'dsh-plan-box' },
+              h('div', { className: 'dsh-plan-box-title' }, t('gen.preview.dod'), h('span', null, String(record.draft.dod.length))),
+              h('ul', { className: 'dsh-plan-dod' }, record.draft.dod.map((item, index) => h('li', { key: index },
+                h('span', { className: 'dsh-plan-dod-mark', 'aria-hidden': 'true' }),
+                h('span', null, item),
+              ))),
+            ),
+          ),
+        ),
+        editing !== null ? (() => {
+          const block = record.schedule.find((one) => one.id === editing)
+          if (block === undefined) return null
+          return h(BlockTimeEditor, {
+            t,
+            block: time[editing] !== undefined ? { start: time[editing].start, due: time[editing].due } : block,
+            onClose: () => { setEditing(null); },
+            onSave: (when) => { setTime({ ...time, [editing]: when }); setEditing(null); },
+          })
+        })() : null,
+        h('div', { className: 'dsh-plan-wiz-actions dsh-plan-wiz-actions-end' },
+          h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onBack }, t('gen.preview.back')),
+          h('button', {
+            type: 'button',
+            className: 'dsh-plan-btn',
+            disabled: writing || summary.steps === 0,
+            onClick: () => { void write(); },
+          }, t('gen.preview.write', { count: summary.steps })),
+        ),
+      )
+    }
+
+    /** The wizard overlay: a stage rail on the left, the current step on the right. */
+    function GeneratorWizard(props) {
+      const { t, record } = props
+      const stage = GEN_STAGE_OF[record.status] !== undefined ? GEN_STAGE_OF[record.status] : -1
+      let body
+      if (record.status === 'failed' || record.status === 'cancelled') {
+        body = h('div', { className: 'dsh-plan-wiz-step' },
+          h('div', { className: 'dsh-plan-eyebrow' }, t('gen.stage.' + record.status)),
+          h('h2', { className: 'dsh-plan-h2' }, record.status === 'failed' ? t('gen.failed.title') : t('gen.cancelled.title')),
+          record.error !== undefined ? h('p', { className: 'dsh-plan-sub' }, record.error) : h('p', { className: 'dsh-plan-sub' }, t('gen.cancelled.sub')),
+          h('div', { className: 'dsh-plan-wiz-actions' },
+            record.status === 'failed' ? h('button', { type: 'button', className: 'dsh-plan-btn', onClick: props.onRetry }, t('gen.failed.retry')) : null,
+            h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onClose }, t('gen.write.close')),
+          ),
+        )
+      } else if (record.status === 'committed') {
+        const plan = props.plans.find((one) => one.id === record.planId)
+        body = h('div', { className: 'dsh-plan-wiz-step dsh-plan-wiz-step-center', 'data-testid': 'plan-gen-written' },
+          h('div', { className: 'dsh-plan-written-icon' }, h('span', { className: 'dsh-plan-stage-check' })),
+          h('h2', { className: 'dsh-plan-h2' }, t('gen.write.title')),
+          h('p', { className: 'dsh-plan-sub' }, t('gen.write.body', { title: plan !== undefined ? plan.title : record.draft !== undefined ? record.draft.title : record.goal, count: record.draft !== undefined ? record.draft.steps.length - (record.edits !== undefined ? record.edits.removed.length : 0) : 0 })),
+          h('div', { className: 'dsh-plan-wiz-actions' },
+            h('button', { type: 'button', className: 'dsh-plan-btn', onClick: () => { props.onOpenPlan(record.planId); } }, t('gen.write.open')),
+            h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onClose }, t('gen.write.close')),
+          ),
+        )
+      } else if (record.status === 'parsing') {
+        body = h(UnderstandStep, { t, record, onPatch: props.onPatch })
+      } else if (record.status === 'asking') {
+        body = h(DecideStep, { t, record, onAnswers: props.onAnswers })
+      } else if (record.status === 'preview') {
+        body = h(PreviewStep, { t, record, onConfirm: props.onConfirm, onBack: props.onBack })
+      } else if (record.status === 'drafting') {
+        body = h('div', { className: 'dsh-plan-wiz-step dsh-plan-wiz-step-center' },
+          h('p', { className: 'dsh-plan-note' }, t('gen.waiting.draft')),
+        )
+      } else {
+        body = h(ResearchStep, { t, record, onSkip: props.onSkip, onCopyPrompt: props.onCopyPrompt })
+      }
+      const started = new Date(record.createdAt)
+      return h('div', { className: 'dsh-plan-wiz', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('gen.wizard.title'), 'data-testid': 'plan-gen-wizard' },
+        h('aside', { className: 'dsh-plan-wiz-side' },
+          h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.title')),
+          h('div', { className: 'dsh-plan-wiz-goal' }, record.goal),
+          h(StageRail, { t, record, vertical: true }),
+          h('div', { className: 'dsh-plan-wiz-foot' },
+            record.mode === 'manual' ? t('gen.wizard.source.manual') : t('gen.wizard.source.session'),
+            h('br', null),
+            t('gen.wizard.elapsed', { time: pad2(started.getHours()) + ':' + pad2(started.getMinutes()) }),
+          ),
+        ),
+        h('section', { className: 'dsh-plan-wiz-main' },
+          h('div', { className: 'dsh-plan-wiz-body' }, body),
+          h('div', { className: 'dsh-plan-wiz-bar' },
+            h('div', { className: 'dsh-plan-wiz-bar-l' },
+              h('span', { className: 'dsh-plan-bar-hint' }, t('gen.wizard.notwritten')),
+            ),
+            h('div', { className: 'dsh-plan-wiz-bar-r' },
+              GEN_ACTIVE.includes(record.status) ? h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onMinimize }, t('gen.wizard.minimize')) : null,
+              GEN_ACTIVE.includes(record.status) ? h('button', { type: 'button', className: 'dsh-plan-gbtn dsh-plan-gbtn-danger', onClick: props.onCancel }, t('gen.cancel')) : null,
+              !GEN_ACTIVE.includes(record.status) ? h('button', { type: 'button', className: 'dsh-plan-btn', onClick: props.onClose }, t('gen.write.close')) : null,
+            ),
+          ),
+        ),
+      )
+    }
 
     /**
      * The Plan panel body: heading with the remaining and overdue counts, the
-     * Today / Plans / All tab row, and each tab's content — the day's slice
-     * with one-click postpone, the plan cards with progress bars and inline
-     * step adding, and the full filterable list.
+     * Today / Calendar / Plans / All tab row, and each tab's content — the
+     * day's slice with one-click postpone, the plan cards with progress bars
+     * and inline step adding, and the full filterable list. Above the Plans
+     * tab sits the plan generator's goal bar; a running generation shows its
+     * banner under the tabs and opens the wizard overlay on demand.
      *
      * Data flow: `mode` is `'loading'` until the first route answer decides
      * between the shared store (`'api'`) and this browser's legacy copy
@@ -4286,6 +5166,9 @@ window.__ModuleLoader__.load({
       const [expandedPlanId, setExpandedPlanId] = React.useState(null);
       // The trashed records the route reports, newest deletion first.
       const [trash, setTrash] = React.useState([]);
+      // The plan generator's records, newest first; the wizard follows one by id.
+      const [generations, setGenerations] = React.useState([]);
+      const [wizardId, setWizardId] = React.useState(null);
       // The day the Today tab is viewing: null means today itself.
       const [viewDay, setViewDay] = React.useState(null);
       // The todo whose text/notes are being edited inline: { id, text, notes }.
@@ -4353,6 +5236,7 @@ window.__ModuleLoader__.load({
         setTodos(body.todos);
         if (Array.isArray(body.plans)) setPlans(body.plans);
         setTrash(Array.isArray(body.trash) ? body.trash : []);
+        if (Array.isArray(body.generations)) setGenerations(body.generations);
       }
 
       /** Move this browser's legacy items into the shared list, once. */
@@ -4501,6 +5385,24 @@ window.__ModuleLoader__.load({
       const completedCount = todos.length - remaining;
       const planById = new Map(plans.map((plan) => [plan.id, plan]));
       const todayStart = startOfDay(now);
+      // The plan generator: the newest unfinished record, and the one the wizard shows.
+      const activeGen = generations.find((record) => GEN_ACTIVE.includes(record.status)) || undefined;
+      const wizardRecord = wizardId !== null ? generations.find((record) => record.id === wizardId) : undefined;
+      // A record the user minimized stays minimized until another record takes over.
+      const minimizedGenRef = React.useRef(null);
+      React.useEffect(() => {
+        if (activeGen === undefined) return;
+        if (minimizedGenRef.current === activeGen.id) return;
+        // Questions or a preview arrive: surface them in the wizard.
+        if (wizardId === null && (activeGen.status === 'asking' || activeGen.status === 'preview')) setWizardId(activeGen.id);
+      }, [activeGen, wizardId]);
+      React.useEffect(() => {
+        if (wizardId !== null && wizardRecord === undefined) setWizardId(null);
+      }, [wizardId, wizardRecord]);
+      const minimizeWizard = () => {
+        minimizedGenRef.current = wizardId;
+        setWizardId(null);
+      }
       const viewDayStart = viewDay !== null ? viewDay : todayStart;
       const viewDayEndDate = new Date(viewDayStart);
       viewDayEndDate.setDate(viewDayEndDate.getDate() + 1);
@@ -4668,6 +5570,72 @@ window.__ModuleLoader__.load({
           }
           setActionError(true);
           return false;
+        }
+      }
+
+      // ── Plan generator actions: every write goes to the route, never to a local copy ──
+
+      /** POST one generation.* action, adopt the returned state, and let `pick` read extra fields. */
+      async function genRun(payload, pick) {
+        setActionError(false);
+        if (mode !== 'api') {
+          setActionError(true);
+          return false;
+        }
+        try {
+          const body = await apiPost(payload);
+          applyResponse(body);
+          if (pick !== undefined) pick(body);
+          return true;
+        } catch (_error) {
+          void syncFromApi(false);
+          setActionError(true);
+          return false;
+        }
+      }
+
+      /** The goal bar's submit: a record in `parsing`, opened in the wizard. */
+      const startGeneration = async (goal) => {
+        await genRun({ action: 'generation.create', goal }, (body) => {
+          if (body !== null && typeof body === 'object' && body.generation !== undefined) setWizardId(body.generation.id);
+        });
+      }
+
+      /** The Understand step: save the edited fields, then start the research on request. */
+      const patchGeneration = async (id, patch, start) => {
+        if (!(await genRun({ action: 'generation.updateParsed', id, ...patch }))) return;
+        if (start) await genRun({ action: 'generation.start', id });
+      }
+
+      /** The Decide step's answers go back to the conversation as the next prompt. */
+      const answerGeneration = (id, answers) => genRun({ action: 'generation.answer', id, answers });
+      const skipGenerationResearch = (id) => genRun({ action: 'generation.skipResearch', id });
+
+      /** The Preview step's write: the panel, not the agent, commits the plan. */
+      const confirmGeneration = async (id, edits) => {
+        const written = await genRun({ action: 'generation.confirm', id, edits });
+        if (written) setTab('plans');
+        return written;
+      }
+
+      /** Stop a generation; its record stays visible until the wizard closes. */
+      const cancelGeneration = (id) => genRun({ action: 'generation.cancel', id });
+
+      /** Start over from a failed record's goal. */
+      const retryGeneration = (record) => {
+        setWizardId(null);
+        void startGeneration(record.goal);
+      }
+
+      /** Manual mode: fetch the generator prompt and put it on the clipboard. */
+      const copyGenerationPrompt = async (id) => {
+        try {
+          const body = await apiPost({ action: 'generation.prompt', id });
+          if (typeof body.prompt !== 'string') throw new Error('no prompt');
+          await navigator.clipboard.writeText(body.prompt);
+          setNotice({ text: t('gen.banner.manual'), tag: 'gen' });
+        } catch (_error) {
+          setActionError(true);
         }
       }
 
@@ -5074,7 +6042,7 @@ window.__ModuleLoader__.load({
       const exportJson = () => {
         const date = new Date();
         const stamp = date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
-        const body = JSON.stringify({ version: 8, exportedAt: date.toISOString(), plans, todos }, null, 2);
+        const body = JSON.stringify({ version: 9, exportedAt: date.toISOString(), plans, todos }, null, 2);
         downloadText('plan-assistant-' + stamp + '.json', body, 'application/json;charset=utf-8');
       };
 
@@ -6644,6 +7612,8 @@ window.__ModuleLoader__.load({
       const plansBlock = mode === 'loading'
         ? h('p', { className: 'dsh-plan-note', role: 'status' }, t('loading'))
         : h('div', null,
+        // The plan generator's goal bar sits on top of the Plans tab (api mode only).
+        mode === 'api' ? h(GoalBar, { key: 'goal', t, onSubmit: (goal) => { void startGeneration(goal); } }) : null,
         mode !== 'api'
           ? h('p', { className: 'dsh-plan-note' }, t('plans.unavailable'))
           : h('p', { className: 'dsh-plan-note' }, t('plan.new.hint')),
@@ -6831,6 +7801,24 @@ window.__ModuleLoader__.load({
         onKeyDown: onPanelKeyDown,
       },
         h('style', null, CSS),
+        // The plan generator's wizard covers the panel while one record is open.
+        wizardRecord !== undefined ? h(GeneratorWizard, {
+          key: 'gen-wizard',
+          t,
+          record: wizardRecord,
+          plans,
+          onPatch: (patch, start) => patchGeneration(wizardRecord.id, patch, start),
+          onAnswers: (answers) => answerGeneration(wizardRecord.id, answers),
+          onSkip: () => skipGenerationResearch(wizardRecord.id),
+          onConfirm: (edits) => confirmGeneration(wizardRecord.id, edits),
+          onBack: () => { setTab('plans'); setWizardId(null); },
+          onCancel: () => { void cancelGeneration(wizardRecord.id); },
+          onClose: () => { setWizardId(null); },
+          onMinimize: minimizeWizard,
+          onRetry: () => { retryGeneration(wizardRecord); },
+          onCopyPrompt: () => { void copyGenerationPrompt(wizardRecord.id); },
+          onOpenPlan: (planId) => { setWizardId(null); setTab('plans'); setExpandedPlanId(planId); },
+        }) : null,
         composerOpen ? h('div', {
           className: 'dsh-plan-popover-overlay',
           onClick: () => { setComposerOpen(false); },
@@ -6941,6 +7929,17 @@ window.__ModuleLoader__.load({
                 onClick: () => { setTab(value); },
               }, t('tab.' + value))),
             ),
+            // A running generation shows its progress under the tabs while the wizard is closed.
+            activeGen !== undefined && wizardId === null
+              ? h(GenBanner, {
+                key: 'gen-banner',
+                t,
+                record: activeGen,
+                onOpen: () => { minimizedGenRef.current = null; setWizardId(activeGen.id); },
+                onCancel: () => { void cancelGeneration(activeGen.id); },
+                onCopyPrompt: () => { void copyGenerationPrompt(activeGen.id); },
+              })
+              : null,
             tab === 'today' ? todayBlock : tab === 'calendar' ? calendarBlock : tab === 'plans' ? plansBlock : allBlock,
             undoState !== null ? h('div', { className: 'dsh-plan-undo', role: 'status' },
               h('span', { className: 'dsh-plan-undo-text' },
@@ -7087,7 +8086,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       // Pure helpers exposed for the bundled tests; the loader ignores them.
-      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, parseImportText, weekStats },
+      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, parseImportText, weekStats, groupSchedule, draftSummary, budgetHours },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'plan-assistant: dictionaries');
         const t = ctx.locale.bind(NS);

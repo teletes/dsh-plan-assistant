@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Client half tests: the module loads through the stubbed loader, the factory
  * runs with a minimal React, apply() registers the locale dictionaries, and
  * the en/zh key sets stay in exact parity with the new 3.0 keys present.
@@ -290,7 +290,7 @@ test('the recurring badge, skip control, and search box are wired', () => {
   assert.match(source, /search\.none/)
   assert.match(source, /matchesSearch/)
   // The JSON backup mirrors the storage schema version.
-  assert.match(source, /version: 8/)
+  assert.match(source, /version: 9/)
 })
 
 test('no dictionary key ends with a dangling dynamic prefix', () => {
@@ -578,4 +578,69 @@ test('the plan-deletion confirmation offers all / plan only / cancel', () => {
   // The undo bar restores a plan before its cascaded steps, one request at a time.
   assert.match(source, /ids: \[plan\.id, \.\.\.stepIds\], title/)
   assert.match(source, /chain\.then\(\(\) => restoreItem\(one\)\)/)
+})
+
+test('the plan-generator keys exist in both dictionaries', () => {
+  const dictionaries = captureLocale().dict
+  for (const key of ['gen.goal.placeholder', 'gen.start', 'gen.banner.title', 'gen.stage.parsing', 'gen.stage.preview', 'gen.wizard.title',
+    'gen.understand.start', 'gen.research.skip', 'gen.decide.submit', 'gen.decide.recommended', 'gen.preview.write', 'gen.preview.risks',
+    'gen.preview.dod', 'gen.write.title', 'gen.failed.retry', 'gen.cancelled.title', 'gen.banner.copy']) {
+    assert.ok(dictionaries.en[key] !== undefined, 'en lacks ' + key)
+    assert.ok(dictionaries.zh[key] !== undefined, 'zh lacks ' + key)
+  }
+  assert.match(dictionaries.zh['gen.wizard.step'], /\{n\}/)
+  assert.match(dictionaries.en['gen.preview.write'], /\{count\}/)
+})
+
+test('the goal bar, banner, wizard, and generator actions are wired', () => {
+  assert.match(source, /function GoalBar/)
+  assert.match(source, /function GenBanner/)
+  assert.match(source, /function GeneratorWizard/)
+  assert.match(source, /function UnderstandStep/)
+  assert.match(source, /function ResearchStep/)
+  assert.match(source, /function DecideStep/)
+  assert.match(source, /function PreviewStep/)
+  assert.match(source, /'data-testid': 'plan-goal'/)
+  assert.match(source, /'data-testid': 'plan-gen-banner'/)
+  assert.match(source, /'data-testid': 'plan-gen-wizard'/)
+  assert.match(source, /'data-testid': 'plan-gen-preview'/)
+  assert.match(source, /'data-testid': 'plan-gen-question'/)
+  assert.match(source, /action: 'generation\.create'/)
+  assert.match(source, /action: 'generation\.start'/)
+  assert.match(source, /action: 'generation\.answer'/)
+  assert.match(source, /action: 'generation\.confirm'/)
+  assert.match(source, /action: 'generation\.cancel'/)
+  assert.match(source, /action: 'generation\.prompt'/)
+  // The panel commits the draft itself; the wizard never posts a plain add for a generation.
+  assert.match(source, /const confirmGeneration = async \(id, edits\) =>/)
+  assert.match(source, /if \(Array\.isArray\(body\.generations\)\) setGenerations\(body\.generations\)/)
+})
+
+test('groupSchedule and draftSummary honor removed steps and moved blocks', () => {
+  const { groupSchedule, draftSummary, budgetHours } = loadHelpers()
+  const day = new Date()
+  day.setHours(9, 0, 0, 0)
+  const record = {
+    parsed: { deadline: day.getTime() + 5 * 86400000 },
+    draft: { title: 'T', steps: [{ id: 'a', text: 'A' }, { id: 'b', text: 'B' }, { id: 'c', text: 'C' }], risks: [], dod: [] },
+    schedule: [
+      { id: 'a', start: day.getTime(), due: day.getTime() + 3600000 },
+      { id: 'b', start: day.getTime() + 3600000, due: day.getTime() + 7200000 },
+      { id: 'c', start: day.getTime() + 86400000, due: day.getTime() + 86400000 + 3600000 },
+    ],
+    summary: { days: 2, bufferDays: 4 },
+  }
+  assert.equal(groupSchedule(record).length, 2)
+  assert.equal(groupSchedule(record).at(0).blocks.length, 2)
+  const edits = { removed: new Set(['b']), time: { c: { start: day.getTime() + 7200000, due: day.getTime() + 3 * 3600000 } }, order: [] }
+  const edited = groupSchedule(record, edits)
+  assert.equal(edited.length, 1)
+  sameJson(edited[0].blocks.map((block) => block.step.id), ['a', 'c'])
+  const summary = draftSummary(record, edits)
+  assert.equal(summary.steps, 2)
+  assert.equal(summary.days, 1)
+  assert.equal(summary.bufferDays, 5)
+  assert.equal(summary.over, false)
+  assert.equal(budgetHours(360), '6')
+  assert.equal(budgetHours(150), '2.5')
 })
