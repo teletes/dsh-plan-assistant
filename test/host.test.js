@@ -648,3 +648,14 @@ test('the items route carries tags/pinned and postpones negatively', async () =>
   assert.ok(shifted.todos.find((todo) => todo.id === id).due < before)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
+
+test('package.json starts without a byte-order mark (the plugin manager JSON.parses it)', () => {
+  // Windows PowerShell's `Set-Content -Encoding UTF8` writes a BOM; DSH's
+  // plugin manager then fails with "Unexpected token" and the whole bundle
+  // disappears from the profile. Guard the manifest and the locale files.
+  for (const name of ['package.json', 'locale/en.json', 'locale/zh.json']) {
+    const bytes = fs.readFileSync(path.join(bundleDir, name))
+    assert.ok(!(bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf), name + ' starts with a BOM')
+    assert.doesNotThrow(() => JSON.parse(bytes.toString('utf8')), name + ' must parse as JSON')
+  }
+})

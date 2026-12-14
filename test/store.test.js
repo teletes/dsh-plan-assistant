@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Store v4 tests: edit patches, bulk writes, trash/restore, postpone,
  * derived plan completion, start/notes fields, and schema migration.
  * Every store binds to its own temp directory; no test touches real data.

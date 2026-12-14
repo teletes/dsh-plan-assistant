@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Client half tests: the module loads through the stubbed loader, the factory
  * runs with a minimal React, apply() registers the locale dictionaries, and
  * the en/zh key sets stay in exact parity with the new 3.0 keys present.
