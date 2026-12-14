@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Store v4 tests: edit patches, bulk writes, trash/restore, postpone,
  * derived plan completion, start/notes fields, and schema migration.
  * Every store binds to its own temp directory; no test touches real data.
@@ -64,7 +64,7 @@ test('v3 files load without a trash list and upgrade on first write', () => {
   assert.equal(store.listPlans().length, 1)
   store.addTodo('新待办')
   const disk = JSON.parse(fs.readFileSync(file, 'utf8'))
-  assert.equal(disk.version, 8)
+  assert.equal(disk.version, 9)
   assert.deepEqual(disk.trash, [])
   assert.equal(disk.rev, 8)
   fs.rmSync(dir, { recursive: true, force: true })
@@ -394,7 +394,7 @@ test('rollover spawns every missed round and keeps clock times', () => {
   assert.equal(todos.filter((todo) => todo.id === added.id).length, 1)
   // The spawned flag and schema version persist.
   const disk = readDisk(ctx)
-  assert.equal(disk.version, 8)
+  assert.equal(disk.version, 9)
   assert.equal(disk.todos.filter((todo) => todo.spawned === true).length, 4)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
@@ -510,14 +510,14 @@ test('editing the newest round rule drives the next spawn', () => {
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
 
-test('a recurring todo needs a due anchor and persists as schema v8', () => {
+test('a recurring todo needs a due anchor and persists as schema v9', () => {
   const ctx = fresh()
   assert.throws(() => ctx.store.addTodo('无锚点', undefined, undefined, undefined, undefined, { freq: 'daily' }), /schedule anchor/)
   assert.throws(() => ctx.store.addTodo('坏规则', 100, undefined, undefined, undefined, { freq: 'nope' }), /valid rule/)
   const added = ctx.store.addTodo('每日阅读', 1799000000000, undefined, undefined, undefined, { freq: 'weekly', weekdays: [1, 5] })
   assert.equal(added.repeat.freq, 'weekly')
   const disk = readDisk(ctx)
-  assert.equal(disk.version, 8)
+  assert.equal(disk.version, 9)
   assert.deepEqual(disk.todos[0].repeat, { freq: 'weekly', weekdays: [1, 5] })
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })

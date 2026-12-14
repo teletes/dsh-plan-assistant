@@ -63,13 +63,30 @@ export const MAX_TEXT = 500
 /** Longest notes body kept on one todo. */
 export const MAX_NOTES = 2000
 /** Storage schema version; bump when the stored shape changes. */
-const DATA_VERSION = 8
+const DATA_VERSION = 9
 /** Deleted records older than this leave the trash on load or push. */
 const TRASH_KEEP_MS = 7 * 24 * 60 * 60 * 1000
 /** Most recent deleted records the trash retains. */
 const TRASH_MAX = 50
+/** Most plan-generation records kept, newest first. */
+const GENERATIONS_MAX = 20
 /** A `until` date is a plain local calendar day. */
 const UNTIL_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+/** Generation lifecycle, in the wizard's stage order. */
+export const GENERATION_STATUSES = ['parsing', 'researching', 'asking', 'drafting', 'preview', 'committed', 'failed', 'cancelled']
+/** Allowed generation transitions; anything else is a STATE_CONFLICT. */
+export const GENERATION_TRANSITIONS = {
+  parsing: ['researching', 'failed', 'cancelled'],
+  researching: ['asking', 'drafting', 'preview', 'failed', 'cancelled'],
+  asking: ['researching', 'failed', 'cancelled'],
+  drafting: ['preview', 'failed', 'cancelled'],
+  preview: ['drafting', 'committed', 'failed', 'cancelled'],
+  committed: [],
+  failed: [],
+  cancelled: [],
+}
+/** Statuses a generation can still be written to. */
+const GENERATION_ACTIVE = ['parsing', 'researching', 'asking', 'drafting', 'preview']
 
 /** Resolve the DSH data root the same way the host and sibling plugins do. */
 function dshHome() {
@@ -261,12 +278,13 @@ function readSnapshot(file) {
           plans: sanitizePlans(parsed.plans),
           todos: sanitizeTodos(parsed.todos),
           trash: sanitizeTrash(parsed.trash),
+          generations: sanitizeGenerations(parsed.generations),
           rev,
         }
       }
       if (Array.isArray(parsed.items)) {
         // v2 (and the v1 legacy shape): the flat item list becomes the todos.
-        return { plans: [], todos: sanitizeTodos(parsed.items), trash: [], rev }
+        return { plans: [], todos: sanitizeTodos(parsed.items), trash: [], generations: [], rev }
       }
     }
     return undefined
@@ -287,6 +305,288 @@ function pruneTrash(entries, now) {
   const cutoff = now - TRASH_KEEP_MS
   const fresh = entries.filter((entry) => entry.deletedAt >= cutoff)
   return fresh.length > TRASH_MAX ? fresh.slice(fresh.length - TRASH_MAX) : fresh
+}
+
+// ── Plan-generation records (the wizard's shared state) ──
+
+/** Bounded optional string. */
+function clip(value, max) {
+  return typeof value === 'string' && value.trim() !== '' ? value.slice(0, max) : undefined
+}
+
+/** Finite number or undefined. */
+function finite(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/** The parsed goal fields; every member is optional. */
+export function sanitizeParsed(raw) {
+  if (raw === null || typeof raw !== 'object') return {}
+  const budget = finite(raw.budgetMinPerDay)
+  return {
+    ...(clip(raw.title, MAX_TEXT) !== undefined ? { title: clip(raw.title, MAX_TEXT) } : {}),
+    ...(finite(raw.deadline) !== undefined ? { deadline: finite(raw.deadline) } : {}),
+    ...(budget !== undefined ? { budgetMinPerDay: Math.min(720, Math.max(30, Math.round(budget))) } : {}),
+    ...(clip(raw.scope, 200) !== undefined ? { scope: clip(raw.scope, 200) } : {}),
+    ...(Array.isArray(raw.tags) ? { tags: sanitizeTags(raw.tags) } : {}),
+  }
+}
+
+/** Accept one stored generation record or reject it. */
+export function sanitizeGeneration(raw) {
+  if (raw === null || typeof raw !== 'object') return null
+  if (typeof raw.id !== 'string' || typeof raw.goal !== 'string') return null
+  if (!GENERATION_STATUSES.includes(raw.status)) return null
+  const facts = Array.isArray(raw.facts)
+    ? raw.facts.slice(0, 60).map((fact) => (
+      fact !== null && typeof fact === 'object' && typeof fact.text === 'string'
+        ? { id: typeof fact.id === 'string' ? fact.id : newId(), text: fact.text.slice(0, 120), kind: fact.kind === 'ok' || fact.kind === 'warn' ? fact.kind : 'info', at: finite(fact.at) !== undefined ? fact.at : Date.now() }
+        : null
+    )).filter((fact) => fact !== null)
+    : []
+  const questions = Array.isArray(raw.questions)
+    ? raw.questions.slice(0, 5).map((question, index) => {
+      if (question === null || typeof question !== 'object' || typeof question.text !== 'string') return null
+      const options = Array.isArray(question.options)
+        ? question.options.slice(0, 4).map((option, optionIndex) => ({
+          id: option !== null && typeof option === 'object' && typeof option.id === 'string' ? option.id : 'o' + (optionIndex + 1),
+          label: option !== null && typeof option === 'object' && typeof option.label === 'string' ? option.label.slice(0, 120) : '',
+          ...(option !== null && typeof option === 'object' && clip(option.detail, 300) !== undefined ? { detail: clip(option.detail, 300) } : {}),
+          recommended: option !== null && typeof option === 'object' && option.recommended === true,
+        })).filter((option) => option.label !== '')
+        : []
+      if (options.length < 2) return null
+      // Exactly one recommended option: the first flagged one, else the first.
+      const recommendedIndex = options.findIndex((option) => option.recommended)
+      const normalized = options.map((option, optionIndex) => ({ ...option, recommended: optionIndex === (recommendedIndex >= 0 ? recommendedIndex : 0) }))
+      const answer = question.answer
+      return {
+        id: typeof question.id === 'string' ? question.id : 'q' + (index + 1),
+        text: question.text.slice(0, 200),
+        ...(clip(question.why, 200) !== undefined ? { why: clip(question.why, 200) } : {}),
+        options: normalized,
+        ...(typeof answer === 'string' && normalized.some((option) => option.id === answer) ? { answer } : {}),
+      }
+    }).filter((question) => question !== null)
+    : []
+  return {
+    id: raw.id,
+    goal: raw.goal.slice(0, MAX_TEXT),
+    status: raw.status,
+    createdAt: finite(raw.createdAt) !== undefined ? raw.createdAt : Date.now(),
+    updatedAt: finite(raw.updatedAt) !== undefined ? raw.updatedAt : Date.now(),
+    ...(typeof raw.sessionId === 'string' ? { sessionId: raw.sessionId } : {}),
+    mode: raw.mode === 'manual' ? 'manual' : 'session',
+    parsed: sanitizeParsed(raw.parsed),
+    facts,
+    questions,
+    ...(raw.draft !== undefined && raw.draft !== null ? { draft: sanitizeDraft(raw.draft) } : {}),
+    ...(Array.isArray(raw.schedule) ? { schedule: raw.schedule.slice(0, 200).map((block) => (
+      block !== null && typeof block === 'object' && typeof block.id === 'string' && finite(block.start) !== undefined && finite(block.due) !== undefined
+        ? { id: block.id, start: block.start, due: block.due }
+        : null
+    )).filter((block) => block !== null) } : {}),
+    ...(raw.summary !== null && typeof raw.summary === 'object' && finite(raw.summary.days) !== undefined
+      ? { summary: { days: raw.summary.days, ...(finite(raw.summary.bufferDays) !== undefined ? { bufferDays: raw.summary.bufferDays } : {}), over: raw.summary.over === true } }
+      : {}),
+    ...(raw.edits !== undefined && raw.edits !== null && typeof raw.edits === 'object' ? { edits: sanitizeEdits(raw.edits) } : {}),
+    ...(typeof raw.planId === 'string' ? { planId: raw.planId } : {}),
+    ...(typeof raw.error === 'string' ? { error: raw.error.slice(0, 300) } : {}),
+    confirmedByUser: raw.confirmedByUser === true,
+  }
+}
+
+/** Accept a stored generation list, dropping malformed records. */
+export function sanitizeGenerations(raw) {
+  if (!Array.isArray(raw)) return []
+  const records = []
+  for (let i = 0; i < raw.length; i++) {
+    const record = sanitizeGeneration(raw[i])
+    if (record !== null) records.push(record)
+  }
+  return pruneGenerations(records)
+}
+
+/** Keep the newest GENERATIONS_MAX records. */
+function pruneGenerations(records) {
+  return records.length > GENERATIONS_MAX ? records.slice(records.length - GENERATIONS_MAX) : records
+}
+
+/** The draft an agent submits: steps with estimates, risks with fallbacks, a done definition. */
+export function sanitizeDraft(raw) {
+  if (raw === null || typeof raw !== 'object') throw new Error('draft must be an object')
+  const steps = Array.isArray(raw.steps) ? raw.steps : []
+  if (steps.length === 0) throw new Error('draft needs at least one step')
+  const cleanSteps = steps.slice(0, 200).map((step, index) => {
+    if (step === null || typeof step !== 'object') throw new Error('step ' + (index + 1) + ' must be an object')
+    const text = clip(step.text, MAX_TEXT)
+    if (text === undefined) throw new Error('step ' + (index + 1) + ' needs text')
+    const estimate = finite(step.estimateMin)
+    return {
+      id: typeof step.id === 'string' ? step.id : 's' + (index + 1),
+      text,
+      ...(clip(step.phase, 60) !== undefined ? { phase: clip(step.phase, 60) } : {}),
+      estimateMin: estimate !== undefined ? Math.min(480, Math.max(15, Math.round(estimate))) : 60,
+      ...(step.priority === 'q1' || step.priority === 'q2' || step.priority === 'q3' || step.priority === 'q4' ? { priority: step.priority } : {}),
+      ...(clip(step.notes, MAX_NOTES) !== undefined ? { notes: clip(step.notes, MAX_NOTES) } : {}),
+      ...(Array.isArray(step.dependsOn) ? { dependsOn: step.dependsOn.filter((id) => typeof id === 'string').slice(0, 10) } : {}),
+    }
+  })
+  const known = new Set(cleanSteps.map((step) => step.id))
+  for (const step of cleanSteps) {
+    if (step.dependsOn !== undefined) step.dependsOn = step.dependsOn.filter((id) => known.has(id) && id !== step.id)
+  }
+  const risks = Array.isArray(raw.risks)
+    ? raw.risks.slice(0, 10).map((risk) => ({
+      text: risk !== null && typeof risk === 'object' && typeof risk.text === 'string' ? risk.text.slice(0, 200) : '',
+      ...(risk !== null && typeof risk === 'object' && clip(risk.fallback, 200) !== undefined ? { fallback: clip(risk.fallback, 200) } : {}),
+    })).filter((risk) => risk.text !== '')
+    : []
+  const dod = Array.isArray(raw.dod) ? raw.dod.filter((item) => typeof item === 'string' && item.trim() !== '').slice(0, 10).map((item) => item.slice(0, 200)) : []
+  return {
+    title: clip(raw.title, MAX_TEXT) !== undefined ? clip(raw.title, MAX_TEXT) : 'Plan',
+    ...(finite(raw.deadline) !== undefined ? { deadline: finite(raw.deadline) } : {}),
+    steps: cleanSteps,
+    risks,
+    dod,
+  }
+}
+
+/** Panel-side edits before the commit: removed steps, time overrides, a new order. */
+export function sanitizeEdits(raw) {
+  const removed = Array.isArray(raw.removed) ? raw.removed.filter((id) => typeof id === 'string').slice(0, 200) : []
+  const time = {}
+  if (raw.time !== null && typeof raw.time === 'object') {
+    for (const [id, when] of Object.entries(raw.time).slice(0, 200)) {
+      if (when !== null && typeof when === 'object' && finite(when.start) !== undefined && finite(when.due) !== undefined) time[id] = { start: when.start, due: when.due }
+    }
+  }
+  const order = Array.isArray(raw.order) ? raw.order.filter((id) => typeof id === 'string').slice(0, 200) : []
+  return { removed, time, order }
+}
+
+/** Local clock time on a day: `hour:minute` as milliseconds since that day's midnight. */
+function atClock(dayStart, hour, minute) {
+  const date = new Date(dayStart)
+  date.setHours(hour, minute, 0, 0)
+  return date.getTime()
+}
+
+/** Default daily budget when the goal names none: six focused hours. */
+const DEFAULT_BUDGET_MIN = 360
+/** Shortest block worth scheduling. */
+const MIN_BLOCK_MIN = 15
+/** Pause between two blocks of one day. */
+const BLOCK_GAP_MIN = 10
+/** A day with less than this left today starts tomorrow instead. */
+const MIN_TODAY_LEFT_MIN = 30
+
+/**
+ * Spread draft steps over days: dependencies first, every day at most
+ * `budgetMinPerDay` minutes of blocks starting 09:00 (today from now on when
+ * enough is left), and a buffer-day count against the deadline. Pure.
+ * @param steps - sanitized draft steps.
+ * @param parsed - the generation's parsed fields (`budgetMinPerDay`, `deadline`).
+ * @param nowMs - the scheduling moment.
+ * @returns `{ blocks: [{ id, start, due }], days, bufferDays?, over }`
+ */
+export function scheduleDraft(steps, parsed, nowMs) {
+  const budget = parsed !== null && typeof parsed === 'object' && finite(parsed.budgetMinPerDay) !== undefined
+    ? Math.min(720, Math.max(30, parsed.budgetMinPerDay))
+    : DEFAULT_BUDGET_MIN
+  const order = topoOrder(steps)
+  const blocks = []
+  let dayStart = startOfDayLocal(nowMs)
+  let cursor = Math.max(nowMs + 15 * 60000, atClock(dayStart, 9, 0))
+  let capacity = Math.min(budget, Math.floor((atClock(dayStart, 22, 0) - cursor) / 60000))
+  if (capacity < MIN_TODAY_LEFT_MIN) {
+    dayStart = shiftDays(dayStart, 1)
+    cursor = atClock(dayStart, 9, 0)
+    capacity = budget
+  }
+  let used = 0
+  const days = new Set([dayStart])
+  const nextDay = () => {
+    dayStart = shiftDays(dayStart, 1)
+    cursor = atClock(dayStart, 9, 0)
+    capacity = budget
+    used = 0
+    days.add(dayStart)
+  }
+  for (const step of order) {
+    const estimate = step.estimateMin !== undefined ? step.estimateMin : 60
+    if (used > 0 && used + estimate > capacity) nextDay()
+    blocks.push({ id: step.id, start: cursor, due: cursor + estimate * 60000 })
+    cursor += (estimate + BLOCK_GAP_MIN) * 60000
+    used += estimate + BLOCK_GAP_MIN
+    if (used >= capacity - (MIN_BLOCK_MIN - 1)) nextDay()
+  }
+  const deadline = parsed !== null && typeof parsed === 'object' ? finite(parsed.deadline) : undefined
+  let bufferDays
+  let over = false
+  if (deadline !== undefined && blocks.length > 0) {
+    const lastDay = startOfDayLocal(blocks[blocks.length - 1].due)
+    bufferDays = Math.max(0, dayDelta(lastDay, deadline))
+    over = blocks[blocks.length - 1].due > deadline
+  }
+  return { blocks, days: days.size, ...(bufferDays !== undefined ? { bufferDays } : {}), over }
+}
+
+/** Kahn's order by `dependsOn`, ties in input order; a cycle's members keep input order at the end. */
+function topoOrder(steps) {
+  const byId = new Map(steps.map((step) => [step.id, step]))
+  const pending = new Map()
+  for (const step of steps) {
+    const upstream = (step.dependsOn !== undefined ? step.dependsOn : []).filter((id) => byId.has(id))
+    pending.set(step.id, new Set(upstream))
+  }
+  const output = []
+  const done = new Set()
+  for (let round = 0; round < steps.length && output.length < steps.length; round++) {
+    let progressed = false
+    for (const step of steps) {
+      if (done.has(step.id)) continue
+      const waiting = pending.get(step.id)
+      if ([...waiting].some((id) => !done.has(id))) continue
+      done.add(step.id)
+      output.push(step)
+      progressed = true
+    }
+    if (!progressed) break
+  }
+  // Whatever a cycle held back follows in input order.
+  for (const step of steps) if (!done.has(step.id)) output.push(step)
+  return output
+}
+
+/** Local midnight of a time (same arithmetic as the client's day grouping). */
+function startOfDayLocal(ms) {
+  const date = new Date(ms)
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+}
+
+/**
+ * Apply the panel's edits to a scheduled draft: dropped steps, moved blocks,
+ * and a manual order (by start time otherwise). Returns the kept blocks with
+ * their steps, earliest first.
+ */
+export function applyDraftEdits(draft, schedule, edits) {
+  const byId = new Map(draft.steps.map((step) => [step.id, step]))
+  const removed = new Set(edits !== undefined ? edits.removed : [])
+  const rankOf = new Map((edits !== undefined ? edits.order : []).map((id, index) => [id, index]))
+  const blocks = schedule
+    .filter((block) => byId.has(block.id) && !removed.has(block.id))
+    .map((block) => ({
+      step: byId.get(block.id),
+      start: edits !== undefined && edits.time[block.id] !== undefined ? edits.time[block.id].start : block.start,
+      due: edits !== undefined && edits.time[block.id] !== undefined ? edits.time[block.id].due : block.due,
+    }))
+  blocks.sort((left, right) => {
+    const leftRank = rankOf.has(left.step.id) ? rankOf.get(left.step.id) : Number.MAX_SAFE_INTEGER
+    const rightRank = rankOf.has(right.step.id) ? rankOf.get(right.step.id) : Number.MAX_SAFE_INTEGER
+    return leftRank !== rightRank ? leftRank - rightRank : left.start - right.start
+  })
+  return blocks
 }
 
 // ── Recurring-schedule arithmetic (pure, local-calendar based) ──
@@ -400,6 +700,7 @@ export function createStore(dataFile, legacyFile) {
   let plans = []
   let todos = []
   let trash = []
+  let generations = []
   let rev = 0
   let adopted = false
   const listeners = new Set()
@@ -415,6 +716,7 @@ export function createStore(dataFile, legacyFile) {
     plans = own.plans
     todos = dropOrphanPlanIds(plans, own.todos)
     trash = pruneTrash(own.trash, Date.now())
+    generations = own.generations
     rev = own.rev
   } else {
     // First run of the plan assistant: adopt the todo-assistant list once,
@@ -424,6 +726,7 @@ export function createStore(dataFile, legacyFile) {
       plans = previous.plans
       todos = dropOrphanPlanIds(plans, previous.todos)
       trash = []
+      generations = []
       rev = previous.rev
       adopted = todos.length > 0
     }
@@ -434,7 +737,7 @@ export function createStore(dataFile, legacyFile) {
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
       const temp = file + '.tmp-' + process.pid + '-' + Date.now()
-      fs.writeFileSync(temp, JSON.stringify({ version: DATA_VERSION, rev, plans, todos, trash }, null, 2), { mode: 0o600 })
+      fs.writeFileSync(temp, JSON.stringify({ version: DATA_VERSION, rev, plans, todos, trash, generations }, null, 2), { mode: 0o600 })
       fs.renameSync(temp, file)
     } catch (_error) {
       // The in-memory data stays authoritative for this run.
@@ -479,7 +782,7 @@ export function createStore(dataFile, legacyFile) {
   /** Snapshot for responses and renders. */
   function snapshot() {
     ensureRollover(Date.now())
-    return { plans: plans.slice(), todos: todos.slice(), trash: trash.slice() }
+    return { plans: plans.slice(), todos: todos.slice(), trash: trash.slice(), generations: listGenerations() }
   }
 
   /** The todo list in storage order. */
@@ -1047,6 +1350,252 @@ export function createStore(dataFile, legacyFile) {
     return { removed: todo, successor }
   }
 
+  // ── Plan-generation records (see GENERATOR-SPEC §2–§3) ──
+
+  /** One generation record by id. */
+  function findGeneration(id) {
+    return generations.find((record) => record.id === id)
+  }
+
+  /** The generation records, newest first. */
+  function listGenerations() {
+    return generations.slice().sort((left, right) => right.createdAt - left.createdAt)
+  }
+
+  /** The newest record still in progress, if any. */
+  function activeGeneration() {
+    return listGenerations().find((record) => GENERATION_ACTIVE.includes(record.status))
+  }
+
+  /** Start a record for one goal; `extra` carries the mode and session id. */
+  function createGeneration(goal, parsed, extra) {
+    const cleanGoal = typeof goal === 'string' ? goal.trim().slice(0, MAX_TEXT) : ''
+    if (cleanGoal === '') throw new Error('goal must be a non-empty line')
+    const now = Date.now()
+    const record = {
+      id: newId(),
+      goal: cleanGoal,
+      status: 'parsing',
+      createdAt: now,
+      updatedAt: now,
+      ...(extra !== undefined && extra.mode === 'manual' ? { mode: 'manual' } : { mode: 'session' }),
+      ...(extra !== undefined && typeof extra.sessionId === 'string' ? { sessionId: extra.sessionId } : {}),
+      parsed: sanitizeParsed(parsed),
+      facts: [],
+      questions: [],
+      confirmedByUser: false,
+    }
+    generations.push(record)
+    generations = pruneGenerations(generations)
+    rev += 1
+    persist()
+    return record
+  }
+
+  /** Move a record to `next`, refusing transitions the state machine forbids. */
+  function transitionGeneration(id, next) {
+    const record = findGeneration(id)
+    if (record === undefined) throw new Error('no generation with id ' + JSON.stringify(id))
+    if (record.status === next) return record
+    if (!GENERATION_TRANSITIONS[record.status].includes(next)) {
+      throw new Error('STATE_CONFLICT: generation ' + id + ' is ' + record.status + ' and cannot move to ' + next)
+    }
+    record.status = next
+    record.updatedAt = Date.now()
+    rev += 1
+    persist()
+    return record
+  }
+
+  /** The record an agent action may write to; terminal records refuse. */
+  function requireActiveGeneration(id, action) {
+    const record = findGeneration(id)
+    if (record === undefined) throw new Error('no generation with id ' + JSON.stringify(id))
+    if (!GENERATION_ACTIVE.includes(record.status)) {
+      throw new Error('STATE_CONFLICT: generation ' + id + ' is ' + record.status + '; ' + action + ' is not allowed')
+    }
+    return record
+  }
+
+  /** Replace the parsed goal fields (the wizard's Understand step). */
+  function updateGenerationParsed(id, patch) {
+    const record = requireActiveGeneration(id, 'updateParsed')
+    record.parsed = sanitizeParsed({ ...record.parsed, ...(patch !== null && typeof patch === 'object' ? patch : {}) })
+    record.updatedAt = Date.now()
+    if (record.status === 'parsing') record.status = 'researching'
+    rev += 1
+    persist()
+    return record
+  }
+
+  /** Append one research fact. */
+  function addGenerationFact(id, text, kind) {
+    const record = requireActiveGeneration(id, 'gen_fact')
+    const clean = typeof text === 'string' ? text.trim().slice(0, 120) : ''
+    if (clean === '') throw new Error('fact text must be a non-empty line')
+    if (record.facts.length >= 60) record.facts.shift()
+    record.facts.push({ id: newId(), text: clean, kind: kind === 'ok' || kind === 'warn' ? kind : 'info', at: Date.now() })
+    record.updatedAt = Date.now()
+    rev += 1
+    persist()
+    return record
+  }
+
+  /** Park the agent's questions and wait for the panel; exactly one recommended option each. */
+  function setGenerationQuestions(id, questions) {
+    const record = requireActiveGeneration(id, 'gen_ask')
+    const clean = sanitizeGeneration({ id: 'probe', goal: 'probe', status: 'asking', questions }).questions
+    if (clean.length === 0) throw new Error('gen_ask needs 1-5 questions with 2-4 options each')
+    record.questions = clean
+    transitionGeneration(id, 'asking')
+    return record
+  }
+
+  /** Store the agent's draft and schedule it; the wizard shows the preview. */
+  function setGenerationDraft(id, draft) {
+    const record = requireActiveGeneration(id, 'gen_draft')
+    record.draft = sanitizeDraft(draft)
+    const scheduled = scheduleDraft(record.draft.steps, record.parsed, Date.now())
+    record.schedule = scheduled.blocks
+    record.summary = { days: scheduled.days, ...(scheduled.bufferDays !== undefined ? { bufferDays: scheduled.bufferDays } : {}), over: scheduled.over }
+    record.edits = undefined
+    record.updatedAt = Date.now()
+    transitionGeneration(id, 'preview')
+    return record
+  }
+
+  /** Record the user's answers and hand control back to the agent. */
+  function answerGeneration(id, answers) {
+    const record = findGeneration(id)
+    if (record === undefined) throw new Error('no generation with id ' + JSON.stringify(id))
+    if (record.status !== 'asking') throw new Error('STATE_CONFLICT: generation ' + id + ' is ' + record.status + ', not asking')
+    const map = answers !== null && typeof answers === 'object' ? answers : {}
+    const answered = []
+    for (const question of record.questions) {
+      const pick = map[question.id]
+      const option = question.options.find((one) => one.id === pick)
+      if (option !== undefined) {
+        question.answer = option.id
+        answered.push({ id: question.id, text: question.text, label: option.label })
+      } else {
+        delete question.answer
+        const recommended = question.options.find((one) => one.recommended) || question.options[0]
+        question.answer = recommended.id
+        answered.push({ id: question.id, text: question.text, label: recommended.label, defaulted: true })
+      }
+    }
+    transitionGeneration(id, 'researching')
+    return answered
+  }
+
+  /**
+   * Write the previewed draft as one plan with dated steps, applying the
+   * panel's edits first. One revision, one persist: nothing lands half-way.
+   */
+  function commitGeneration(id, edits) {
+    const record = findGeneration(id)
+    if (record === undefined) throw new Error('no generation with id ' + JSON.stringify(id))
+    if (record.status !== 'preview' || record.draft === undefined) {
+      throw new Error('STATE_CONFLICT: generation ' + id + ' is ' + record.status + '; only a preview can be committed')
+    }
+    const cleanEdits = sanitizeEdits(edits !== undefined && edits !== null ? edits : {})
+    const kept = applyDraftEdits(record.draft, record.schedule !== undefined ? record.schedule : [], cleanEdits)
+    if (kept.length === 0) throw new Error('nothing to write: every step was removed')
+    // Validate every step before any write so a bad one leaves the lists untouched.
+    const fields = kept.map((block) => cleanTodoFields(
+      block.step.text, block.due, undefined, block.start,
+      block.step.notes, undefined, block.step.priority, undefined,
+    ))
+    const now = Date.now()
+    const plan = {
+      id: newId(),
+      title: record.draft.title,
+      ...(record.draft.deadline !== undefined ? { deadline: record.draft.deadline } : {}),
+      done: false,
+      createdAt: now,
+    }
+    plans.push(plan)
+    const added = fields.map((one) => ({
+      id: newId(),
+      text: one.text,
+      start: one.start,
+      due: one.due,
+      planId: plan.id,
+      ...(one.notes !== undefined ? { notes: one.notes } : {}),
+      ...(one.priority !== undefined ? { priority: one.priority } : {}),
+      done: false,
+      createdAt: now,
+    }))
+    todos.push(...added)
+    syncPlanDone(plan.id)
+    record.status = 'committed'
+    record.confirmedByUser = true
+    record.planId = plan.id
+    record.edits = cleanEdits
+    record.updatedAt = now
+    rev += 1
+    persist()
+    return { plan, todos: added }
+  }
+
+  /** Mark the user's approval (the chat-only path's gen_commit checks it). */
+  function approveGeneration(id) {
+    const record = findGeneration(id)
+    if (record === undefined) throw new Error('no generation with id ' + JSON.stringify(id))
+    record.confirmedByUser = true
+    record.updatedAt = Date.now()
+    rev += 1
+    persist()
+    return record
+  }
+
+  /** Record the agent's failure reason. */
+  function failGeneration(id, reason) {
+    const record = findGeneration(id)
+    if (record === undefined) throw new Error('no generation with id ' + JSON.stringify(id))
+    if (GENERATION_ACTIVE.includes(record.status)) {
+      record.status = 'failed'
+      record.error = typeof reason === 'string' ? reason.slice(0, 300) : 'generation failed'
+      record.updatedAt = Date.now()
+      rev += 1
+      persist()
+    }
+    return record
+  }
+
+  /** Stop a generation; terminal records stay as they are. */
+  function cancelGeneration(id) {
+    const record = findGeneration(id)
+    if (record === undefined) throw new Error('no generation with id ' + JSON.stringify(id))
+    if (GENERATION_ACTIVE.includes(record.status)) {
+      record.status = 'cancelled'
+      record.updatedAt = Date.now()
+      rev += 1
+      persist()
+    }
+    return record
+  }
+
+  /** Drop generation records that stopped progressing this long ago. */
+  function expireStaleGenerations(maxAgeMs) {
+    const cutoff = Date.now() - maxAgeMs
+    let changed = false
+    for (const record of generations) {
+      if (record.status !== 'researching' && record.status !== 'drafting') continue
+      if (record.updatedAt < cutoff) {
+        record.status = 'failed'
+        record.error = 'no progress for ' + Math.round(maxAgeMs / 60000) + ' minutes'
+        record.updatedAt = Date.now()
+        changed = true
+      }
+    }
+    if (changed) {
+      rev += 1
+      persist()
+    }
+    return changed
+  }
+
   /**
    * Observe every completed mutation (the SSE route's change feed).
    * @returns the exact function that removes this listener.
@@ -1061,6 +1610,22 @@ export function createStore(dataFile, legacyFile) {
     listTodos,
     listPlans,
     listTrash,
+    listGenerations,
+    activeGeneration,
+    findGeneration,
+    requireActiveGeneration,
+    createGeneration,
+    transitionGeneration,
+    updateGenerationParsed,
+    addGenerationFact,
+    setGenerationQuestions,
+    setGenerationDraft,
+    answerGeneration,
+    commitGeneration,
+    approveGeneration,
+    failGeneration,
+    cancelGeneration,
+    expireStaleGenerations,
     addTodo,
     addTodos,
     addPlan,

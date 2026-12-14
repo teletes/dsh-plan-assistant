@@ -2,20 +2,32 @@
  * The panel's authenticated Fetch routes over the shared store — pure and
  * dependency-free so the bundled tests exercise them directly.
  *
- * - `itemsRoute(store)`: GET reads the whole state (plans, todos, trash,
- *   rev); POST mutates through the same store operations the agent tool uses.
+ * - `itemsRoute(store, deps?)`: GET reads the whole state (plans, todos,
+ *   trash, generations, rev); POST mutates through the same store operations
+ *   the agent tool uses. The plan-generator actions (`generation.*`) start a
+ *   background conversation through `deps.launch(prompt, meta)` and talk to
+ *   it through `deps.send(sessionId, text)`; without `deps` the generation
+ *   falls back to `mode: 'manual'` and the panel offers the prompt to copy.
  * - `eventsRoute(store)`: one `text/event-stream` response that pushes the
  *   store revision after every mutation, with a periodic keepalive comment.
  *   The connection bridge streams response bodies chunk by chunk and aborts
  *   the request signal on client disconnect, which this route observes to
  *   release its listener and timer.
  */
+import { buildGeneratorPrompt, buildAnswerPrompt, buildCancelPrompt, buildSkipResearchPrompt, parseGoalInput } from './prompt.js'
+
+/** A generation with no progress for this long is marked failed on the next route call. */
+const GENERATION_STALE_MS = 10 * 60 * 1000
+
 /** One authenticated Fetch route: GET reads, POST mutates. */
-export function itemsRoute(store) {
+export function itemsRoute(store, deps = {}) {
+  const launch = typeof deps.launch === 'function' ? deps.launch : undefined
+  const send = typeof deps.send === 'function' ? deps.send : undefined
   return async (request) => {
     if (request.method === 'GET') {
+      store.expireStaleGenerations(GENERATION_STALE_MS)
       return Response.json(
-        { plans: store.listPlans(), todos: store.listTodos(), trash: store.listTrash(), rev: store.rev },
+        { plans: store.listPlans(), todos: store.listTodos(), trash: store.listTrash(), generations: store.listGenerations(), rev: store.rev },
         { headers: { 'cache-control': 'no-store' } },
       )
     }
@@ -28,12 +40,14 @@ export function itemsRoute(store) {
     const action = body !== null && typeof body === 'object' && typeof body.action === 'string' ? body.action : ''
     const timeOf = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
     const fail = (status, code) => Response.json({ error: code }, { status })
-    const ok = () => Response.json({
+    const state = () => ({
       plans: store.listPlans(),
       todos: store.listTodos(),
       trash: store.listTrash(),
+      generations: store.listGenerations(),
       rev: store.rev,
     })
+    const ok = () => Response.json(state())
     try {
       switch (action) {
         case 'add': {
@@ -158,6 +172,73 @@ export function itemsRoute(store) {
         case 'removePlan':
           // cascade: true also trashes the plan's steps (they keep their planId).
           return store.removePlan(body.id, body.cascade === true) === -1 ? fail(404, 'not-found') : ok()
+        // ── Plan generator (the wizard's writes; see GENERATOR-SPEC §5) ──
+        case 'generation.create': {
+          if (typeof body.goal !== 'string' || body.goal.trim() === '') return fail(400, 'invalid-input')
+          store.expireStaleGenerations(GENERATION_STALE_MS)
+          const language = body.language === 'en' ? 'en' : 'zh'
+          const parsed = parseGoalInput(body.goal, Date.now())
+          if (typeof body.budgetMinPerDay === 'number') parsed.budgetMinPerDay = body.budgetMinPerDay
+          const record = store.createGeneration(body.goal, parsed, {})
+          const prompt = buildGeneratorPrompt({ goal: record.goal, generationId: record.id, parsed: record.parsed, language })
+          let launched = false
+          if (launch !== undefined) {
+            try {
+              const handle = await launch(prompt, { title: record.parsed.title !== '' ? record.parsed.title : record.goal, generationId: record.id })
+              if (handle !== null && typeof handle === 'object' && typeof handle.sessionId === 'string') {
+                record.sessionId = handle.sessionId
+                record.mode = 'session'
+                launched = true
+              }
+            } catch (_error) {
+              // No conversation could be started: the panel offers the prompt to copy.
+            }
+          }
+          if (!launched) record.mode = 'manual'
+          store.transitionGeneration(record.id, 'researching')
+          const current = store.findGeneration(record.id)
+          return Response.json({ ...state(), generation: current, prompt: launched ? undefined : prompt })
+        }
+        case 'generation.updateParsed': {
+          const patch = {}
+          if (typeof body.title === 'string') patch.title = body.title
+          if ('deadline' in body) patch.deadline = body.deadline === null ? undefined : timeOf(body.deadline)
+          if ('budgetMinPerDay' in body) patch.budgetMinPerDay = timeOf(body.budgetMinPerDay)
+          if (typeof body.scope === 'string') patch.scope = body.scope
+          store.updateGenerationParsed(body.id, patch)
+          return ok()
+        }
+        case 'generation.answer': {
+          const answered = store.answerGeneration(body.id, body.answers)
+          const record = store.findGeneration(body.id)
+          if (send !== undefined && record !== undefined && record.sessionId !== undefined) {
+            try { await send(record.sessionId, buildAnswerPrompt(answered, body.language === 'en' ? 'en' : 'zh')) } catch (_error) { /* the agent may already be gone */ }
+          }
+          return ok()
+        }
+        case 'generation.skipResearch': {
+          const record = store.findGeneration(body.id)
+          if (record === undefined) return fail(404, 'not-found')
+          if (send !== undefined && record.sessionId !== undefined) {
+            try { await send(record.sessionId, buildSkipResearchPrompt(body.language === 'en' ? 'en' : 'zh')) } catch (_error) { /* best effort */ }
+          }
+          return ok()
+        }
+        case 'generation.confirm': {
+          store.commitGeneration(body.id, body.edits)
+          return ok()
+        }
+        case 'generation.approve': {
+          store.approveGeneration(body.id)
+          return ok()
+        }
+        case 'generation.cancel': {
+          const record = store.cancelGeneration(body.id)
+          if (send !== undefined && record.sessionId !== undefined) {
+            try { await send(record.sessionId, buildCancelPrompt(body.language === 'en' ? 'en' : 'zh')) } catch (_error) { /* best effort */ }
+          }
+          return ok()
+        }
         default:
           return fail(400, 'bad-request')
       }

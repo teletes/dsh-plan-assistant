@@ -235,6 +235,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       + 'skip discards one round to the trash while keeping the series alive; a rule change takes effect from the newest round onward. '
       + 'remind arms a due-time reminder through the Host schedule service, delivered into this conversation. '
       + 'To import from a file (markdown, JSON, …), read it and pass its lines as add items. '
+      + 'Plan generator (only inside a generation the panel started, identified by generationId): gen_start begins, gen_fact reports one research fact, gen_ask asks 2-5 questions and ends the turn, gen_draft submits the whole draft for the panel preview, gen_commit writes an already user-confirmed draft, gen_fail reports a failure. '
       + 'For your own step-by-step work plan, use todo_write instead.',
     parameters: {
       action: {
@@ -242,7 +243,8 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
         required: true,
         enum: ['list', 'today', 'add', 'add_plan', 'list_plans', 'edit', 'edit_plan', 'complete', 'reopen', 'remove',
           'postpone', 'skip', 'reschedule', 'plan_deadline', 'complete_plan', 'reopen_plan', 'remove_plan', 'clear_completed',
-          'trash', 'restore', 'empty_trash', 'remind'],
+          'trash', 'restore', 'empty_trash', 'remind',
+          'gen_start', 'gen_fact', 'gen_ask', 'gen_draft', 'gen_commit', 'gen_fail'],
         description: 'list: one page of todos (offset/limit; filters status active|done|overdue, planId, priority, tag, from/to due-time range). '
           + 'today: the day\'s slice — pinned first, then overdue, then due today (same paging). '
           + 'add: append one todo (text, due?, start?, notes?, planId?, priority?, tags?, repeat?) or many with items[]. '
@@ -259,7 +261,10 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           + 'remove_plan: delete a plan to the trash; its steps become standalone todos, or go to the trash too when cascade is true. '
           + 'clear_completed: move every completed todo to the trash. '
           + 'trash: list recoverable deletions. restore: bring id/ids back from the trash. empty_trash: purge permanently. '
-          + 'remind: schedule a reminder minutes (default 30) before a todo\'s due/start time or a plan\'s deadline.',
+          + 'remind: schedule a reminder minutes (default 30) before a todo\'s due/start time or a plan\'s deadline. '
+          + 'gen_start: begin the generation (generationId) and return its parsed fields; gen_fact: report one fact (fact, kind ok|warn|info); '
+          + 'gen_ask: ask 1-5 questions (questions[]) and end the turn; gen_draft: submit the draft (draft) for the panel preview; '
+          + 'gen_commit: write a draft the user already confirmed in the panel; gen_fail: report why the generation failed (reason).',
       },
       text: {
         type: 'string',
@@ -396,6 +401,87 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
         description: 'remind: minutes before the due/start time (or plan deadline) to deliver the reminder '
           + '(default 30).',
       },
+      generationId: {
+        type: 'string',
+        description: 'The generation record id the panel started; required by every gen_* action.',
+      },
+      fact: {
+        type: 'string',
+        description: 'gen_fact: one research fact that changes the breakdown or the schedule (≤ 120 characters).',
+      },
+      kind: {
+        type: 'string',
+        enum: ['ok', 'warn', 'info'],
+        description: 'gen_fact: ok = a confirmed positive fact, warn = a risk or blocker, info = anything else (default).',
+      },
+      questions: {
+        type: 'array',
+        description: 'gen_ask: 1-5 questions whose answers change the plan; exactly one option per question carries recommended: true.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            text: { type: 'string', required: true },
+            why: { type: 'string' },
+            options: {
+              type: 'array',
+              required: true,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  id: { type: 'string' },
+                  label: { type: 'string', required: true },
+                  detail: { type: 'string' },
+                  recommended: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+      },
+      draft: {
+        type: 'object',
+        additionalProperties: false,
+        description: 'gen_draft: the whole plan — a title, ordered steps with estimates and acceptance notes, risks with fallbacks, and a done definition.',
+        properties: {
+          title: { type: 'string' },
+          deadline: { type: 'number' },
+          steps: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string' },
+                text: { type: 'string', required: true },
+                phase: { type: 'string' },
+                estimateMin: { type: 'number' },
+                priority: { type: 'string', enum: ['q1', 'q2', 'q3', 'q4'] },
+                notes: { type: 'string' },
+                dependsOn: { type: 'array', items: { type: 'string' } },
+              },
+            },
+          },
+          risks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                text: { type: 'string', required: true },
+                fallback: { type: 'string' },
+              },
+            },
+          },
+          dod: { type: 'array', items: { type: 'string' } },
+        },
+      },
+      reason: {
+        type: 'string',
+        description: 'gen_fail: why the generation could not continue (one sentence).',
+      },
     },
     output: {
       schema: {
@@ -452,6 +538,18 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
             },
           },
           removed: { type: 'number' },
+          generation: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              status: { type: 'string' },
+              steps: { type: 'number' },
+              questions: { type: 'number' },
+              days: { type: 'number' },
+              planId: { type: 'string' },
+            },
+          },
           message: { type: 'string' },
         },
       },
@@ -843,6 +941,79 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
               + (clamped ? '; the reminder point had already passed, so it is armed for one minute from now' : '')
               + (session !== undefined ? ', delivered into this conversation' : ', delivered into a new conversation')
               + '. Schedule task id: ' + created.id + '.',
+          }
+        }
+        // ── Plan-generator protocol (the panel owns the record; see GENERATOR-SPEC §4) ──
+        case 'gen_start': {
+          const record = store.requireActiveGeneration(args.generationId, 'gen_start')
+          if (record.status === 'parsing') store.transitionGeneration(record.id, 'researching')
+          return {
+            action: 'gen_start',
+            generation: { id: record.id, status: 'researching' },
+            message: 'Generation ' + record.id + ' is researching. Parsed fields: ' + JSON.stringify(record.parsed)
+              + '. Look at plan list, plan list_plans and plan today (and the relevant files) now; report facts with gen_fact,'
+              + ' ask with gen_ask, and finish with gen_draft. Never add_plan or add inside a generation.',
+          }
+        }
+        case 'gen_fact': {
+          const record = store.addGenerationFact(args.generationId, args.fact, args.kind)
+          return {
+            action: 'gen_fact',
+            generation: { id: record.id, status: record.status, steps: record.facts.length },
+            message: 'Fact recorded (' + record.facts.length + ' so far): ' + String(args.fact).slice(0, 120),
+          }
+        }
+        case 'gen_ask': {
+          const record = store.setGenerationQuestions(args.generationId, args.questions)
+          return {
+            action: 'gen_ask',
+            generation: { id: record.id, status: record.status, questions: record.questions.length },
+            message: 'Asked ' + record.questions.length + ' question(s); the user answers in the plan panel. End your turn now —'
+              + ' you will receive the answers as the next message, then continue with gen_fact or gen_draft.',
+          }
+        }
+        case 'gen_draft': {
+          const record = store.setGenerationDraft(args.generationId, args.draft)
+          const summary = record.summary !== undefined ? record.summary : { days: 0 }
+          return {
+            action: 'gen_draft',
+            generation: {
+              id: record.id,
+              status: record.status,
+              steps: record.draft.steps.length,
+              ...(summary.days !== undefined ? { days: summary.days } : {}),
+            },
+            message: 'Draft stored: ' + record.draft.steps.length + ' step(s) over ' + String(summary.days) + ' day(s)'
+              + (summary.bufferDays !== undefined ? ', ' + summary.bufferDays + ' buffer day(s)' : '')
+              + (summary.over === true ? '; the schedule overruns the deadline' : '')
+              + '. The user is reviewing it in the panel; the panel writes the plan. Do not add_plan or add, and do not call gen_commit unless the record is confirmed.',
+          }
+        }
+        case 'gen_commit': {
+          const record = store.findGeneration(args.generationId)
+          if (record === undefined) throw new Error('no generation with id ' + JSON.stringify(args.generationId))
+          if (record.status === 'committed') {
+            return { action: 'gen_commit', generation: { id: record.id, status: record.status, planId: record.planId }, message: 'Already committed as plan ' + record.planId + '.' }
+          }
+          if (record.status !== 'preview') {
+            throw new Error('STATE_CONFLICT: generation ' + record.id + ' is ' + record.status + '; only a preview can be committed')
+          }
+          if (record.confirmedByUser !== true) {
+            throw new Error('NOT_CONFIRMED: the user has not approved this draft in the plan panel yet; wait for their confirmation')
+          }
+          const { plan } = store.commitGeneration(record.id, record.edits)
+          return {
+            action: 'gen_commit',
+            generation: { id: record.id, status: record.status, steps: record.draft.steps.length, planId: plan.id },
+            message: 'Committed: plan "' + plan.title + '" (' + plan.id + ') with ' + record.draft.steps.length + ' step(s) was written.',
+          }
+        }
+        case 'gen_fail': {
+          const record = store.failGeneration(args.generationId, args.reason)
+          return {
+            action: 'gen_fail',
+            generation: { id: record.id, status: record.status },
+            message: 'Generation ' + record.id + ' marked failed: ' + (record.error !== undefined ? record.error : 'no reason given'),
           }
         }
         default:
