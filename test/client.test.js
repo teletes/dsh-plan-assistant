@@ -1,0 +1,484 @@
+/**
+ * Client half tests: the module loads through the stubbed loader, the factory
+ * runs with a minimal React, apply() registers the locale dictionaries, and
+ * the en/zh key sets stay in exact parity with the new 3.0 keys present.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import vm from 'node:vm'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const source = fs.readFileSync(fileURLToPath(new URL('../client.js', import.meta.url)), 'utf8')
+
+/** Load client.js in a sandbox with the loader stub and capture its module. */
+function loadModule() {
+  let definition = null
+  const sandboxWindow = {
+    __ModuleLoader__: {
+      load(def) { definition = def },
+    },
+  }
+  vm.runInNewContext(source, {
+    window: sandboxWindow,
+    // Globals the module body may touch while defining itself.
+    Intl,
+    TextEncoder,
+    TextDecoder,
+    URL,
+    URLSearchParams,
+    Blob: class Blob {},
+  }, { filename: 'client.js' })
+  assert.ok(definition !== null, 'the loader received the module definition')
+  assert.equal(typeof definition.factory, 'function')
+  return definition
+}
+
+/** Run the factory and apply() to capture the registered dictionaries. */
+function captureLocale() {
+  const definition = loadModule()
+  const react = { createElement: () => null }
+  const mod = definition.factory((id) => {
+    if (id === 'react') return react
+    throw new Error('unexpected require: ' + id)
+  })
+  assert.equal(typeof mod.apply, 'function')
+  const captured = {}
+  const ctx = {
+    // The real effect runs its callback immediately and returns a disposer.
+    effect: (fn) => { fn(); return () => {} },
+    locale: {
+      register: (ns, dict) => { captured.ns = ns; captured.dict = dict },
+      bind: () => () => 'x',
+    },
+    slots: { inject: () => {}, register: () => {} },
+  }
+  mod.apply(ctx)
+  return captured
+}
+
+/** Run the factory and return the exposed pure helpers. */
+function loadHelpers() {
+  const definition = loadModule()
+  const react = { createElement: () => null }
+  const mod = definition.factory((id) => {
+    if (id === 'react') return react
+    throw new Error('unexpected require: ' + id)
+  })
+  assert.ok(mod.__test !== undefined, 'the factory exposes its pure helpers')
+  return mod.__test
+}
+
+/**
+ * Compare one vm-sandbox object against a plain expectation: objects built
+ * inside the sandbox carry its Object.prototype, which strict deepEqual
+ * treats as a mismatch. A JSON round-trip normalizes them.
+ */
+function sameJson(actual, expected) {
+  assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected)
+}
+
+test('the client module loads and apply registers both dictionaries', () => {
+  const captured = captureLocale()
+  assert.equal(captured.ns, 'plan.assistant')
+  assert.equal(typeof captured.dict.en.panel, 'string')
+  assert.equal(typeof captured.dict.zh.panel, 'string')
+})
+
+test('en and zh dictionaries keep exact key parity', () => {
+  const { dict } = captureLocale()
+  const enKeys = Object.keys(dict.en).sort()
+  const zhKeys = Object.keys(dict.zh).sort()
+  assert.deepEqual(zhKeys, enKeys)
+  assert.ok(enKeys.length >= 115, 'expected the grown 4.1 dictionary, got ' + enKeys.length)
+})
+
+test('the 3.0 feature keys exist in both dictionaries', () => {
+  const { dict } = captureLocale()
+  const required = [
+    'edit', 'edit.notes.label', 'status.now', 'status.next', 'start.label',
+    'day.prev', 'day.next', 'day.back', 'day.tomorrow', 'day.yesterday',
+    'group.done', 'empty.day',
+    'trash.label', 'trash.restore', 'trash.empty', 'trash.empty.confirm', 'trash.plan',
+    'export.ics', 'export.json',
+    'plan.step.detach', 'plan.step.detach.short', 'plan.edit',
+  ]
+  for (const key of required) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+})
+
+test('the 4.1 recurring and search keys exist in both dictionaries', () => {
+  const { dict } = captureLocale()
+  const required = [
+    'repeat.badge', 'repeat.daily', 'repeat.weekly', 'repeat.weekdays', 'repeat.interval',
+    'repeat.monthly', 'repeat.until', 'repeat.hint',
+    'skip', 'undo.skipped',
+    'search.placeholder', 'search.label', 'search.clear', 'search.none',
+  ]
+  for (const key of required) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+})
+
+test('the 4.1 composer keys exist in both dictionaries', () => {
+  const { dict } = captureLocale()
+  const required = [
+    'add.open', 'composer.todo', 'composer.plan', 'smart.label', 'smart.placeholder',
+    'smart.plan.placeholder', 'field.date',
+    'repeat.select', 'repeat.none', 'repeat.weekly.pick', 'repeat.interval.pick',
+    'repeat.monthly.pick', 'repeat.until.label',
+    'plan.pick', 'plan.pick.none', 'plan.first.steps', 'plan.new.hint',
+    'add.error.text', 'add.error.repeat.end', 'add.error.weekdays', 'add.error.date',
+    'plan.error.title', 'deadline.date.label',
+  ]
+  for (const key of required) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+})
+
+test('the smart input parses dates, ranges, repeats, until, and plans', () => {
+  const { parseSmartInput } = loadHelpers()
+  // Sunday 2026-12-13, Asia/Shanghai-style local dates.
+  const today = new Date(2026, 11, 13).getTime()
+  const plans = [{ id: 'p1', title: '冲刺计划' }]
+
+  const full = parseSmartInput('明天晚上9点到9点半复盘，每天循环，直到12月26号，挂到冲刺计划下', plans, today)
+  assert.equal(full.text, '复盘')
+  assert.equal(full.date, '2026-12-14')
+  assert.equal(full.start, '21:00')
+  assert.equal(full.end, '21:30')
+  sameJson(full.repeat, { freq: 'daily' })
+  assert.equal(full.until, '2026-12-26')
+  assert.equal(full.planId, 'p1')
+
+  const block = parseSmartInput('今天 20:45-20:55 背单词', plans, today)
+  assert.equal(block.text, '背单词')
+  assert.equal(block.date, '2026-12-13')
+  assert.equal(block.start, '20:45')
+  assert.equal(block.end, '20:55')
+
+  const weekly = parseSmartInput('每周一三五早上8点背单词', plans, today)
+  assert.equal(weekly.text, '背单词')
+  sameJson(weekly.repeat, { freq: 'weekly', weekdays: [1, 3, 5] })
+  assert.equal(weekly.end, '08:00')
+  assert.equal(weekly.date, null)
+
+  const monthly = parseSmartInput('每月15号整理笔记', plans, today)
+  assert.equal(monthly.text, '整理笔记')
+  sameJson(monthly.repeat, { freq: 'monthly', day: 15 })
+
+  const every = parseSmartInput('每3天复习一次算法', plans, today)
+  assert.equal(every.text, '复习一次算法')
+  sameJson(every.repeat, { freq: 'interval', days: 3 })
+
+  const workday = parseSmartInput('每个工作日早上9点站会', plans, today)
+  sameJson(workday.repeat, { freq: 'weekly', weekdays: [1, 2, 3, 4, 5] })
+
+  const afternoon = parseSmartInput('后天下午3点 开组会', plans, today)
+  assert.equal(afternoon.text, '开组会')
+  assert.equal(afternoon.date, '2026-12-15')
+  assert.equal(afternoon.end, '15:00')
+
+  const dated = parseSmartInput('12月20号上午10点 模拟面试', plans, today)
+  assert.equal(dated.text, '模拟面试')
+  assert.equal(dated.date, '2026-12-20')
+  assert.equal(dated.end, '10:00')
+
+  const iso = parseSmartInput('2026-12-20 10:00 开会', plans, today)
+  assert.equal(iso.date, '2026-12-20')
+  assert.equal(iso.end, '10:00')
+  assert.equal(iso.text, '开会')
+
+  const midnight = parseSmartInput('晚上12点睡觉', plans, today)
+  assert.equal(midnight.end, '23:59')
+  assert.equal(midnight.text, '睡觉')
+
+  const single = parseSmartInput('晚上9点复盘', plans, today)
+  assert.equal(single.end, '21:00')
+  assert.equal(single.date, null)
+  assert.equal(single.text, '复盘')
+
+  // A date word inside the title (followed by 的) is not consumed.
+  const titled = parseSmartInput('准备明天的面试', plans, today)
+  assert.equal(titled.text, '准备明天的面试')
+  assert.equal(titled.date, null)
+
+  // Numbers without a 点/:： marker stay in the title.
+  const plain = parseSmartInput('背50个单词', plans, today)
+  assert.equal(plain.text, '背50个单词')
+  assert.equal(plain.end, null)
+  assert.equal(plain.repeat, null)
+
+  // 备注：/note: splits the title from the notes; the notes body stays
+  // verbatim, so schedule words inside it are never consumed as tokens.
+  const noted = parseSmartInput('复盘，备注：重点看GC和JMM', plans, today)
+  assert.equal(noted.text, '复盘')
+  assert.equal(noted.notes, '重点看GC和JMM')
+  const notedRepeat = parseSmartInput('复盘，每天，备注：每三天检查一次直到完成', plans, today)
+  assert.equal(notedRepeat.text, '复盘')
+  sameJson(notedRepeat.repeat, { freq: 'daily' })
+  assert.equal(notedRepeat.notes, '每三天检查一次直到完成')
+  assert.equal(parseSmartInput('买牛奶', plans, today).notes, null)
+})
+
+test('the smart plan input extracts the deadline', () => {
+  const { parseSmartPlanInput } = loadHelpers()
+  const today = new Date(2026, 11, 13).getTime()
+  const parsed = parseSmartPlanInput('14天面试冲刺，截止12月26号', today)
+  assert.equal(parsed.title, '14天面试冲刺')
+  assert.equal(parsed.deadline, '2026-12-26')
+  const bare = parseSmartPlanInput('随便一个计划', today)
+  assert.equal(bare.title, '随便一个计划')
+  assert.equal(bare.deadline, null)
+})
+
+test('buildRepeatOf validates the picker fields', () => {
+  const { buildRepeatOf } = loadHelpers()
+  assert.equal(buildRepeatOf('none', [], '2', '1', ''), null)
+  sameJson(buildRepeatOf('daily', [], '2', '1', ''), { freq: 'daily' })
+  sameJson(buildRepeatOf('daily', [], '2', '1', '2026-12-26'), { freq: 'daily', until: '2026-12-26' })
+  assert.equal(buildRepeatOf('weekly', [], '2', '1', ''), null)
+  sameJson(buildRepeatOf('weekly', [3, 1], '2', '1', ''), { freq: 'weekly', weekdays: [3, 1] })
+  assert.equal(buildRepeatOf('interval', [], '0', '1', ''), null)
+  sameJson(buildRepeatOf('interval', [], '3', '1', ''), { freq: 'interval', days: 3 })
+  assert.equal(buildRepeatOf('monthly', [], '2', '32', ''), null)
+  sameJson(buildRepeatOf('monthly', [], '2', '15', ''), { freq: 'monthly', day: 15 })
+})
+
+test('the + composer, popover, and smart form are wired', () => {
+  assert.match(source, /dsh-plan-fab/)
+  assert.match(source, /dsh-plan-popover/)
+  assert.match(source, /'data-testid': 'plan-composer'/)
+  assert.match(source, /'data-testid': 'plan-smart-input'/)
+  assert.match(source, /function SmartTodoForm/)
+  assert.match(source, /function SmartPlanForm/)
+  assert.match(source, /function RepeatControls/)
+  assert.match(source, /composerSubmitTodo/)
+  assert.match(source, /composerSubmitPlan/)
+  assert.match(source, /makeStepSubmit/)
+  // The inline editor carries the repeat picker (change and clear in place).
+  assert.match(source, /repeat: \{\n\s+t,/)
+  // The plan deadline edits as a plain date saved at its end.
+  assert.match(source, /dateOnly: true/)
+  assert.match(source, /isEndOfDay/)
+  // Creation carries notes: the smart input parses 备注： and the form has a
+  // notes textarea wired into both submit paths.
+  assert.match(source, /dsh-plan-notes-create/)
+  assert.match(source, /'data-testid': 'plan-smart-notes'/)
+  assert.match(source, /fields\.notes/)
+  // The title is its own editable field, auto-filled from the smart line and
+  // protected once hand-corrected; submit uses the field, not the line.
+  assert.match(source, /'data-testid': 'plan-title-input'/)
+  assert.match(source, /titleTouched/)
+  assert.match(source, /disabled: title\.trim\(\) === ''/)
+})
+
+test('the recurring badge, skip control, and search box are wired', () => {
+  // The badge renders for rows that carry a rule, the skip button posts the
+  // skip action with undo, and the All tab filters live by text.
+  assert.match(source, /dsh-plan-repeat/)
+  assert.match(source, /'↻'/)
+  assert.match(source, /repeatText\(item\.repeat, t\)/)
+  assert.match(source, /action: 'skip'/)
+  assert.match(source, /undo\.skipped/)
+  assert.match(source, /function SkipGlyph/)
+  assert.match(source, /'data-testid': 'plan-search'/)
+  assert.match(source, /search\.none/)
+  assert.match(source, /matchesSearch/)
+  // The JSON backup mirrors the storage schema version.
+  assert.match(source, /version: 8/)
+})
+
+test('no dictionary key ends with a dangling dynamic prefix', () => {
+  const { dict } = captureLocale()
+  for (const key of Object.keys(dict.en)) {
+    assert.ok(!key.endsWith('.'), 'dangling prefix key: ' + key)
+  }
+})
+
+test('the ICS export builder is wired with escaping, folding, and VEVENTs', () => {
+  // The helpers live inside the factory closure, so this is a source-level
+  // check that the export path exists with its safety mechanics in place.
+  assert.match(source, /BEGIN:VCALENDAR/)
+  assert.match(source, /BEGIN:VEVENT/)
+  assert.match(source, /DTSTART:/)
+  assert.match(source, /DTEND:/)
+  assert.match(source, /icsEscape/)
+  assert.match(source, /\\\\;/)
+  assert.match(source, /icsFold/)
+  assert.match(source, /line\.length <= 74/)
+  assert.match(source, /UID:/)
+  assert.match(source, /text\/calendar/)
+  // A point todo exports as a 30-minute event, never a zero-length one.
+  assert.match(source, /begin \+ 30 \* 60000/)
+})
+
+test('the due-time chip is computed only for rows that carry a time', () => {
+  // An undated todo must never reach formatDue(undefined): its Intl
+  // formatter throws RangeError: Invalid time value, which crashes the
+  // whole panel render and leaves a blank main area (the white screen).
+  assert.match(source, /const chipText = hasTime \? \(\(\) =>/)
+  assert.doesNotMatch(source, /const chipText = \(\(\) =>/)
+})
+
+test('SVG glyph attributes use the React camelCase names', () => {
+  // Hyphenated attributes make React log "Invalid DOM property" warnings
+  // into the console on every panel render.
+  assert.doesNotMatch(source, /'stroke-width'/)
+  assert.doesNotMatch(source, /'stroke-linecap'/)
+  assert.doesNotMatch(source, /'stroke-linejoin'/)
+})
+
+test('the smart input parses priority tokens', () => {
+  const { parseSmartInput } = loadHelpers()
+  const base = parseSmartInput('明天 21:00-21:30 复盘', [], Date.now())
+  assert.equal(base.priority, null)
+  // p1-p4 / !1-!4 pick quadrants directly.
+  const q1 = parseSmartInput('明天 21:00 复盘 p1', [], Date.now())
+  assert.equal(q1.priority, 'q1')
+  assert.equal(q1.text, '复盘')
+  const q4 = parseSmartInput('复盘 !4', [], Date.now())
+  assert.equal(q4.priority, 'q4')
+  // The axis keywords combine: 重要且紧急 → q1, 重要 alone → q2, 紧急 alone → q3.
+  const both = parseSmartInput('重要且紧急 交报告', [], Date.now())
+  assert.equal(both.priority, 'q1')
+  assert.equal(both.text, '交报告')
+  const important = parseSmartInput('重要 交报告', [], Date.now())
+  assert.equal(important.priority, 'q2')
+  const urgent = parseSmartInput('紧急 交报告', [], Date.now())
+  assert.equal(urgent.priority, 'q3')
+  // 不重要 keeps its word and sets nothing.
+  const no = parseSmartInput('不重要的小事', [], Date.now())
+  assert.equal(no.priority, null)
+  assert.equal(no.text, '不重要的小事')
+})
+
+test('the 4.2 priority, batch, week, notify, and shortcut keys exist in both dictionaries', () => {
+  const { dict } = captureLocale()
+  const required = [
+    'priority.label', 'priority.q1', 'priority.q2', 'priority.q3', 'priority.q4',
+    'priority.urgent', 'priority.not.urgent', 'priority.important', 'priority.not.important',
+    'priority.none', 'priority.set',
+    'filter.important', 'empty.important',
+    'batch.selected', 'batch.select', 'batch.complete', 'batch.reopen', 'batch.postpone', 'batch.remove',
+    'batch.select.all', 'batch.clear', 'undo.deleted.many',
+    'notify.start', 'notify.due', 'notify.enable',
+    'weekday.short', 'week.prev', 'week.next',
+    'kbd.help', 'kbd.new', 'kbd.search', 'kbd.tabs', 'kbd.move', 'kbd.toggle', 'kbd.edit', 'kbd.priority',
+    'kbd.select', 'kbd.all', 'kbd.delete', 'kbd.esc',
+  ]
+  for (const key of required) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+})
+
+test('the priority flag, batch bar, week strip, shortcuts, and alerts are wired', () => {
+  assert.match(source, /renderPriorityToggle/)
+  assert.match(source, /nextPriorityOf/)
+  assert.match(source, /dsh-plan-prio-q1/)
+  assert.match(source, /QuadrantGlyph/)
+  assert.match(source, /dsh-plan-prio-pop/)
+  assert.match(source, /prioPick/)
+  assert.match(source, /action: 'complete', ids/)
+  assert.match(source, /action: 'removeMany'/)
+  assert.match(source, /action: 'postponeMany'/)
+  assert.match(source, /dsh-plan-batch/)
+  assert.match(source, /dsh-plan-week-day/)
+  assert.match(source, /dsh-plan-sel/)
+  assert.match(source, /onPanelKeyDown/)
+  assert.match(source, /'data-kbd-id'/)
+  assert.match(source, /Notification\.requestPermission/)
+  assert.match(source, /dsh-plan-notice/)
+  assert.match(source, /dsh-plan-kbd-help/)
+})
+
+test('the smart input parses #tag tokens', () => {
+  const { parseSmartInput } = loadHelpers()
+  const plain = parseSmartInput('复习 GC', [], Date.now())
+  assert.equal(plain.tags, null)
+  const tagged = parseSmartInput('复习 GC #面试 #学习 #面试', [], Date.now())
+  sameJson(tagged.tags, ['面试', '学习'])
+  assert.equal(tagged.text, '复习 GC')
+  // A # inside a word never matches.
+  const inner = parseSmartInput('看 issue#123 的评论', [], Date.now())
+  assert.equal(inner.tags, null)
+  assert.equal(inner.text, '看 issue#123 的评论')
+})
+
+test('parseImportText builds plans and smart-parsed items from markdown', () => {
+  const { parseImportText } = loadHelpers()
+  const md = [
+    '# 14 天冲刺，截止 12/26',
+    '- [ ] 明天 21:00-21:30 复盘，每天 #面试',
+    '- [x] 已完成的一条',
+    '普通行被忽略',
+    '## 第二个计划',
+    '- 无日期的一条 p1',
+  ].join('\n')
+  const parsed = parseImportText(md, [], Date.now())
+  assert.equal(parsed.kind, 'md')
+  assert.equal(parsed.plans.length, 2)
+  assert.equal(parsed.plans[0].title, '14 天冲刺')
+  assert.ok(parsed.plans[0].deadline > 0)
+  assert.equal(parsed.items.length, 3)
+  assert.equal(parsed.items[0].text, '复盘')
+  assert.equal(parsed.items[0].planIndex, 0)
+  assert.equal(parsed.items[0].repeat.freq, 'daily')
+  sameJson(parsed.items[0].tags, ['面试'])
+  assert.equal(parsed.items[1].done, true)
+  assert.equal(parsed.items[2].planIndex, 1)
+  assert.equal(parsed.items[2].priority, 'q1')
+  // JSON detection hands the backup over as-is.
+  const json = parseImportText('{"version":7,"plans":[],"todos":[{"id":"t","text":"x"}]}', [], Date.now())
+  assert.equal(json.kind, 'json')
+  assert.equal(json.todos.length, 1)
+})
+
+test('weekStats counts this week and the day streak', () => {
+  const { weekStats } = loadHelpers()
+  const now = Date.now()
+  const day = 24 * 3600 * 1000
+  const mk = (doneAt) => ({ done: true, doneAt })
+  // Two today: this week counts them whatever weekday it is.
+  assert.equal(weekStats([mk(now), mk(now - 1000)], now).weekCount, 2)
+  // Today plus yesterday: a two-day streak.
+  assert.equal(weekStats([mk(now), mk(now - day)], now).streak, 2)
+  // Nothing done: zeros.
+  sameJson(weekStats([], now), { weekCount: 0, streak: 0 })
+})
+
+test('the 4.3 tags, pin, stats, calendar, and import keys exist in both dictionaries', () => {
+  const { dict } = captureLocale()
+  const required = [
+    'tags.label', 'tags.placeholder', 'tags.none',
+    'pin', 'pin.remove', 'pin.group',
+    'stats.week', 'stats.streak',
+    'tab.calendar', 'cal.prev', 'cal.next', 'cal.today', 'cal.more', 'cal.undated', 'cal.drop.hint',
+    'import', 'import.placeholder', 'import.preview', 'import.json.merge', 'import.submit', 'import.empty', 'import.done',
+    'kbd.pin',
+  ]
+  for (const key of required) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+})
+
+test('the pinned group, calendar, tags, import, and notes rendering are wired', () => {
+  assert.match(source, /dsh-plan-pinned-row/)
+  assert.match(source, /dropOnPinned/)
+  assert.match(source, /togglePin/)
+  assert.match(source, /dsh-plan-cal-grid/)
+  assert.match(source, /calDropOnDay/)
+  assert.match(source, /dsh-plan-cal-tray/)
+  assert.match(source, /dsh-plan-tagchip/)
+  assert.match(source, /parseImportText/)
+  assert.match(source, /'data-testid': 'plan-import'/)
+  assert.match(source, /renderNotesInline/)
+  assert.match(source, /weekStats/)
+  assert.match(source, /dsh-plan-stats/)
+})

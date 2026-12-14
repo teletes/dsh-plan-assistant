@@ -1,0 +1,6427 @@
+/**
+ * Client half of the plan-assistant bundle.
+ *
+ * Registers one global panel: a row in the left sidebar's `sidebar.panellist`
+ * (id `plan`) and the panel body it selects in the layout's keyed `main` slot
+ * under the same id.
+ *
+ * The data is shared with the Host and has two levels: plans are multi-day
+ * goals with an optional deadline, todos are day-scoped tasks with an
+ * optional start/due time block, notes, and an optional owning plan. The
+ * panel offers three tabs:
+ *
+ * - Today: a day agenda with date navigation — overdue todos first (one
+ *   click postpones to tomorrow), then the day's time-blocked items, with
+ *   in-progress and next-up highlights.
+ * - Plans: one card per plan with a progress bar and deadline; expanding a
+ *   card shows its steps, adds new dated steps inside the plan, and can
+ *   detach steps or edit the plan title inline.
+ * - All: the full todo list with filters, inline text/notes editing, a
+ *   recoverable recently-deleted section, and ICS/JSON export.
+ *
+ * The panel reads and writes through the plugin's authenticated routes on
+ * the shared `/api` channel, so the user and the agent (the `plan` tool)
+ * always see the same data; a `text/event-stream` route pushes every store
+ * revision so agent changes appear immediately, with the focus/interval
+ * refresh kept as the fallback. While the Host half is not serving yet, the
+ * panel falls back to this browser's localStorage copy (todos only) and
+ * migrates those items into the shared list the first time the route answers
+ * (the legacy key of the previous todo-assistant panel included).
+ *
+ * Written as a lazy factory for the DSH module loader: React arrives from the
+ * browser module table, visible copy rides the Client locale service, and the
+ * stylesheet renders as a component-local <style> element so unmounting the
+ * panel removes it.
+ */
+window.__ModuleLoader__.load({
+  id: '@local/plan-assistant',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+
+    /** Locale namespace owned by this plugin. */
+    const NS = 'plan.assistant';
+    /** Legacy browser-storage key (the todo-assistant copy); the migration source, not the truth. */
+    const STORAGE_KEY = 'dsh.todo-assistant.v1';
+    /** Document-relative route on the shared `/api` channel. */
+    const API_PATH = 'api/plan-assistant/items';
+    /** Document-relative change-feed route (server-sent events). */
+    const EVENTS_PATH = 'api/plan-assistant/events';
+    /** Sidebar entry id; the same id addresses the `main` panel. */
+    const PANEL_ID = 'plan';
+    /** Longest todo text or plan title kept, matching the input and Host caps. */
+    const MAX_TEXT = 500;
+    /** Longest notes body kept on one todo, matching the Host cap. */
+    const MAX_NOTES = 2000;
+
+    const en = {
+      'panel': 'Plan',
+      'title': 'Plan',
+      'tab.label': 'View',
+      'tab.today': 'Today',
+      'tab.plans': 'Plans',
+      'tab.all': 'All',
+      'add': 'Add',
+      'add.open': 'New todo or plan',
+      'composer.todo': 'Todo',
+      'composer.plan': 'Plan',
+      'smart.label': 'Smart input (optional)',
+      'smart.placeholder': 'One line fills the fields below — "tomorrow 21:00-21:30 review, daily, until 12-26, 备注: focus on GC"',
+      'smart.plan.placeholder': 'Optional — "two-week sprint, deadline 12-26" fills the fields below',
+      'add.label': 'New todo text',
+      'add.time': 'Due time (optional)',
+      'add.start': 'Start time (optional)',
+      'field.date': 'Date',
+      'start.short': 'Start',
+      'end.short': 'End',
+      'filter.label': 'Filter todos',
+      'filter.all': 'All',
+      'filter.active': 'Active',
+      'filter.overdue': 'Overdue',
+      'filter.completed': 'Completed',
+      'count.remaining': '{count} remaining',
+      'count.overdue': ', {count} overdue',
+      'clear.completed': 'Clear completed',
+      'remove': 'Delete: {title}',
+      'list.label': 'Todo list',
+      'group.overdue': 'Overdue',
+      'group.today': 'Today',
+      'postpone': 'Postpone to tomorrow',
+      'empty.all': 'No todos yet. Add your first one above.',
+      'empty.active': 'No active todos — everything is done.',
+      'empty.overdue': 'No overdue todos.',
+      'empty.completed': 'No completed todos yet.',
+      'empty.today': 'Nothing due today. Undated todos live in the All tab.',
+      'time.today': 'Today {time}',
+      'time.tomorrow': 'Tomorrow {time}',
+      'status.overdue': 'Overdue',
+      'due.edit': 'Edit due time',
+      'due.add': 'Add a due time',
+      'due.save': 'Save',
+      'due.clear': 'Clear',
+      'due.cancel': 'Cancel',
+      'plan.new': 'New plan',
+      'plan.new.placeholder': 'New plan title…',
+      'plan.title.label': 'Plan title',
+      'plan.deadline.label': 'Deadline (optional)',
+      'deadline.by': 'by {time}',
+      'deadline.edit': 'Edit deadline',
+      'deadline.add': 'Add a deadline',
+      'plan.view': 'View plan: {title}',
+      'plan.remove': 'Delete plan: {title}',
+      'plan.complete': 'Complete plan (all steps)',
+      'plan.steps.empty': 'No steps yet — add the first one below.',
+      'plan.step.placeholder': 'Add a step…',
+      'plan.step.add': 'Add',
+      'plan.progress': '{done}/{total}',
+      'plan.progress.label': 'Plan progress',
+      'plan.empty': 'No plans yet. Create a plan for a bigger goal, then break it into daily todos.',
+      'plan.new.hint': 'Create a plan with the + button above.',
+      'plans.unavailable': 'Plans need the host connection; this browser is on its local copy.',
+      'edit': 'Edit todo',
+      'edit.text.label': 'Todo text',
+      'edit.notes.label': 'Notes',
+      'edit.notes.placeholder': 'Notes (optional)…',
+      'status.now': 'In progress',
+      'status.next': 'Next',
+      'start.label': 'Start time',
+      'day.prev': 'Previous day',
+      'day.next': 'Next day',
+      'day.back': 'Today',
+      'day.tomorrow': 'Tomorrow',
+      'day.yesterday': 'Yesterday',
+      'group.done': 'Done',
+      'group.undated': 'No date',
+      'empty.day': 'Nothing due on this day.',
+      'trash.label': 'Recently deleted',
+      'trash.restore': 'Restore',
+      'trash.empty': 'Empty trash',
+      'trash.empty.confirm': 'Permanently remove all {count} deleted records?',
+      'trash.more': '…and {count} more',
+      'undo.deleted': 'Deleted: {title}',
+      'undo.restore': 'Undo',
+      'trash.plan': 'Plan',
+      'export.ics': 'Export calendar',
+      'export.json': 'Export JSON',
+      'plan.step.detach': 'Remove from plan',
+      'plan.step.detach.short': 'Detach',
+      'plan.edit': 'Edit plan title',
+      'error.action': 'The last change did not succeed. Try again.',
+      'loading': 'Loading…',
+      'repeat.badge': 'Recurring',
+      'repeat.daily': 'Every day',
+      'repeat.weekly': 'Weekly on {days}',
+      'repeat.weekdays': 'Mon,Tue,Wed,Thu,Fri,Sat,Sun',
+      'repeat.interval': 'Every {days} days',
+      'repeat.monthly': 'Monthly on the {day}th',
+      'repeat.until': ' until {date}',
+      'repeat.hint': 'Recurring — the next round appears automatically after this one ends',
+      'skip': 'Skip this round',
+      'undo.skipped': 'Skipped: {title}',
+      'search.placeholder': 'Search todos…',
+      'search.label': 'Search todos',
+      'search.clear': 'Clear search',
+      'search.none': 'No todos match "{query}".',
+      'repeat.select': 'Repeat',
+      'repeat.none': 'No repeat',
+      'repeat.weekly.pick': 'Weekly',
+      'repeat.interval.pick': 'Every N days',
+      'repeat.monthly.pick': 'Monthly',
+      'repeat.until.label': 'Until',
+      'plan.pick': 'Plan',
+      'plan.pick.none': 'No plan',
+      'plan.first.steps': 'First steps (one per line, optional)',
+      'add.error.text': 'Add a title first.',
+      'add.error.repeat.end': 'A recurring todo needs an end time.',
+      'add.error.weekdays': 'Pick at least one weekday.',
+      'add.error.date': 'Pick a date for these times.',
+      'plan.error.title': 'Add a plan title first.',
+      'deadline.date.label': 'Deadline date',
+      'done.toggle': 'Done · {count}',
+      'now.line': 'Now {time}',
+      'postpone.short': 'Tomorrow',
+      'priority.label': 'Priority',
+      'priority.q1': 'Important & urgent',
+      'priority.q2': 'Important, not urgent',
+      'priority.q3': 'Urgent, not important',
+      'priority.q4': 'Neither',
+      'priority.urgent': 'Urgent',
+      'priority.not.urgent': 'Not urgent',
+      'priority.important': 'Important',
+      'priority.not.important': 'Not important',
+      'priority.none': 'None',
+      'priority.set': 'Set priority: {level}',
+      'filter.important': 'Important',
+      'empty.important': 'No high-priority todos.',
+      'batch.selected': '{count} selected',
+      'batch.select': 'Toggle selection',
+      'batch.complete': 'Complete',
+      'batch.reopen': 'Reopen',
+      'batch.postpone': 'Postpone 1 day',
+      'batch.remove': 'Delete',
+      'batch.select.all': 'Select all',
+      'batch.clear': 'Clear',
+      'undo.deleted.many': 'Deleted: {title} and {count} more',
+      'notify.start': 'Starting: {title}',
+      'notify.due': 'Due now: {title}',
+      'notify.enable': 'Enable due alerts',
+      'weekday.short': '{day}',
+      'week.prev': 'Previous week',
+      'week.next': 'Next week',
+      'kbd.help': 'Keyboard shortcuts',
+      'kbd.new': 'New todo or plan',
+      'kbd.search': 'Search',
+      'kbd.tabs': 'Switch tabs',
+      'kbd.move': 'Move focus',
+      'kbd.toggle': 'Complete / reopen',
+      'kbd.edit': 'Edit text',
+      'kbd.priority': 'Cycle priority',
+      'kbd.select': 'Toggle selection',
+      'kbd.all': 'Select all visible',
+      'kbd.delete': 'Delete',
+      'kbd.esc': 'Clear selection / close',
+      'kbd.pin': 'Pin / unpin',
+      'tags.label': 'Tags',
+      'tags.placeholder': 'Space-separated, e.g. 工作 通勤',
+      'tags.none': 'No tags',
+      'pin': 'Pin',
+      'pin.remove': 'Unpin',
+      'pin.group': 'Pinned · {count}',
+      'stats.week': '{count} done this week',
+      'stats.streak': '{count}-day streak',
+      'tab.calendar': 'Calendar',
+      'cal.prev': 'Previous month',
+      'cal.next': 'Next month',
+      'cal.today': 'Back to today',
+      'cal.more': '+{count} more',
+      'cal.undated': 'Undated — drag one onto a day to schedule it',
+      'cal.drop.hint': 'Drop to move to this day',
+      'import': 'Import',
+      'import.placeholder': 'Paste markdown (heading lines become plans, list lines become todos — dates, repeats, priorities, and #tags all parse) or a JSON backup…',
+      'import.preview': 'Will create {plans} plan(s) and {todos} todo(s)',
+      'import.json.merge': 'JSON backups merge: records whose id already exists are skipped.',
+      'import.submit': 'Import',
+      'import.empty': 'Nothing to import yet.',
+      'import.done': 'Imported {plans} plan(s) and {todos} todo(s).',
+    };
+
+    const zh = {
+      'panel': '计划',
+      'title': '计划',
+      'tab.label': '视图',
+      'tab.today': '今天',
+      'tab.plans': '计划',
+      'tab.all': '全部',
+      'add': '添加',
+      'add.open': '新建待办或计划',
+      'composer.todo': '待办',
+      'composer.plan': '计划',
+      'smart.label': '自然输入（可选）',
+      'smart.placeholder': '一句话填充下方字段——"明天21:00-21:30复盘，每天，直到12月26号，备注：重点看GC"',
+      'smart.plan.placeholder': '可选——"14天冲刺，截止12月26号"自动填充下方字段',
+      'add.label': '新待办内容',
+      'add.time': '结束时间（可选）',
+      'add.start': '开始时间（可选）',
+      'field.date': '日期',
+      'start.short': '开始',
+      'end.short': '结束',
+      'filter.label': '筛选待办',
+      'filter.all': '全部',
+      'filter.active': '未完成',
+      'filter.overdue': '逾期',
+      'filter.completed': '已完成',
+      'count.remaining': '剩余 {count} 项',
+      'count.overdue': '，{count} 项逾期',
+      'clear.completed': '清除已完成',
+      'remove': '删除：{title}',
+      'list.label': '待办列表',
+      'group.overdue': '逾期',
+      'group.today': '今天',
+      'postpone': '推迟到明天',
+      'empty.all': '还没有待办，在上方添加第一条吧。',
+      'empty.active': '没有未完成的待办——全部完成了。',
+      'empty.overdue': '没有逾期的待办。',
+      'empty.completed': '还没有已完成的待办。',
+      'empty.today': '今天没有待办。无日期的待办在“全部”页签里。',
+      'time.today': '今天 {time}',
+      'time.tomorrow': '明天 {time}',
+      'status.overdue': '逾期',
+      'due.edit': '修改时间',
+      'due.add': '添加时间',
+      'due.save': '保存',
+      'due.clear': '清除',
+      'due.cancel': '取消',
+      'plan.new': '新建计划',
+      'plan.new.placeholder': '新建计划标题…',
+      'plan.title.label': '计划标题',
+      'plan.deadline.label': '截止时间（可选）',
+      'deadline.by': '截止 {time}',
+      'deadline.edit': '修改截止时间',
+      'deadline.add': '添加截止时间',
+      'plan.view': '查看计划：{title}',
+      'plan.remove': '删除计划：{title}',
+      'plan.complete': '完成计划（全部步骤）',
+      'plan.steps.empty': '还没有步骤，在下方添加第一步。',
+      'plan.step.placeholder': '添加一个步骤…',
+      'plan.step.add': '添加',
+      'plan.progress': '{done}/{total}',
+      'plan.progress.label': '计划进度',
+      'plan.empty': '还没有计划。较大的目标先建计划，再分解成每天的待办。',
+      'plan.new.hint': '用上方 + 按钮新建计划。',
+      'plans.unavailable': '计划需要宿主连接；当前浏览器使用本地副本，暂不可用。',
+      'edit': '编辑待办',
+      'edit.text.label': '待办内容',
+      'edit.notes.label': '备注',
+      'edit.notes.placeholder': '备注（可选）…',
+      'status.now': '进行中',
+      'status.next': '下一项',
+      'start.label': '开始时间',
+      'day.prev': '前一天',
+      'day.next': '后一天',
+      'day.back': '回到今天',
+      'day.tomorrow': '明天',
+      'day.yesterday': '昨天',
+      'group.done': '已完成',
+      'group.undated': '无日期',
+      'empty.day': '这一天没有待办。',
+      'trash.label': '最近删除',
+      'trash.restore': '恢复',
+      'trash.empty': '清空回收站',
+      'trash.empty.confirm': '永久删除全部 {count} 条记录？',
+      'trash.more': '…还有 {count} 条',
+      'undo.deleted': '已删除：{title}',
+      'undo.restore': '撤销',
+      'trash.plan': '计划',
+      'export.ics': '导出日历',
+      'export.json': '导出 JSON',
+      'plan.step.detach': '移出计划',
+      'plan.step.detach.short': '移出',
+      'plan.edit': '修改计划标题',
+      'error.action': '刚才的操作没有成功，请重试。',
+      'loading': '加载中…',
+      'repeat.badge': '循环任务',
+      'repeat.daily': '每天',
+      'repeat.weekly': '每周 {days}',
+      'repeat.weekdays': '一,二,三,四,五,六,日',
+      'repeat.interval': '每 {days} 天',
+      'repeat.monthly': '每月 {day} 号',
+      'repeat.until': '，直到 {date}',
+      'repeat.hint': '循环任务——本期结束后自动生成下一期',
+      'skip': '跳过本次',
+      'undo.skipped': '已跳过：{title}',
+      'search.placeholder': '搜索待办…',
+      'search.label': '搜索待办',
+      'search.clear': '清除搜索',
+      'search.none': '没有匹配“{query}”的待办。',
+      'repeat.select': '循环',
+      'repeat.none': '不循环',
+      'repeat.weekly.pick': '每周几',
+      'repeat.interval.pick': '每 N 天',
+      'repeat.monthly.pick': '每月几号',
+      'repeat.until.label': '直到',
+      'plan.pick': '计划',
+      'plan.pick.none': '不挂计划',
+      'plan.first.steps': '首批步骤（每行一条，可选）',
+      'add.error.text': '先填写内容。',
+      'add.error.repeat.end': '循环任务需要结束时间。',
+      'add.error.weekdays': '至少选择一个周几。',
+      'add.error.date': '选了时间需要先选日期。',
+      'plan.error.title': '先填写计划标题。',
+      'deadline.date.label': '截止日期',
+      'done.toggle': '已完成 · {count}',
+      'now.line': '现在 {time}',
+      'postpone.short': '明天',
+      'priority.label': '优先级',
+      'priority.q1': '重要且紧急',
+      'priority.q2': '重要不紧急',
+      'priority.q3': '紧急不重要',
+      'priority.q4': '不重要不紧急',
+      'priority.urgent': '紧急',
+      'priority.not.urgent': '不紧急',
+      'priority.important': '重要',
+      'priority.not.important': '不重要',
+      'priority.none': '无',
+      'priority.set': '设置优先级：{level}',
+      'filter.important': '重要',
+      'empty.important': '没有高优先级的待办。',
+      'batch.selected': '已选 {count} 项',
+      'batch.select': '加入多选',
+      'batch.complete': '完成',
+      'batch.reopen': '重开',
+      'batch.postpone': '推迟 1 天',
+      'batch.remove': '删除',
+      'batch.select.all': '全选当前视图',
+      'batch.clear': '取消',
+      'undo.deleted.many': '已删除：{title} 等 {count} 项',
+      'notify.start': '开始了：{title}',
+      'notify.due': '到期了：{title}',
+      'notify.enable': '开启到期提醒',
+      'weekday.short': '周{day}',
+      'week.prev': '上一周',
+      'week.next': '下一周',
+      'kbd.help': '键盘快捷键',
+      'kbd.new': '新建待办或计划',
+      'kbd.search': '搜索',
+      'kbd.tabs': '切换页签',
+      'kbd.move': '上下移动焦点',
+      'kbd.toggle': '完成 / 重开',
+      'kbd.edit': '编辑文字',
+      'kbd.priority': '切换优先级',
+      'kbd.select': '加入多选',
+      'kbd.all': '全选当前视图',
+      'kbd.delete': '删除',
+      'kbd.esc': '清除选择 / 关闭',
+      'kbd.pin': '置顶 / 取消置顶',
+      'tags.label': '标签',
+      'tags.placeholder': '空格分隔，如 工作 通勤',
+      'tags.none': '无标签',
+      'pin': '置顶',
+      'pin.remove': '取消置顶',
+      'pin.group': '置顶 · {count}',
+      'stats.week': '本周完成 {count} 项',
+      'stats.streak': '连续 {count} 天',
+      'tab.calendar': '日历',
+      'cal.prev': '上一月',
+      'cal.next': '下一月',
+      'cal.today': '回到今天',
+      'cal.more': '+{count} 项',
+      'cal.undated': '无日期待办——拖到某天即可排期',
+      'cal.drop.hint': '拖到该日',
+      'import': '导入',
+      'import.placeholder': '粘贴 markdown（标题行成计划、列表行成待办——日期/循环/优先级/#标签 都会解析）或 JSON 备份…',
+      'import.preview': '将创建 {plans} 个计划、{todos} 条待办',
+      'import.json.merge': 'JSON 备份按合并导入：已存在的 id 会跳过。',
+      'import.submit': '导入',
+      'import.empty': '还没有可导入的内容。',
+      'import.done': '已导入 {plans} 个计划、{todos} 条待办。',
+    };
+
+    /** Tab values in toolbar order. */
+    const TABS = ['today', 'calendar', 'plans', 'all'];
+    /** Filter values in toolbar order (the All tab). */
+    const FILTERS = ['all', 'active', 'overdue', 'completed', 'important'];
+    /** The shortcuts-help rows: key glyphs plus their locale label keys. */
+    const KBD_HELP_ROWS = [
+      ['N', 'kbd.new'],
+      ['/', 'kbd.search'],
+      ['1 2 3 4', 'kbd.tabs'],
+      ['↑ ↓ j k', 'kbd.move'],
+      ['Space', 'kbd.toggle'],
+      ['E', 'kbd.edit'],
+      ['P', 'kbd.priority'],
+      ['Shift P', 'kbd.pin'],
+      ['X', 'kbd.select'],
+      ['A', 'kbd.all'],
+      ['Del', 'kbd.delete'],
+      ['Esc', 'kbd.esc'],
+    ];
+    /** Priority cycle for the P key: none → q1 → q2 → q3 → q4 → none. */
+    const PRIORITY_CYCLE = [undefined, 'q1', 'q2', 'q3', 'q4'];
+    /** Sort rank per Eisenhower quadrant; unset sorts last within the same due time. */
+    const PRIORITY_RANK = { q1: 0, q2: 1, q3: 2, q4: 3 };
+    /** Sort rank of one todo's priority; unset sorts last. */
+    const priorityRankOf = (todo) => PRIORITY_RANK[todo.priority] ?? 3;
+    /** The next priority in the cycle: none → high → medium → low → none. */
+    const nextPriorityOf = (todo) => {
+      const at = PRIORITY_CYCLE.indexOf(todo.priority);
+      return PRIORITY_CYCLE[(at + 1) % PRIORITY_CYCLE.length];
+    };
+
+    // ── Legacy browser storage: the pre-share copy and the migration source ──
+
+    /** Accept one stored record or reject it, regenerating missing ids. */
+    function sanitizeItem(raw, index) {
+      if (typeof raw !== 'object' || raw === null) return null;
+      const text = typeof raw.text === 'string' ? raw.text.trim().slice(0, MAX_TEXT) : '';
+      if (text === '') return null;
+      const due = typeof raw.due === 'number' && Number.isFinite(raw.due) ? raw.due : undefined;
+      const priority = raw.priority === 'high' || raw.priority === 'medium' || raw.priority === 'low'
+        ? raw.priority : undefined;
+      return {
+        id: typeof raw.id === 'string' && raw.id !== '' ? raw.id : 'plan-' + index + '-' + Math.random().toString(36).slice(2, 10),
+        text,
+        ...(due !== undefined ? { due } : {}),
+        ...(priority !== undefined ? { priority } : {}),
+        done: raw.done === true,
+        createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+      };
+    }
+
+    /** Read the legacy list; a missing or malformed store starts empty. */
+    function loadLocalTodos() {
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (raw === null) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        const items = [];
+        for (let i = 0; i < parsed.length; i++) {
+          const item = sanitizeItem(parsed[i], i);
+          if (item !== null) items.push(item);
+        }
+        return items;
+      } catch (_error) {
+        return [];
+      }
+    }
+
+    /** Persist the legacy list; an unavailable store keeps the session in memory. */
+    function saveLocalTodos(todos) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
+      } catch (_error) {
+        // Private-mode or full storage: the list still works until reload.
+      }
+    }
+
+    /** Park a superseded legacy copy instead of destroying it. */
+    function parkLocalTodos(todos) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY + '.dropped', JSON.stringify(todos));
+        window.localStorage.removeItem(STORAGE_KEY);
+      } catch (_error) {
+        // An unavailable store cannot park the copy either; clearing proceeds.
+      }
+    }
+
+    // ── Shared-store route helpers (same-origin, inside the auth fence) ──
+
+    /** GET the shared store; resolves with the parsed body. */
+    async function apiGet() {
+      const response = await fetch(API_PATH, {
+        credentials: 'same-origin',
+        headers: { accept: 'application/json' },
+      });
+      if (!response.ok) throw new Error('http-' + response.status);
+      return await response.json();
+    }
+
+    /**
+     * POST one mutation; resolves with the parsed body.
+     * @param payload - `{ action, ... }` as the route defines.
+     */
+    async function apiPost(payload) {
+      const response = await fetch(API_PATH, {
+        credentials: 'same-origin',
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error('http-' + response.status);
+      return await response.json();
+    }
+
+    /** Fresh unique id for a local-mode todo. */
+    function createId() {
+      const cryptoApi = window.crypto;
+      if (cryptoApi !== undefined && typeof cryptoApi.randomUUID === 'function') return cryptoApi.randomUUID();
+      return 'plan-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    }
+
+    // ── Due-time formatting in the browser's own timezone and words ──
+
+    /** Two-digit zero padding. */
+    function pad2(value) {
+      return String(value).padStart(2, '0');
+    }
+
+    /** Local midnight of the given time. */
+    function startOfDay(ms) {
+      const date = new Date(ms);
+      return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    }
+
+    /**
+     * Format one due time for the row chip: 今天/明天 plus clock time for the
+     * near days, otherwise a locale-shaped date-time. The combined Intl form
+     * carries each locale's own separator (the en comma, the zh space).
+     * @param ms - due epoch milliseconds.
+     * @param now - current epoch milliseconds.
+     * @param t - locale seat.
+     * @param compactToday - drop the 今天 prefix (the overdue chip already
+     *   names the day it slipped from).
+     */
+    function formatDue(ms, now, t, compactToday) {
+      const date = new Date(ms);
+      const clock = pad2(date.getHours()) + ':' + pad2(date.getMinutes());
+      const days = Math.round((startOfDay(ms) - startOfDay(now)) / 86400000);
+      if (days === 0) return compactToday === true ? clock : t('time.today', { time: clock });
+      if (days === 1) return t('time.tomorrow', { time: clock });
+      const sameYear = date.getFullYear() === new Date(now).getFullYear();
+      return new Intl.DateTimeFormat(undefined, {
+        ...(sameYear ? {} : { year: 'numeric' }),
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(date);
+    }
+
+    /** Decorative occupant for the plan sidebar entry; the sidebar owns the label. */
+    /** Localized label of one stored repeat rule, for badges and tooltips. */
+    function repeatText(repeat, t) {
+      if (repeat === undefined) return null;
+      let label;
+      if (repeat.freq === 'daily') label = t('repeat.daily');
+      else if (repeat.freq === 'weekly') {
+        const names = t('repeat.weekdays').split(',');
+        label = t('repeat.weekly', { days: (repeat.weekdays || []).map((day) => names[day - 1] || String(day)).join(',') });
+      } else if (repeat.freq === 'interval') label = t('repeat.interval', { days: repeat.days });
+      else if (repeat.freq === 'monthly') label = t('repeat.monthly', { day: repeat.day });
+      else label = t('repeat.badge');
+      if (repeat.until !== undefined) label += t('repeat.until', { date: repeat.until });
+      return label;
+    }
+
+    // ── Smart input: natural language → structured creation fields ──
+
+    /** Local calendar key 'YYYY-MM-DD' of one epoch in the browser timezone. */
+    function dateKeyOf(ms) {
+      const date = new Date(ms);
+      return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
+    }
+
+    /** True when one time sits at its local day's very end (23:59). */
+    function isEndOfDay(ms) {
+      const date = new Date(ms);
+      return date.getHours() === 23 && date.getMinutes() === 59;
+    }
+
+    /** ISO weekday 1-7 (Monday-Sunday) of one epoch. */
+    function isoWeekdayOf(ms) {
+      const day = new Date(ms).getDay();
+      return day === 0 ? 7 : day;
+    }
+
+    /** Chinese weekday characters to ISO numbers, 1 = Monday. */
+    const WEEKDAY_ZH = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '日': 7, '天': 7 };
+
+    /**
+     * Resolve one date phrase — X月X号, YYYY-MM-DD, or MM-DD — to a local
+     * calendar key; a month-day already past rolls to next year. Null when
+     * the phrase is not a real date.
+     */
+    function resolveDateToken(token, today) {
+      const iso = token.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (iso !== null) {
+        const date = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+        return Number.isFinite(date.getTime()) && date.getMonth() === Number(iso[2]) - 1
+          ? dateKeyOf(date) : null;
+      }
+      const monthDay = token.match(/^(\d{1,2})月(\d{1,2})[号日]?$/) || token.match(/^(\d{1,2})[-/](\d{1,2})$/);
+      if (monthDay !== null) {
+        const month = Number(monthDay[1]);
+        const day = Number(monthDay[2]);
+        let date = new Date(today.getFullYear(), month - 1, day);
+        if (!(month >= 1 && month <= 12) || !(day >= 1 && day <= 31) || date.getMonth() !== month - 1) return null;
+        if (date.getTime() < today.getTime()) date = new Date(today.getFullYear() + 1, month - 1, day);
+        return dateKeyOf(date);
+      }
+      return null;
+    }
+
+    /**
+     * One clock phrase to 'HH:mm': an optional part-of-day word (凌晨/早上/
+     * 上午/中午/下午/傍晚/晚上) plus an hour with 点半 / 点M / :MM minutes.
+     * Evening hours fold past noon; 晚上12点 and 24点 land on 23:59.
+     */
+    function clockOf(part, hourRaw, minuteRaw) {
+      const hour = Number(hourRaw);
+      if (!(hour >= 0 && hour <= 24)) return null;
+      let minutes = 0;
+      if (minuteRaw === '半') minutes = 30;
+      else if (minuteRaw !== undefined && minuteRaw !== '') minutes = Number(minuteRaw);
+      if (!(minutes >= 0 && minutes <= 59)) return null;
+      let resolved = hour;
+      const evening = part === '下午' || part === '傍晚' || part === '晚上' || part === '今晚' || part === '明晚';
+      if (evening && resolved < 12) resolved += 12;
+      if (part === '中午' && resolved !== 12 && resolved < 7) resolved += 12;
+      if ((evening && resolved === 12) || resolved === 24) return '23:59';
+      if (resolved > 23) return null;
+      return pad2(resolved) + ':' + pad2(minutes);
+    }
+
+    /** One time-atom pattern: part-of-day? + hour + a required 点/:： marker. */
+    const CLOCK_ATOM = '(凌晨|早上|早晨|上午|中午|下午|傍晚|晚上|今晚|明晚)?(\\d{1,2})(?:[点时](半|[0-5]?\\d)?|[:：]([0-5]\\d))';
+
+    /**
+     * Parse one natural-language todo line into creation fields. Recognized
+     * tokens are consumed from the title; a date word directly followed by
+     * 的 (as in 准备明天的面试) stays part of the title. A single clock is
+     * the end/due time; a range gives start and end. #tag tokens collect
+     * into tags. Pure and offline.
+     * @returns { text, date, start, end, repeat, until, planId, priority,
+     *   tags } with 'YYYY-MM-DD'/'HH:mm' strings or nulls; repeat is a
+     *   stored-shape rule or null; planId matches one of the given plans or
+     *   null; priority is 'high' | 'medium' | 'low' or null; tags is a
+     *   string array or null.
+     */
+    function parseSmartInput(raw, plans, todayStart) {
+      const out = { text: '', date: null, start: null, end: null, repeat: null, until: null, planId: null, priority: null, tags: null, notes: null };
+      if (typeof raw !== 'string' || raw.trim() === '') return out;
+      const today = new Date(todayStart);
+      let rest = raw;
+
+      // Notes first: 备注：/note: takes everything after it, verbatim, so
+      // schedule words inside the notes never get consumed as tokens.
+      const notesMatch = rest.match(/(?:备注|note)\s*[:：]\s*/);
+      if (notesMatch !== null) {
+        out.notes = rest.slice(notesMatch.index + notesMatch[0].length).trim();
+        rest = rest.slice(0, notesMatch.index);
+      }
+
+      // Plan: 挂到/加入… connectors first, then a known title verbatim.
+      const plansList = Array.isArray(plans) ? plans : [];
+      const connector = rest.match(/(?:挂到|挂在|加入|放进|放到|归到|归入)([^，。,;；、\s]{1,40}?)(?:这个计划|计划|清单|里|下|中)?(?=[，。,;；、\s]|$)/);
+      if (connector !== null) {
+        const wanted = connector[1];
+        const hit = plansList.find((plan) => plan.title === wanted)
+          || plansList.find((plan) => wanted.includes(plan.title) || plan.title.includes(wanted));
+        if (hit !== undefined) {
+          out.planId = hit.id;
+          rest = rest.slice(0, connector.index) + ' ' + rest.slice(connector.index + connector[0].length);
+        }
+      }
+      if (out.planId === null) {
+        const byLength = plansList.slice().sort((left, right) => right.title.length - left.title.length);
+        for (const plan of byLength) {
+          if (plan.title.length >= 2 && rest.includes(plan.title)) {
+            out.planId = plan.id;
+            rest = rest.split(plan.title).join(' ');
+            break;
+          }
+        }
+      }
+
+      // Priority quadrants: p1-p4 / !1-!4 pick directly; the axis keywords
+      // combine — 重要且紧急 → q1, 重要 alone → q2, 紧急 alone → q3. The
+      // boundary guards keep 不重要/很重要/紧急性 in the title.
+      const prio = rest.match(/(?:^|[\s,，、])(?:p([1-4])|!([1-4]))(?=[\s,，、。;；:：]|$)/i);
+      if (prio !== null) {
+        const level = prio[1] !== undefined ? prio[1] : prio[2];
+        out.priority = 'q' + level;
+        rest = rest.slice(0, prio.index) + ' ' + rest.slice(prio.index + prio[0].length);
+      } else {
+        const both = rest.match(/(?:^|[\s,，、:：])重要[且和与及]?紧急(?=[\s,，、。;；:：]|$)/);
+        if (both !== null) {
+          out.priority = 'q1';
+          rest = rest.slice(0, both.index) + ' ' + rest.slice(both.index + both[0].length);
+        } else {
+          const axis = (word) => {
+            const found = rest.match(new RegExp('(?:^|[\\s,，、:：])' + word + '(?=[\\s,，、。;；:：]|$)'));
+            if (found === null) return false;
+            rest = rest.slice(0, found.index) + ' ' + rest.slice(found.index + found[0].length);
+            return true;
+          };
+          const important = axis('重要');
+          const urgent = axis('紧急');
+          if (important || urgent) out.priority = important && urgent ? 'q1' : important ? 'q2' : 'q3';
+        }
+      }
+
+      // Tags: #tag tokens (several allowed), consumed from the title. A #
+      // inside a word (issue#123) never matches — only standalone tokens do.
+      const tags = [];
+      for (;;) {
+        const found = rest.match(/(?:^|\s)#([^\s#,，、;；]+)/);
+        if (found === null) break;
+        const tag = found[1].slice(0, 24);
+        if (tag !== '' && !tags.includes(tag) && tags.length < 8) tags.push(tag);
+        rest = rest.slice(0, found.index) + ' ' + rest.slice(found.index + found[0].length);
+      }
+      if (tags.length > 0) out.tags = tags;
+
+      // Until: 直到/截止 + a date phrase.
+      const untilMatch = rest.match(/(?:直到|截止)(?:到)?\s*(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}月\d{1,2}[号日]?|\d{1,2}[-/]\d{1,2})/);
+      if (untilMatch !== null) {
+        const key = resolveDateToken(untilMatch[1], today);
+        if (key !== null) {
+          out.until = key;
+          rest = rest.slice(0, untilMatch.index) + ' ' + rest.slice(untilMatch.index + untilMatch[0].length);
+        }
+      }
+
+      // Repeat rules, most specific pattern first.
+      const interval = rest.match(/每\s*(\d{1,3})\s*天/);
+      const weekly = rest.match(/每\s*(?:个)?(?:周|星期|礼拜)([一二三四五六日天]+)/);
+      const monthly = rest.match(/每\s*(?:个)?月\s*(\d{1,2})\s*[号日]/);
+      if (interval !== null) {
+        const days = Number(interval[1]);
+        if (days >= 1 && days <= 365) {
+          out.repeat = { freq: 'interval', days };
+          rest = rest.slice(0, interval.index) + ' ' + rest.slice(interval.index + interval[0].length);
+        }
+      } else if (weekly !== null) {
+        const weekdays = [...new Set(weekly[1].split('').map((ch) => WEEKDAY_ZH[ch]).filter(Number.isFinite))].sort((left, right) => left - right);
+        if (weekdays.length > 0) {
+          out.repeat = { freq: 'weekly', weekdays };
+          rest = rest.slice(0, weekly.index) + ' ' + rest.slice(weekly.index + weekly[0].length);
+        }
+      } else if (monthly !== null) {
+        const day = Number(monthly[1]);
+        if (day >= 1 && day <= 31) {
+          out.repeat = { freq: 'monthly', day };
+          rest = rest.slice(0, monthly.index) + ' ' + rest.slice(monthly.index + monthly[0].length);
+        }
+      } else if (/每\s*(?:个)?工作日/.test(rest)) {
+        out.repeat = { freq: 'weekly', weekdays: [1, 2, 3, 4, 5] };
+        rest = rest.replace(/每\s*(?:个)?工作日/, ' ');
+      } else if (/每\s*(?:天|日)/.test(rest)) {
+        out.repeat = { freq: 'daily' };
+        rest = rest.replace(/每\s*(?:天|日)/, ' ');
+      }
+
+      // Time range first (its hyphen must not read as a numeric date). The
+      // second atom inherits the first's part-of-day when it carries none
+      // of its own ("晚上9点到9点半" ends at 21:30, not 09:30).
+      const range = rest.match(new RegExp(CLOCK_ATOM + '\\s*(?:到|至|-|–|—)\\s*' + CLOCK_ATOM));
+      if (range !== null) {
+        const first = clockOf(range[1], range[2], range[3] !== undefined ? range[3] : range[4]);
+        const secondPart = range[5] !== undefined ? range[5] : range[1];
+        const second = clockOf(secondPart, range[6], range[7] !== undefined ? range[7] : range[8]);
+        if (first !== null && second !== null) {
+          out.start = first;
+          out.end = second;
+          rest = rest.slice(0, range.index) + ' ' + rest.slice(range.index + range[0].length);
+        }
+      }
+      if (out.start === null) {
+        const single = rest.match(new RegExp(CLOCK_ATOM));
+        if (single !== null) {
+          const clock = clockOf(single[1], single[2], single[3] !== undefined ? single[3] : single[4]);
+          if (clock !== null) {
+            out.end = clock;
+            rest = rest.slice(0, single.index) + ' ' + rest.slice(single.index + single[0].length);
+          }
+        }
+      }
+
+      // Day words; a token directly followed by 的 stays in the title.
+      const dayWords = [
+        { re: /大后天/, days: 3 },
+        { re: /后天/, days: 2 },
+        { re: /明天|明晚/, days: 1 },
+        { re: /今天|今晚/, days: 0 },
+      ];
+      for (const word of dayWords) {
+        const found = rest.match(word.re);
+        if (found !== null && rest[found.index + found[0].length] !== '的') {
+          const date = new Date(todayStart);
+          date.setDate(date.getDate() + word.days);
+          out.date = dateKeyOf(date.getTime());
+          rest = rest.slice(0, found.index) + ' ' + rest.slice(found.index + found[0].length);
+          break;
+        }
+      }
+      if (out.date === null) {
+        const week = rest.match(/(下)?(?:周|星期|礼拜)([一二三四五六日天])/);
+        if (week !== null && rest[week.index + week[0].length] !== '的') {
+          const wanted = WEEKDAY_ZH[week[2]];
+          const current = isoWeekdayOf(todayStart);
+          let delta = wanted - current;
+          if (week[1] !== undefined) delta += 7;
+          else if (delta < 0) delta += 7;
+          const date = new Date(todayStart);
+          date.setDate(date.getDate() + delta);
+          out.date = dateKeyOf(date.getTime());
+          rest = rest.slice(0, week.index) + ' ' + rest.slice(week.index + week[0].length);
+        }
+      }
+      if (out.date === null) {
+        const numeric = rest.match(/\d{4}-\d{1,2}-\d{1,2}|\d{1,2}月\d{1,2}[号日]?|\d{1,2}[-/]\d{1,2}/);
+        if (numeric !== null) {
+          const key = resolveDateToken(numeric[0], today);
+          if (key !== null) {
+            out.date = key;
+            rest = rest.slice(0, numeric.index) + ' ' + rest.slice(numeric.index + numeric[0].length);
+          }
+        }
+      }
+
+      // Tidy the leftover title: strip repeat filler and edge separators.
+      if (out.repeat !== null) {
+        rest = rest.replace(/(?:，|,|、|\s)*(?:循环|重复)(?=\s|，|,|、|$)/g, ' ');
+      }
+      out.text = rest.replace(/\s+/g, ' ')
+        .replace(/^[\s，,、;；]+/, '')
+        .replace(/[\s，,、;；]+$/, '')
+        .trim();
+      return out;
+    }
+
+    /**
+     * Parse one plan-creation line: the title plus an optional 截止/之前 date
+     * that becomes the deadline. Pure and offline.
+     */
+    function parseSmartPlanInput(raw, todayStart) {
+      const out = { title: '', deadline: null };
+      if (typeof raw !== 'string' || raw.trim() === '') return out;
+      let rest = raw;
+      const match = rest.match(/(?:截止|之前|到期)(?:时间|日期)?\s*(?:到)?\s*(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}月\d{1,2}[号日]?|\d{1,2}[-/]\d{1,2})/);
+      if (match !== null) {
+        out.deadline = resolveDateToken(match[1], new Date(todayStart));
+        rest = rest.slice(0, match.index) + ' ' + rest.slice(match.index + match[0].length);
+      }
+      out.title = rest.replace(/\s+/g, ' ')
+        .replace(/^[\s，,、;；]+/, '')
+        .replace(/[\s，,、;；]+$/, '')
+        .trim();
+      return out;
+    }
+
+    /**
+     * Build one stored repeat object from picker fields, or null for 'none'.
+     * An invalid in-progress rule (weekly with no weekday picked, an
+     * out-of-range number) also returns null.
+     */
+    function buildRepeatOf(freq, weekdays, every, monthDay, until) {
+      if (freq === 'none' || freq === undefined) return null;
+      const untilKey = typeof until === 'string' && until !== '' ? until : undefined;
+      if (freq === 'daily') return untilKey !== undefined ? { freq: 'daily', until: untilKey } : { freq: 'daily' };
+      if (freq === 'weekly') {
+        if (!Array.isArray(weekdays) || weekdays.length === 0) return null;
+        return { freq: 'weekly', weekdays: weekdays.slice(), ...(untilKey !== undefined ? { until: untilKey } : {}) };
+      }
+      if (freq === 'interval') {
+        const days = Math.trunc(Number(every));
+        if (!Number.isFinite(days) || days < 1 || days > 365) return null;
+        return { freq: 'interval', days, ...(untilKey !== undefined ? { until: untilKey } : {}) };
+      }
+      if (freq === 'monthly') {
+        const day = Math.trunc(Number(monthDay));
+        if (!Number.isFinite(day) || day < 1 || day > 31) return null;
+        return { freq: 'monthly', day, ...(untilKey !== undefined ? { until: untilKey } : {}) };
+      }
+      return null;
+    }
+
+    /** One tags input line (space- or comma-separated) into a clean array. */
+    function parseTagsInput(raw) {
+      if (typeof raw !== 'string') return [];
+      const tags = [];
+      for (const piece of raw.split(/[\s,，、]+/)) {
+        const tag = piece.replace(/^#+/, '').trim().slice(0, 24);
+        if (tag !== '' && !tags.includes(tag) && tags.length < 8) tags.push(tag);
+      }
+      return tags;
+    }
+
+    /** One tags array back into the input line's display form. */
+    function tagsInputOf(tags) {
+      return Array.isArray(tags) ? tags.join(' ') : '';
+    }
+
+    /**
+     * Completion stats for the Today heading: todos completed this
+     * Monday-start week, and the streak of consecutive days (ending today,
+     * or yesterday when today has none yet) with at least one completion.
+     * Pure and offline.
+     */
+    function weekStats(todos, now) {
+      const doneAt = todos
+        .filter((todo) => todo.done === true && typeof todo.doneAt === 'number')
+        .map((todo) => todo.doneAt)
+        .sort((left, right) => left - right);
+      const nowDate = new Date(now);
+      const weekStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+      weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 6) % 7);
+      const weekCount = doneAt.filter((at) => at >= weekStart.getTime()).length;
+      // Streak: walk day by day back from today (or yesterday) while each day
+      // holds at least one completion stamp.
+      let streak = 0;
+      const cursor = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+      if (doneAt.length === 0 || doneAt[doneAt.length - 1] < startOfDayLocal(cursor)) {
+        cursor.setDate(cursor.getDate() - 1);
+      }
+      while (streak < 366) {
+        const dayStart = startOfDayLocal(cursor);
+        const next = dayStart + 86400000;
+        if (doneAt.some((at) => at >= dayStart && at < next)) {
+          streak += 1;
+          cursor.setDate(cursor.getDate() - 1);
+        } else break;
+      }
+      return { weekCount, streak };
+    }
+
+    /** Local midnight helper reused by weekStats. */
+    function startOfDayLocal(ms) {
+      const date = new Date(ms);
+      return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    }
+
+    /**
+     * Parse pasted import text: a JSON backup ({version, plans, todos})
+     * merges as-is; markdown builds plans from heading lines and todos from
+     * list lines, each line re-running the smart parser so dates, repeats,
+     * priorities, and #tags all land. Pure and offline.
+     * @returns { kind: 'json', plans, todos } or
+     *   { kind: 'md', plans: [{title, deadline?}], items: [{text, due?, start?, planIndex, priority?, tags?, repeat?, done}] }.
+     */
+    function parseImportText(raw, plans, todayStart) {
+      const text = typeof raw === 'string' ? raw.trim() : '';
+      if (text === '') return { kind: 'md', plans: [], items: [] };
+      if (text.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed.todos)) {
+            return {
+              kind: 'json',
+              plans: Array.isArray(parsed.plans) ? parsed.plans : [],
+              todos: parsed.todos,
+            };
+          }
+        } catch (_error) {
+          // Not a JSON backup — fall through and read it as markdown.
+        }
+      }
+      const outPlans = [];
+      const items = [];
+      const lines = text.split(/\r?\n/);
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (line === '') continue;
+        const heading = line.match(/^#{1,6}\s+(.*)$/);
+        if (heading !== null) {
+          const planLine = parseSmartPlanInput(heading[1], todayStart);
+          if (planLine.title !== '') {
+            outPlans.push({
+              title: planLine.title,
+              ...(planLine.deadline !== null
+                ? { deadline: new Date(planLine.deadline + 'T23:59:59.999').getTime() }
+                : {}),
+            });
+          }
+          continue;
+        }
+        const item = line.match(/^(?:[-*+]|\d+[.、)])\s+(?:\[([ xX])\]\s*)?(.*)$/);
+        if (item === null) continue;
+        const done = item[1] !== undefined && item[1].toLowerCase() === 'x';
+        const parsed = parseSmartInput(item[2], plans, todayStart);
+        if (parsed.text === '') continue;
+        items.push({
+          text: parsed.text,
+          done,
+          planIndex: outPlans.length > 0 ? outPlans.length - 1 : undefined,
+          ...(parsed.date !== null ? { date: parsed.date } : {}),
+          ...(parsed.start !== null ? { start: parsed.start } : {}),
+          ...(parsed.end !== null ? { end: parsed.end } : {}),
+          ...(parsed.repeat !== null ? { repeat: parsed.repeat } : {}),
+          ...(parsed.until !== null ? { until: parsed.until } : {}),
+          ...(parsed.priority !== null ? { priority: parsed.priority } : {}),
+          ...(parsed.tags !== null ? { tags: parsed.tags } : {}),
+          ...(parsed.notes !== null ? { notes: parsed.notes } : {}),
+        });
+      }
+      return { kind: 'md', plans: outPlans, items };
+    }
+
+    /**
+     * The calendar's 6×7 day-start matrix (Monday first) covering the given
+     * month; leading/trailing cells belong to the adjacent months.
+     */
+    function monthMatrixOf(year, monthIndex) {
+      const first = new Date(year, monthIndex, 1);
+      const start = new Date(year, monthIndex, 1 - (first.getDay() + 6) % 7);
+      const days = [];
+      for (let i = 0; i < 42; i++) {
+        const day = new Date(start);
+        day.setDate(day.getDate() + i);
+        days.push(day.getTime());
+      }
+      return days;
+    }
+
+    function PlanPanelIcon({ size }) {
+      return h('svg', {
+        viewBox: '0 0 24 24', width: size, height: size,
+        'aria-hidden': true, fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.7,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('rect', { x: 7.5, y: 2.5, width: 3, height: 4.2, rx: 1.2 }),
+        h('rect', { x: 13.5, y: 2.5, width: 3, height: 4.2, rx: 1.2 }),
+        h('rect', { x: 2.4, y: 6.2, width: 19.2, height: 15.2, rx: 2.1 }),
+        h('path', { d: 'M2.4 10.4h19.2' }),
+        h('path', { d: 'm8.4 15.6 2.3 2.3 4.5-4.9' }),
+      );
+    }
+
+    /** Small × glyph for the per-row delete control. */
+    function RemoveGlyph() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round',
+      },
+        h('path', { d: 'm4.5 4.5 7 7m7-7-7 7' }),
+      );
+    }
+
+    /** Small clock glyph for the per-row add-time control. */
+    function ClockGlyph() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round',
+      },
+        h('circle', { cx: 8, cy: 8, r: 6 }),
+        h('path', { d: 'M8 4.8V8l2.2 2.2' }),
+      );
+    }
+
+    /** Small → glyph for the per-row postpone-to-tomorrow control. */
+    function PostponeGlyph() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('path', { d: 'M2.5 8h11' }),
+        h('path', { d: 'm10 4.5 3.5 3.5-3.5 3.5' }),
+      );
+    }
+
+    /** Small » glyph for the per-row skip-this-round control. */
+    function SkipGlyph() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('path', { d: 'm3 4 4 4-4 4' }),
+        h('path', { d: 'm8.5 4 4 4-4 4' }),
+      );
+    }
+
+    /** Small pencil glyph for the inline edit controls. */
+    function PencilGlyph() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('path', { d: 'M11.3 2.7a1.9 1.9 0 0 1 2.7 2.7L5.6 13.8l-3.4.7.7-3.4z' }),
+      );
+    }
+
+    /** Small chevron for the done-items fold on the Today timeline. */
+    function ChevronGlyph() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 12, height: 12, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('path', { d: 'm6 4 4 4-4 4' }),
+      );
+    }
+
+    /**
+     * The 2×2 Eisenhower-matrix glyph: four small squares with the active
+     * quadrant filled (top-left q1, top-right q2, bottom-left q3,
+     * bottom-right q4), the rest outlined.
+     */
+    function QuadrantGlyph(props) {
+      const active = props !== null && typeof props === 'object' ? props.active : undefined;
+      const cell = (id) => (active === id
+        ? { fill: 'currentColor', stroke: 'none' }
+        : { fill: 'none', stroke: 'currentColor' });
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': true,
+        strokeWidth: 1.4, strokeLinejoin: 'round',
+      },
+        h('rect', { x: 2, y: 2, width: 5, height: 5, rx: 1.2, ...cell('q1') }),
+        h('rect', { x: 9, y: 2, width: 5, height: 5, rx: 1.2, ...cell('q2') }),
+        h('rect', { x: 2, y: 9, width: 5, height: 5, rx: 1.2, ...cell('q3') }),
+        h('rect', { x: 9, y: 9, width: 5, height: 5, rx: 1.2, ...cell('q4') }),
+      );
+    }
+
+    /** Small keyboard glyph for the shortcuts-help affordance. */
+    function KeyboardGlyph() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.4,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('rect', { x: 1.5, y: 4, width: 13, height: 8, rx: 1.6 }),
+        h('path', { d: 'M4 6.5h.01M6.5 6.5h.01M9 6.5h.01M11.5 6.5h.01M5 9.5h6' }),
+      );
+    }
+
+    /** Small pin glyph for the per-row pin toggle and pinned markers. */
+    function PinGlyph() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.5,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('path', { d: 'M9.5 2.5 13.5 6.5 10 8l-2.5 4.5-1-1L5 8.5l-2.5-1L7 5z' }),
+        h('path', { d: 'm5 11-2.5 2.5' }),
+      );
+    }
+
+    /** Save one generated text file through a temporary object URL. */
+    function downloadText(filename, text, type) {
+      const blob = new Blob([text], { type });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    /** Escape one ICS text value per RFC 5545. */
+    function icsEscape(text) {
+      return String(text)
+        .replace(/\\/g, '\\\\')
+        .replace(/;/g, '\\;')
+        .replace(/,/g, '\\,')
+        .replace(/\r?\n/g, '\\n');
+    }
+
+    /** Fold one long ICS content line at 74 octets with continuation spaces. */
+    function icsFold(line) {
+      if (line.length <= 74) return line;
+      const parts = [line.slice(0, 74)];
+      let rest = line.slice(74);
+      while (rest.length > 73) {
+        parts.push(' ' + rest.slice(0, 73));
+        rest = rest.slice(73);
+      }
+      if (rest !== '') parts.push(' ' + rest);
+      return parts.join('\r\n');
+    }
+
+    /** One epoch as an ICS UTC date-time: YYYYMMDDTHHMMSSZ. */
+    function icsDate(ms) {
+      return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    }
+
+    /**
+     * Build an ICS calendar from the current todos: a time-blocked todo
+     * (start + due) exports as that exact event; a point todo exports as a
+     * 30-minute event at its time. Undated todos stay out of the calendar.
+     */
+    function buildIcs(todos, planById) {
+      const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//plan-assistant//EN', 'CALSCALE:GREGORIAN'];
+      for (const todo of todos) {
+        if (todo.due === undefined && todo.start === undefined) continue;
+        const begin = todo.start !== undefined ? todo.start : todo.due;
+        // A full block exports as its exact span; a point todo (only a due,
+        // or only a start) exports as a 30-minute event at its time — a
+        // zero-length VEVENT is dropped by most calendars.
+        const end = todo.start !== undefined && todo.due !== undefined
+          ? todo.due
+          : begin + 30 * 60000;
+        const plan = todo.planId !== undefined ? planById.get(todo.planId) : undefined;
+        lines.push(
+          'BEGIN:VEVENT',
+          'UID:' + todo.id + '@plan-assistant',
+          'DTSTAMP:' + icsDate(Date.now()),
+          'DTSTART:' + icsDate(begin),
+          'DTEND:' + icsDate(end),
+          'SUMMARY:' + icsEscape(todo.text + (plan !== undefined ? ' #' + plan.title : '')),
+        );
+        if (todo.notes !== undefined) lines.push('DESCRIPTION:' + icsEscape(todo.notes));
+        lines.push('END:VEVENT');
+      }
+      lines.push('END:VCALENDAR');
+      return lines.map(icsFold).join('\r\n') + '\r\n';
+    }
+
+    /** One epoch as a datetime-local input value in the browser's timezone. */
+    function toDueInputValue(ms) {
+      const date = new Date(ms);
+      return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate())
+        + 'T' + pad2(date.getHours()) + ':' + pad2(date.getMinutes());
+    }
+
+    /** One day-start as a human label: 今天/明天/昨天 or a short locale date. */
+    function dayLabelOf(dayStart, todayStart, t) {
+      const days = Math.round((dayStart - todayStart) / 86400000);
+      if (days === 0) return t('tab.today');
+      if (days === 1) return t('day.tomorrow');
+      if (days === -1) return t('day.yesterday');
+      return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', weekday: 'short' })
+        .format(new Date(dayStart));
+    }
+
+    /** One day-start as a compact numeric date (12/14) in the browser locale. */
+    function shortDateOf(dayStart) {
+      return new Intl.DateTimeFormat(undefined, { month: 'numeric', day: 'numeric' }).format(new Date(dayStart));
+    }
+
+    /** Shift one time by whole local days, keeping its clock time. */
+    function shiftDayBy(ms, days) {
+      const date = new Date(ms);
+      date.setDate(date.getDate() + days);
+      return date.getTime();
+    }
+
+    /**
+     * The repeat picker: one select plus conditional sub-controls (weekday
+     * chips, the N stepper, the day-of-month input) and the optional until
+     * date. Presentational — the parent owns the fields.
+     */
+    function RepeatControls(props) {
+      const { t, freq, weekdays, every, monthDay, until, onFreq, onWeekdays, onEvery, onMonthDay, onUntil } = props;
+      const names = t('repeat.weekdays').split(',');
+      return h('div', { className: 'dsh-plan-repeat-controls' },
+        h('label', { className: 'dsh-plan-time-field' },
+          h('span', { className: 'dsh-plan-time-field-label' }, t('repeat.select')),
+          h('select', {
+            className: 'dsh-plan-select',
+            value: freq,
+            'aria-label': t('repeat.select'),
+            onChange: (event) => { onFreq(event.target.value); },
+          },
+            h('option', { value: 'none' }, t('repeat.none')),
+            h('option', { value: 'daily' }, t('repeat.daily')),
+            h('option', { value: 'weekly' }, t('repeat.weekly.pick')),
+            h('option', { value: 'interval' }, t('repeat.interval.pick')),
+            h('option', { value: 'monthly' }, t('repeat.monthly.pick')),
+          ),
+        ),
+        freq === 'weekly' ? h('div', { className: 'dsh-plan-weekdays', role: 'group', 'aria-label': t('repeat.weekly.pick') },
+          [1, 2, 3, 4, 5, 6, 7].map((day) => {
+            const on = weekdays.includes(day);
+            return h('button', {
+              key: day,
+              type: 'button',
+              className: on ? 'dsh-plan-weekday dsh-plan-weekday-on' : 'dsh-plan-weekday',
+              'aria-pressed': on,
+              onClick: () => {
+                onWeekdays(on ? weekdays.filter((value) => value !== day) : [...weekdays, day].sort((left, right) => left - right));
+              },
+            }, names[day - 1]);
+          }),
+        ) : null,
+        freq === 'interval' ? h('label', { className: 'dsh-plan-time-field' },
+          h('span', { className: 'dsh-plan-time-field-label' }, t('repeat.interval.pick')),
+          h('input', {
+            className: 'dsh-plan-time', type: 'number', min: 1, max: 365, value: every,
+            'aria-label': t('repeat.interval.pick'),
+            onChange: (event) => { onEvery(event.target.value); },
+          }),
+        ) : null,
+        freq === 'monthly' ? h('label', { className: 'dsh-plan-time-field' },
+          h('span', { className: 'dsh-plan-time-field-label' }, t('repeat.monthly.pick')),
+          h('input', {
+            className: 'dsh-plan-time', type: 'number', min: 1, max: 31, value: monthDay,
+            'aria-label': t('repeat.monthly.pick'),
+            onChange: (event) => { onMonthDay(event.target.value); },
+          }),
+        ) : null,
+        freq !== 'none' ? h('label', { className: 'dsh-plan-time-field' },
+          h('span', { className: 'dsh-plan-time-field-label' }, t('repeat.until.label')),
+          h('input', {
+            className: 'dsh-plan-time', type: 'date', value: until,
+            'aria-label': t('repeat.until.label'),
+            onChange: (event) => { onUntil(event.target.value); },
+          }),
+        ) : null,
+      );
+    }
+
+    /**
+     * The shared creation form: one smart text line plus date / start / end /
+     * repeat / plan controls. Typing live-parses the line and fills the
+     * fields it recognizes — unrecognized fields keep their values, so
+     * manual tweaks survive further typing. The preview line shows what
+     * will be created; submit reports the first missing piece inline (the
+     * form's way of asking for it). `advanced` false (the local fallback)
+     * hides the host-only repeat and plan controls.
+     */
+    function SmartTodoForm(props) {
+      const {
+        t, plans, todayStart, defaultDate, fixedPlanId, advanced,
+        submitLabel, placeholderKey, onEscape, onSubmit,
+      } = props;
+      const plansList = Array.isArray(plans) ? plans : [];
+      const [smart, setSmart] = React.useState('');
+      const [title, setTitle] = React.useState('');
+      const [date, setDate] = React.useState(typeof defaultDate === 'string' ? defaultDate : '');
+      const [start, setStart] = React.useState('');
+      const [end, setEnd] = React.useState('');
+      const [freq, setFreq] = React.useState('none');
+      const [weekdays, setWeekdays] = React.useState([]);
+      const [every, setEvery] = React.useState('2');
+      const [monthDay, setMonthDay] = React.useState('1');
+      const [until, setUntil] = React.useState('');
+      const [planId, setPlanId] = React.useState(typeof fixedPlanId === 'string' ? fixedPlanId : '');
+      const [priority, setPriority] = React.useState('');
+      const [tags, setTags] = React.useState('');
+      const [notes, setNotes] = React.useState('');
+      const [error, setError] = React.useState(null);
+      // A hand-corrected title or notes is never overwritten by the smart
+      // line again — until it is emptied or the smart line is cleared.
+      const titleTouched = React.useRef(false);
+      const notesTouched = React.useRef(false);
+      const endRef = React.useRef(null);
+
+      const onSmartChange = (value) => {
+        setSmart(value);
+        setError(null);
+        if (value.trim() === '') {
+          titleTouched.current = false;
+          notesTouched.current = false;
+          return;
+        }
+        const next = parseSmartInput(value, plansList, todayStart);
+        if (!titleTouched.current || title.trim() === '') setTitle(next.text);
+        if ((!notesTouched.current || notes.trim() === '') && next.notes !== null) setNotes(next.notes);
+        if (next.date !== null) setDate(next.date);
+        if (next.start !== null) setStart(next.start);
+        if (next.end !== null) setEnd(next.end);
+        if (next.repeat !== null) {
+          setFreq(next.repeat.freq);
+          if (next.repeat.freq === 'weekly') setWeekdays(next.repeat.weekdays);
+          if (next.repeat.freq === 'interval') setEvery(String(next.repeat.days));
+          if (next.repeat.freq === 'monthly') setMonthDay(String(next.repeat.day));
+        }
+        if (next.until !== null) setUntil(next.until);
+        if (next.priority !== null) setPriority(next.priority);
+        if (next.tags !== null) setTags(tagsInputOf(next.tags));
+        if (next.planId !== null && fixedPlanId === undefined) setPlanId(next.planId);
+      };
+
+      const reset = () => {
+        setSmart('');
+        setTitle('');
+        setStart('');
+        setEnd('');
+        setFreq('none');
+        setWeekdays([]);
+        setUntil('');
+        setNotes('');
+        setPriority('');
+        setTags('');
+        setDate(typeof defaultDate === 'string' ? defaultDate : '');
+        setPlanId(typeof fixedPlanId === 'string' ? fixedPlanId : '');
+        setError(null);
+        titleTouched.current = false;
+        notesTouched.current = false;
+      };
+
+      const submit = (event) => {
+        event.preventDefault();
+        const cleanTitle = title.trim();
+        if (cleanTitle === '') { setError(t('add.error.text')); return; }
+        const repeat = buildRepeatOf(freq, weekdays, every, monthDay, until);
+        if (freq !== 'none' && repeat === null) { setError(t('add.error.weekdays')); return; }
+        if (repeat !== null && end === '') { setError(t('add.error.repeat.end')); endRef.current?.focus(); return; }
+        if (date === '' && (start !== '' || end !== '')) { setError(t('add.error.date')); return; }
+        let due = null;
+        let startMs = null;
+        if (date !== '' && end !== '') due = new Date(date + 'T' + end).getTime();
+        if (date !== '' && start !== '') startMs = new Date(date + 'T' + start).getTime();
+        // A date with no times is a day-scoped todo: due at its very end.
+        if (due === null && startMs === null && date !== '') due = new Date(date + 'T23:59:59.999').getTime();
+        // A cross-midnight block (end at or before start) rolls to the next day.
+        if (due !== null && startMs !== null && Number.isFinite(due) && Number.isFinite(startMs) && due <= startMs) {
+          const rolled = new Date(due);
+          rolled.setDate(rolled.getDate() + 1);
+          due = rolled.getTime();
+        }
+        if (due !== null && !Number.isFinite(due)) due = null;
+        if (startMs !== null && !Number.isFinite(startMs)) startMs = null;
+        void (async () => {
+          if (await onSubmit({
+            text: cleanTitle,
+            ...(startMs !== null ? { start: startMs } : {}),
+            ...(due !== null ? { due } : {}),
+            ...(repeat !== null ? { repeat } : {}),
+            ...(planId !== '' ? { planId } : {}),
+            ...(priority !== '' ? { priority } : {}),
+            ...(parseTagsInput(tags).length > 0 ? { tags: parseTagsInput(tags) } : {}),
+            ...(notes.trim() !== '' ? { notes: notes.trim() } : {}),
+          })) reset();
+        })();
+      };
+
+      return h('form', { className: 'dsh-plan-smart-form', onSubmit: submit },
+        h('label', { className: 'dsh-plan-field' },
+          h('span', { className: 'dsh-plan-time-field-label' }, t('smart.label')),
+          h('input', {
+            className: 'dsh-plan-input',
+            type: 'text',
+            value: smart,
+            maxLength: MAX_TEXT,
+            placeholder: t(placeholderKey !== undefined ? placeholderKey : 'smart.placeholder'),
+            'aria-label': t('smart.label'),
+            autoFocus: true,
+            'data-testid': 'plan-smart-input',
+            onChange: (event) => { onSmartChange(event.target.value); },
+            onKeyDown: (event) => {
+              if (event.key === 'Escape' && onEscape !== undefined) {
+                event.preventDefault();
+                event.stopPropagation();
+                onEscape();
+              }
+            },
+          }),
+        ),
+        h('label', { className: 'dsh-plan-field' },
+          h('span', { className: 'dsh-plan-time-field-label' }, t('edit.text.label')),
+          h('input', {
+            className: 'dsh-plan-input',
+            type: 'text',
+            value: title,
+            maxLength: MAX_TEXT,
+            placeholder: t('add.label'),
+            'aria-label': t('edit.text.label'),
+            'data-testid': 'plan-title-input',
+            onChange: (event) => { titleTouched.current = true; setTitle(event.target.value); },
+          }),
+        ),
+        h('div', { className: 'dsh-plan-smart-fields' },
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('field.date')),
+            h('input', {
+              className: 'dsh-plan-time', type: 'date', value: date,
+              'aria-label': t('field.date'),
+              onChange: (event) => { setDate(event.target.value); },
+            }),
+          ),
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('start.short')),
+            h('input', {
+              className: 'dsh-plan-time', type: 'time', value: start,
+              'aria-label': t('start.label'),
+              onChange: (event) => { setStart(event.target.value); },
+            }),
+          ),
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('end.short')),
+            h('input', {
+              ref: endRef,
+              className: 'dsh-plan-time', type: 'time', value: end,
+              'aria-label': t('add.time'),
+              onChange: (event) => { setEnd(event.target.value); },
+            }),
+          ),
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('priority.label')),
+            h('select', {
+              className: 'dsh-plan-select',
+              value: priority,
+              'aria-label': t('priority.label'),
+              onChange: (event) => { setPriority(event.target.value); },
+            },
+              h('option', { value: '' }, t('priority.none')),
+              h('option', { value: 'q1' }, t('priority.q1')),
+              h('option', { value: 'q2' }, t('priority.q2')),
+              h('option', { value: 'q3' }, t('priority.q3')),
+              h('option', { value: 'q4' }, t('priority.q4')),
+            ),
+          ),
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('tags.label')),
+            h('input', {
+              className: 'dsh-plan-time',
+              type: 'text',
+              value: tags,
+              maxLength: 200,
+              placeholder: t('tags.placeholder'),
+              'aria-label': t('tags.label'),
+              onChange: (event) => { setTags(event.target.value); },
+            }),
+          ),
+        ),
+        advanced === true ? h(RepeatControls, {
+          t, freq, weekdays, every, monthDay, until,
+          onFreq: (value) => { setFreq(value); setError(null); },
+          onWeekdays: setWeekdays,
+          onEvery: setEvery,
+          onMonthDay: setMonthDay,
+          onUntil: setUntil,
+        }) : null,
+        advanced === true && fixedPlanId === undefined && plansList.length > 0 ? h('div', { className: 'dsh-plan-repeat-controls' },
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('plan.pick')),
+            h('select', {
+              className: 'dsh-plan-select',
+              value: planId,
+              'aria-label': t('plan.pick'),
+              onChange: (event) => { setPlanId(event.target.value); },
+            },
+              h('option', { value: '' }, t('plan.pick.none')),
+              plansList.slice().sort((left, right) => (left.done === right.done ? 0 : left.done ? 1 : -1))
+                .map((plan) => h('option', { key: plan.id, value: plan.id }, plan.title)),
+            ),
+          ),
+        ) : null,
+        h('label', { className: 'dsh-plan-field' },
+          h('span', { className: 'dsh-plan-time-field-label' }, t('edit.notes.label')),
+          h('textarea', {
+            className: 'dsh-plan-notes-create',
+            value: notes,
+            maxLength: MAX_NOTES,
+            placeholder: t('edit.notes.placeholder'),
+            'aria-label': t('edit.notes.label'),
+            'data-testid': 'plan-smart-notes',
+            onChange: (event) => { notesTouched.current = true; setNotes(event.target.value); },
+          }),
+        ),
+        error !== null ? h('p', { className: 'dsh-plan-hint', role: 'alert' }, error) : null,
+        h('div', { className: 'dsh-plan-smart-actions' },
+          h('button', { className: 'dsh-plan-add', type: 'submit', disabled: title.trim() === '' }, submitLabel),
+        ),
+      );
+    }
+
+    /**
+     * The plan-creation form: an optional smart line that fills the title
+     * and deadline, an editable title field, the deadline date, and the
+     * optional first-steps textarea — one step per line, added with the
+     * plan in one flow. A hand-corrected title is never overwritten by the
+     * smart line again, until it is emptied or the line is cleared.
+     */
+    function SmartPlanForm(props) {
+      const { t, todayStart, submitLabel, onEscape, onSubmit } = props;
+      const [smart, setSmart] = React.useState('');
+      const [title, setTitle] = React.useState('');
+      const [deadline, setDeadline] = React.useState('');
+      const [steps, setSteps] = React.useState('');
+      const [error, setError] = React.useState(null);
+      const titleTouched = React.useRef(false);
+      const onSmartChange = (value) => {
+        setSmart(value);
+        setError(null);
+        if (value.trim() === '') {
+          titleTouched.current = false;
+          return;
+        }
+        const next = parseSmartPlanInput(value, todayStart);
+        if (!titleTouched.current || title.trim() === '') setTitle(next.title);
+        if (next.deadline !== null) setDeadline(next.deadline);
+      };
+      const submit = (event) => {
+        event.preventDefault();
+        const cleanTitle = title.trim();
+        if (cleanTitle === '') { setError(t('plan.error.title')); return; }
+        const deadlineMs = deadline !== '' ? new Date(deadline + 'T23:59:59.999').getTime() : undefined;
+        const stepLines = steps.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+        void (async () => {
+          if (await onSubmit({
+            title: cleanTitle,
+            ...(deadlineMs !== undefined && Number.isFinite(deadlineMs) ? { deadline: deadlineMs } : {}),
+            steps: stepLines,
+          })) {
+            setSmart('');
+            setTitle('');
+            setDeadline('');
+            setSteps('');
+            setError(null);
+            titleTouched.current = false;
+          }
+        })();
+      };
+      return h('form', { className: 'dsh-plan-smart-form', onSubmit: submit },
+        h('label', { className: 'dsh-plan-field' },
+          h('span', { className: 'dsh-plan-time-field-label' }, t('smart.label')),
+          h('input', {
+            className: 'dsh-plan-input',
+            type: 'text',
+            value: smart,
+            maxLength: MAX_TEXT,
+            placeholder: t('smart.plan.placeholder'),
+            'aria-label': t('smart.label'),
+            autoFocus: true,
+            'data-testid': 'plan-smart-input',
+            onChange: (event) => { onSmartChange(event.target.value); },
+            onKeyDown: (event) => {
+              if (event.key === 'Escape' && onEscape !== undefined) {
+                event.preventDefault();
+                event.stopPropagation();
+                onEscape();
+              }
+            },
+          }),
+        ),
+        h('label', { className: 'dsh-plan-field' },
+          h('span', { className: 'dsh-plan-time-field-label' }, t('plan.title.label')),
+          h('input', {
+            className: 'dsh-plan-input',
+            type: 'text',
+            value: title,
+            maxLength: MAX_TEXT,
+            placeholder: t('plan.new.placeholder'),
+            'aria-label': t('plan.title.label'),
+            'data-testid': 'plan-title-input',
+            onChange: (event) => { titleTouched.current = true; setTitle(event.target.value); },
+          }),
+        ),
+        h('div', { className: 'dsh-plan-smart-fields' },
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('deadline.date.label')),
+            h('input', {
+              className: 'dsh-plan-time', type: 'date', value: deadline,
+              'aria-label': t('deadline.date.label'),
+              onChange: (event) => { setDeadline(event.target.value); },
+            }),
+          ),
+        ),
+        h('label', { className: 'dsh-plan-field' },
+          h('span', { className: 'dsh-plan-time-field-label' }, t('plan.first.steps')),
+          h('textarea', {
+            className: 'dsh-plan-first-steps',
+            value: steps,
+            'aria-label': t('plan.first.steps'),
+            onChange: (event) => { setSteps(event.target.value); },
+          }),
+        ),
+        error !== null ? h('p', { className: 'dsh-plan-hint', role: 'alert' }, error) : null,
+        h('div', { className: 'dsh-plan-smart-actions' },
+          h('button', { className: 'dsh-plan-add', type: 'submit', disabled: title.trim() === '' }, submitLabel),
+        ),
+      );
+    }
+
+    /**
+     * The shared inline date-time editor: one or two datetime-local inputs
+     * (the optional start field appears only for todo editing) plus save,
+     * clear, and cancel — and, for todo editing, the repeat picker so a
+     * rule can be changed or cleared in place. `dateOnly` mode (plan
+     * deadlines) edits a plain date the caller saves as that day's end.
+     */
+    /**
+     * The paste-to-import form: markdown builds plans and todos (each line
+     * re-running the smart parser), a JSON backup merges. The preview line
+     * counts what will land before submit.
+     */
+    function ImportForm(props) {
+      const { t, plans, todayStart, onSubmit, onEscape } = props;
+      const [text, setText] = React.useState('');
+      let parsed = { kind: 'md', plans: [], items: [] };
+      try {
+        parsed = parseImportText(text, plans, todayStart);
+      } catch (_error) {
+        // A broken paste keeps the empty preview; submit stays disabled.
+      }
+      const planCount = parsed.kind === 'json'
+        ? (Array.isArray(parsed.plans) ? parsed.plans.length : 0)
+        : parsed.plans.length;
+      const todoCount = parsed.kind === 'json'
+        ? (Array.isArray(parsed.todos) ? parsed.todos.length : 0)
+        : parsed.items.length;
+      const submit = (event) => {
+        event.preventDefault();
+        if (planCount === 0 && todoCount === 0) return;
+        void (async () => {
+          if (await onSubmit(parsed)) setText('');
+        })();
+      };
+      return h('form', { className: 'dsh-plan-smart-form', onSubmit: submit },
+        h('textarea', {
+          className: 'dsh-plan-import-area',
+          value: text,
+          placeholder: t('import.placeholder'),
+          'aria-label': t('import'),
+          autoFocus: true,
+          'data-testid': 'plan-import-area',
+          onChange: (event) => { setText(event.target.value); },
+          onKeyDown: (event) => {
+            if (event.key === 'Escape' && onEscape !== undefined) {
+              event.preventDefault();
+              event.stopPropagation();
+              onEscape();
+            }
+          },
+        }),
+        parsed.kind === 'json' ? h('p', { className: 'dsh-plan-import-hint' }, t('import.json.merge')) : null,
+        planCount > 0 || todoCount > 0
+          ? h('p', { className: 'dsh-plan-import-preview' }, t('import.preview', { plans: planCount, todos: todoCount }))
+          : (text.trim() !== '' ? h('p', { className: 'dsh-plan-import-hint' }, t('import.empty')) : null),
+        h('button', {
+          type: 'submit',
+          className: 'dsh-plan-add',
+          disabled: planCount === 0 && todoCount === 0,
+        }, t('import.submit')),
+      );
+    }
+
+    function DateEditor(props) {
+      const {
+        value, startValue, startLabel, fieldLabel, saveLabel, clearLabel, cancelLabel, canClear,
+        onChange, onStartChange, onSave, onClear, onCancel, onKeyDown,
+        repeat, dateOnly,
+      } = props;
+      const hasStart = startValue !== undefined;
+      const nothingToSave = value === '' && (!hasStart || startValue === '');
+      const inputType = dateOnly === true ? 'date' : 'datetime-local';
+      return h('div', { className: 'dsh-plan-due-edit', 'data-testid': 'plan-due-edit' },
+        hasStart ? h('input', {
+          className: 'dsh-plan-due-input',
+          type: 'datetime-local',
+          value: startValue,
+          // Shifting a block's start is the common edit: focus lands there.
+          autoFocus: true,
+          'aria-label': startLabel,
+          onChange: (event) => { onStartChange(event.target.value); },
+          onKeyDown,
+        }) : null,
+        h('input', {
+          className: 'dsh-plan-due-input',
+          type: inputType,
+          value,
+          autoFocus: !hasStart,
+          'aria-label': fieldLabel,
+          onChange: (event) => { onChange(event.target.value); },
+          onKeyDown,
+        }),
+        repeat !== undefined ? h(RepeatControls, repeat) : null,
+        h('button', {
+          type: 'button',
+          className: 'dsh-plan-due-btn',
+          disabled: nothingToSave,
+          onClick: onSave,
+        }, saveLabel),
+        canClear ? h('button', {
+          type: 'button',
+          className: 'dsh-plan-due-btn',
+          onClick: onClear,
+        }, clearLabel) : null,
+        h('button', {
+          type: 'button',
+          className: 'dsh-plan-due-btn',
+          onClick: onCancel,
+        }, cancelLabel),
+      );
+    }
+
+    /** Panel styles, following the host pages' spacing and token usage. */
+    const CSS = `
+.dsh-plan-page {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.dsh-plan-page *, .dsh-plan-page *::before, .dsh-plan-page *::after { box-sizing: border-box; }
+.dsh-plan-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.dsh-plan-content {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 clamp(24px, 4vw, 48px) 48px;
+}
+@media (max-width: 767px) {
+  .dsh-plan-content { padding-inline: 20px; }
+}
+.dsh-plan-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 26px;
+  margin-bottom: 4px;
+}
+[data-platform='darwin'] .dsh-plan-heading {
+  padding-top: calc(26px + var(--dsh-frame-top-clearance, 0px));
+}
+.dsh-plan-eyebrow {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: 0.05em;
+}
+.dsh-plan-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 4px 0 0;
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.dsh-plan-count {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-count-overdue {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-plan-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.dsh-plan-input {
+  flex: 1;
+  min-width: 200px;
+  height: 36px;
+  padding: 0 12px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  transition: border-color 0.15s;
+}
+.dsh-plan-time {
+  flex: none;
+  width: 208px;
+  height: 36px;
+  padding: 0 10px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  color-scheme: light dark;
+  font: inherit;
+  font-size: 13px;
+  transition: border-color 0.15s;
+}
+@media (max-width: 767px) {
+  .dsh-plan-input, .dsh-plan-time { min-width: 100%; width: 100%; }
+  .dsh-plan-time-field { min-width: 100%; }
+}
+.dsh-plan-input::placeholder { color: var(--dsw-alias-label-secondary); }
+.dsh-plan-input:focus-visible,
+.dsh-plan-time:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-add {
+  flex: none;
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.dsh-plan-add:disabled { cursor: default; opacity: 0.55; }
+@media (hover: hover) {
+  .dsh-plan-add:not(:disabled):hover { opacity: 0.9; }
+}
+.dsh-plan-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+  margin-top: 18px;
+  border-bottom: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+}
+.dsh-plan-tab {
+  padding: 0 2px 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-tab:hover { color: var(--dsw-alias-label-primary); }
+}
+.dsh-plan-tab[aria-pressed='true'] {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  border-bottom-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-tab:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+.dsh-plan-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.dsh-plan-filter {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-filter:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+}
+.dsh-plan-filter[aria-pressed='true'] {
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-plan-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+}
+.dsh-plan-toolbar .dsh-plan-filters { margin-bottom: 0; }
+.dsh-plan-toolbar-actions {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.dsh-plan-clear {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-clear:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-error {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.dsh-plan-group {
+  margin: 16px 0 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-group-overdue {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dsh-plan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 12px;
+}
+@media (hover: hover) {
+  .dsh-plan-row:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+}
+.dsh-plan-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 2px 0;
+}
+.dsh-plan-check {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 30%, transparent);
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-content: center;
+  transition: background 0.12s, border-color 0.12s;
+}
+.dsh-plan-check::after {
+  content: '';
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid var(--dsw-alias-label-primary-foreground, #fff);
+  border-bottom: 2px solid var(--dsw-alias-label-primary-foreground, #fff);
+  transform: rotate(-45deg) translateY(-1px);
+  opacity: 0;
+}
+@media (hover: hover) {
+  .dsh-plan-check:hover { border-color: var(--dsw-alias-brand-primary); }
+}
+.dsh-plan-check:checked {
+  background: var(--dsw-alias-brand-primary);
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-check:checked::after { opacity: 1; }
+.dsh-plan-check:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-main-col {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.dsh-plan-text {
+  flex: none;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.dsh-plan-text:focus-visible {
+  outline: none;
+  color: var(--dsw-alias-brand-primary);
+}
+@media (hover: hover) {
+  .dsh-plan-text:hover { color: var(--dsw-alias-brand-primary); }
+}
+.dsh-plan-notes {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-plan-notes a,
+.dsh-plan-notes-link {
+  color: var(--dsw-alias-brand-primary);
+  text-decoration: none;
+}
+.dsh-plan-notes a:hover,
+.dsh-plan-notes-link:hover {
+  text-decoration: underline;
+}
+.dsh-plan-notes code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  font-family: var(--dsh-font-code, monospace);
+  font-size: 11px;
+}
+.dsh-plan-notes em { font-style: italic; }
+.dsh-plan-notes strong { font-weight: 600; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-row-done .dsh-plan-text {
+  color: var(--dsw-alias-label-secondary);
+  text-decoration: line-through;
+}
+.dsh-plan-row-now {
+  box-shadow: inset 2px 0 0 var(--dsw-alias-brand-primary);
+}
+.dsh-plan-overdue {
+  margin-top: 12px;
+  padding: 10px 12px 4px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, transparent);
+}
+.dsh-plan-overdue .dsh-plan-group {
+  margin: 0;
+  padding: 0 2px 6px;
+}
+.dsh-plan-overdue .dsh-plan-list { gap: 0; }
+.dsh-plan-overdue .dsh-plan-row {
+  padding: 7px 2px;
+  border-radius: 0;
+}
+@media (hover: hover) {
+  .dsh-plan-overdue .dsh-plan-row:hover { background: transparent; }
+}
+.dsh-plan-overdue .dsh-plan-row + .dsh-plan-row {
+  border-top: var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
+}
+.dsh-plan-postpone {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-top: 1px;
+  padding: 0 9px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-postpone:hover {
+    border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent);
+    color: var(--dsw-alias-brand-primary);
+  }
+}
+.dsh-plan-postpone:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-tl {
+  position: relative;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.dsh-plan-tl::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 14px;
+  left: 74px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--dsw-alias-border-l2);
+}
+.dsh-plan-trow {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  padding: 2px 0;
+}
+.dsh-plan-ttime {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: 62px;
+  padding: 8px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 15px;
+  text-align: right;
+  white-space: nowrap;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-ttime b {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+@media (hover: hover) {
+  .dsh-plan-ttime:hover b { color: var(--dsw-alias-brand-primary); }
+}
+.dsh-plan-ttime:focus-visible { outline: none; }
+.dsh-plan-ttime:focus-visible b {
+  color: var(--dsw-alias-brand-primary);
+  text-decoration: underline;
+}
+.dsh-plan-trow-done .dsh-plan-ttime b {
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 400;
+}
+.dsh-plan-node {
+  position: absolute;
+  top: 11px;
+  left: 70px;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-base);
+  border: 2px solid color-mix(in srgb, var(--dsw-alias-label-primary) 28%, transparent);
+}
+.dsh-plan-trow-now .dsh-plan-node {
+  background: var(--dsw-alias-brand-primary);
+  border-color: var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+}
+.dsh-plan-trow-done .dsh-plan-node {
+  border-color: var(--dsw-alias-border-l2);
+}
+.dsh-plan-tbody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 10px;
+  margin-left: 38px;
+  padding: 6px 10px;
+  border-radius: 12px;
+}
+@media (hover: hover) {
+  .dsh-plan-trow:hover .dsh-plan-tbody {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  }
+}
+.dsh-plan-trow-now .dsh-plan-tbody {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, transparent);
+}
+.dsh-plan-trow-now:hover .dsh-plan-tbody {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 13%, transparent);
+}
+.dsh-plan-tcol {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dsh-plan-trow-next .dsh-plan-text { font-weight: 500; }
+.dsh-plan-trow-done .dsh-plan-text {
+  color: var(--dsw-alias-label-secondary);
+  text-decoration: line-through;
+}
+.dsh-plan-tbody .dsh-plan-due-edit {
+  flex: 1 1 100%;
+  margin-top: 2px;
+}
+.dsh-plan-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+  color: var(--dsw-alias-brand-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.dsh-plan-status-next {
+  background: transparent;
+  border: var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-brand-primary) 40%, transparent);
+}
+.dsh-plan-status-danger {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-plan-acts {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  visibility: hidden;
+}
+.dsh-plan-row:hover .dsh-plan-acts,
+.dsh-plan-row:focus-within .dsh-plan-acts,
+.dsh-plan-trow:hover .dsh-plan-acts,
+.dsh-plan-trow:focus-within .dsh-plan-acts,
+.dsh-plan-pinned-row:hover .dsh-plan-acts,
+.dsh-plan-pinned-row:focus-within .dsh-plan-acts { visibility: visible; }
+.dsh-plan-acts .dsh-plan-remove,
+.dsh-plan-acts .dsh-plan-due-add { opacity: 1; }
+@media (hover: none) {
+  .dsh-plan-acts { visibility: visible; }
+}
+.dsh-plan-nowline {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding-left: 100px;
+}
+.dsh-plan-nowline::before {
+  content: '';
+  position: absolute;
+  top: 14px;
+  left: 71px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 20%, transparent);
+}
+.dsh-plan-nowdash {
+  flex: none;
+  width: 46px;
+  border-top: 1.5px dashed color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent);
+}
+.dsh-plan-nowtext {
+  color: var(--dsw-alias-brand-primary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-done-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) {
+  .dsh-plan-done-toggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-done-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-done-toggle svg { transition: transform 0.15s ease; }
+.dsh-plan-done-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.dsh-plan-text-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.dsh-plan-text-edit .dsh-plan-input { min-width: 0; width: 100%; height: 32px; }
+.dsh-plan-notes-input {
+  min-height: 48px;
+  padding: 6px 12px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  resize: vertical;
+  transition: border-color 0.15s;
+}
+.dsh-plan-notes-input:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-text-edit-actions {
+  display: flex;
+  gap: 4px;
+}
+.dsh-plan-week {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  margin: 16px 0 4px;
+}
+.dsh-plan-week-arrow {
+  flex: none;
+  width: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-week-arrow:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-week-arrow:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-week-days {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+}
+.dsh-plan-week-day {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 2px 5px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) {
+  .dsh-plan-week-day:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  }
+}
+.dsh-plan-week-day:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-week-wd {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-plan-week-dn {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-plan-week-wc {
+  min-height: 14px;
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-plan-week-day.on {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+}
+.dsh-plan-week-day.on .dsh-plan-week-wd,
+.dsh-plan-week-day.on .dsh-plan-week-dn,
+.dsh-plan-week-day.on .dsh-plan-week-wc {
+  color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-week-day.today {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent);
+}
+.dsh-plan-week-day.today .dsh-plan-week-wd {
+  color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-due-now {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+  color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-trash {
+  margin-top: 24px;
+}
+.dsh-plan-trash-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  text-decoration: line-through;
+  font-size: 13px;
+  line-height: 22px;
+}
+.dsh-plan-list-header {
+  padding: 12px 8px 2px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-list-header-overdue {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-plan-time-field {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dsh-plan-time-field-label {
+  padding-left: 10px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  font-size: 11px;
+  line-height: 14px;
+}
+.dsh-plan-undo {
+  position: sticky;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 8px 14px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-interactive-bg-hover));
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent);
+  font-size: 13px;
+}
+.dsh-plan-undo-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-plan-undo-btn {
+  flex: none;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-undo-btn:hover { opacity: 0.9; }
+}
+.dsh-plan-filter:focus-visible,
+.dsh-plan-add:focus-visible,
+.dsh-plan-clear:focus-visible,
+.dsh-plan-undo-btn:focus-visible,
+.dsh-plan-search-clear:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-trash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dsh-plan-trash-head .dsh-plan-group { margin: 0; }
+.dsh-plan-card-title-edit {
+  flex: 1;
+  min-width: 120px;
+  height: 28px;
+  margin: 1px 0;
+  padding: 0 8px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+}
+.dsh-plan-card-title-edit:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-due {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  overflow: hidden;
+  margin-top: 1px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dsh-plan-due > strong {
+  flex: none;
+  font-weight: 600;
+}
+.dsh-plan-due,
+.dsh-plan-chip {
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-due > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  .dsh-plan-due:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-due:focus-visible {
+  outline: none;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-plan-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  max-width: 140px;
+  overflow: hidden;
+  margin-top: 1px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dsh-plan-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  .dsh-plan-chip:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-chip:focus-visible {
+  outline: none;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-plan-repeat {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 20px;
+  margin-top: 3px;
+  border-radius: 6px;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-plan-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.dsh-plan-search-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 30px 0 12px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 15px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 22px;
+}
+.dsh-plan-search-input::placeholder { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.dsh-plan-search-input:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-search-input::-webkit-search-cancel-button { display: none; }
+.dsh-plan-search-clear {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-search-clear:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-heading-right {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+.dsh-plan-fab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 15px;
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-fab:hover { opacity: 0.9; }
+}
+.dsh-plan-fab:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-popover-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+.dsh-plan-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 50;
+  width: min(440px, 92vw);
+  padding: 16px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
+}
+.dsh-plan-segmented {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.dsh-plan-segment {
+  flex: 1;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 22px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-segment:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+}
+.dsh-plan-segment-on {
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+.dsh-plan-segment:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.dsh-plan-smart-form { display: flex; flex-direction: column; gap: 10px; }
+.dsh-plan-field {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dsh-plan-field .dsh-plan-input { min-width: 0; width: 100%; }
+.dsh-plan-smart-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dsh-plan-smart-fields .dsh-plan-time-field { flex: 1 1 auto; min-width: 96px; }
+.dsh-plan-smart-fields .dsh-plan-time { width: 100%; flex: 1 1 auto; min-width: 0; }
+.dsh-plan-smart-actions {
+  display: flex;
+}
+.dsh-plan-smart-actions .dsh-plan-add { flex: 1; }
+.dsh-plan-repeat-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.dsh-plan-weekdays {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding-bottom: 1px;
+}
+.dsh-plan-weekday {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-weekday:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+}
+.dsh-plan-weekday-on {
+  border-color: transparent;
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+}
+.dsh-plan-weekday:focus-visible,
+.dsh-plan-segment:focus-visible,
+.dsh-plan-fab:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-hint {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-plan-first-steps,
+.dsh-plan-notes-create {
+  width: 100%;
+  min-height: 64px;
+  padding: 6px 8px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  resize: vertical;
+}
+.dsh-plan-notes-create { min-height: 44px; }
+.dsh-plan-first-steps:focus-visible,
+.dsh-plan-notes-create:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-select {
+  height: 28px;
+  padding: 0 6px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.dsh-plan-select:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-due-add {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.dsh-plan-row:hover .dsh-plan-due-add,
+.dsh-plan-row:focus-within .dsh-plan-due-add,
+.dsh-plan-card-head:hover .dsh-plan-due-add,
+.dsh-plan-due-add:focus-visible { opacity: 1; }
+@media (hover: none) {
+  .dsh-plan-due-add { opacity: 1; }
+}
+@media (hover: hover) {
+  .dsh-plan-due-add:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-due-add:focus-visible {
+  outline: none;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-primary);
+  opacity: 1;
+}
+.dsh-plan-due-edit {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 1px;
+}
+.dsh-plan-due-input {
+  height: 26px;
+  padding: 0 6px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  color-scheme: light dark;
+  font: inherit;
+  font-size: 12px;
+}
+.dsh-plan-due-input:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-due-btn {
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dsh-plan-due-btn:disabled { cursor: default; opacity: 0.45; }
+@media (hover: hover) {
+  .dsh-plan-due-btn:not(:disabled):hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-due-btn:focus-visible {
+  outline: none;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-plan-row-done .dsh-plan-due {
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+}
+.dsh-plan-due-overdue {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-plan-remove {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.dsh-plan-row:hover .dsh-plan-remove,
+.dsh-plan-row:focus-within .dsh-plan-remove,
+.dsh-plan-card-head:hover .dsh-plan-remove,
+.dsh-plan-remove:focus-visible { opacity: 1; }
+@media (hover: none) {
+  .dsh-plan-remove { opacity: 1; }
+}
+@media (hover: hover) {
+  .dsh-plan-remove:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
+    color: var(--dsw-alias-state-error-primary);
+  }
+}
+.dsh-plan-remove:focus-visible {
+  outline: none;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-state-error-primary);
+  opacity: 1;
+}
+.dsh-plan-cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dsh-plan-card {
+  margin-bottom: 10px;
+  padding: 10px 12px 12px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+}
+.dsh-plan-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.dsh-plan-card-title {
+  flex: 1;
+  min-width: 0;
+  margin: 1px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.dsh-plan-card-title:focus-visible {
+  outline: none;
+  color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-card-done .dsh-plan-card-title {
+  color: var(--dsw-alias-label-secondary);
+  text-decoration: line-through;
+}
+.dsh-plan-card-count {
+  flex: none;
+  margin-top: 2px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-progress {
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  overflow: hidden;
+}
+.dsh-plan-progress-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-card-body {
+  margin-top: 10px;
+}
+.dsh-plan-step-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.dsh-plan-step-form .dsh-plan-input { min-width: 160px; }
+.dsh-plan-note {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.dsh-plan-sel {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.12s, border-color 0.12s;
+}
+.dsh-plan-sel::after {
+  content: '';
+  width: 8px;
+  height: 4px;
+  border-left: 2px solid var(--dsw-alias-label-primary-foreground, #fff);
+  border-bottom: 2px solid var(--dsw-alias-label-primary-foreground, #fff);
+  transform: rotate(-45deg) translateY(-1px);
+  opacity: 0;
+}
+.dsh-plan-sel-show, .dsh-plan-sel-on { opacity: 1; }
+.dsh-plan-row:hover .dsh-plan-sel, .dsh-plan-trow:hover .dsh-plan-sel,
+.dsh-plan-row:focus-within .dsh-plan-sel, .dsh-plan-trow:focus-within .dsh-plan-sel { opacity: 1; }
+@media (hover: none) {
+  .dsh-plan-sel { opacity: 1; }
+}
+.dsh-plan-sel:hover { border-color: var(--dsw-alias-brand-primary); }
+.dsh-plan-sel:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-sel-on {
+  background: var(--dsw-alias-brand-primary);
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-sel-on::after { opacity: 1; }
+.dsh-plan-row-sel {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent);
+}
+@media (hover: hover) {
+  .dsh-plan-row-sel:hover {
+    background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+  }
+}
+.dsh-plan-trow-sel .dsh-plan-tbody {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent);
+}
+.dsh-plan-trow-sel:hover .dsh-plan-tbody,
+.dsh-plan-trow-sel.dsh-plan-trow-now .dsh-plan-tbody {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+}
+.dsh-plan-prio {
+  flex: none;
+  width: 24px;
+  height: 22px;
+  margin-top: 1px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.dsh-plan-prio-q1, .dsh-plan-prio-q2, .dsh-plan-prio-q3, .dsh-plan-prio-q4 { opacity: 1; }
+.dsh-plan-row:hover .dsh-plan-prio, .dsh-plan-trow:hover .dsh-plan-prio,
+.dsh-plan-row:focus-within .dsh-plan-prio, .dsh-plan-trow:focus-within .dsh-plan-prio { opacity: 1; }
+@media (hover: none) {
+  .dsh-plan-prio { opacity: 1; }
+}
+.dsh-plan-prio-q1 { color: var(--dsw-alias-state-error-primary); }
+.dsh-plan-prio-q2 { color: var(--dsw-alias-brand-primary); }
+.dsh-plan-prio-q3 { color: var(--dsw-alias-label-secondary); }
+.dsh-plan-prio-q4 { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+@media (hover: hover) {
+  .dsh-plan-prio:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+}
+.dsh-plan-prio:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-prio-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+}
+.dsh-plan-prio-pop {
+  position: fixed;
+  z-index: 46;
+  width: 236px;
+  padding: 10px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
+}
+.dsh-plan-prio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) 1fr 1fr;
+  gap: 4px;
+}
+.dsh-plan-prio-axis {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.dsh-plan-prio-cell {
+  padding: 7px 4px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 17px;
+  text-align: center;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  .dsh-plan-prio-cell:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+}
+.dsh-plan-prio-cell:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-prio-cell-q1.on {
+  border-color: var(--dsw-alias-state-error-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+  font-weight: 500;
+}
+.dsh-plan-prio-cell-q2.on {
+  border-color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+  color: var(--dsw-alias-brand-primary);
+  font-weight: 500;
+}
+.dsh-plan-prio-cell-q3.on {
+  border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+.dsh-plan-prio-cell-q4.on {
+  border-color: var(--dsw-alias-border-l2);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
+}
+.dsh-plan-prio-clear {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 5px 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-prio-clear:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-kbd-focus {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+.dsh-plan-batch {
+  position: sticky;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+  padding: 8px 12px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-interactive-bg-hover));
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent);
+}
+.dsh-plan-batch-count {
+  flex: none;
+  margin-right: 4px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-batch-btn {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-batch-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  }
+}
+.dsh-plan-batch-btn:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-batch-danger { color: var(--dsw-alias-state-error-primary); }
+.dsh-plan-notice {
+  position: sticky;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 8px 14px;
+  border: var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-interactive-bg-hover));
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent);
+}
+.dsh-plan-notice::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-notice-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+}
+.dsh-plan-ghostbtn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-ghostbtn:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-ghostbtn:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-notify-enable {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-brand-primary) 40%, transparent);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--dsw-alias-brand-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-notify-enable:hover { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+}
+.dsh-plan-notify-enable:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-kbd-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+.dsh-plan-kbd-help {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 50;
+  width: 260px;
+  padding: 14px 16px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
+}
+.dsh-plan-kbd-title {
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-plan-kbd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dsh-plan-kbd-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dsh-plan-kbd-list kbd {
+  flex: none;
+  min-width: 52px;
+  padding: 2px 7px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsh-font-code, monospace);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+.dsh-plan-kbd-list span {
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-plan-smart-fields .dsh-plan-select {
+  width: 100%;
+  height: 36px;
+}
+.dsh-plan-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-stats-streak {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+  color: var(--dsw-alias-brand-primary);
+  font-weight: 500;
+}
+.dsh-plan-tagchip {
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .dsh-plan-tagchip:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-tagchip:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-iconbtn2 {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-iconbtn2:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-iconbtn2:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-iconbtn2-on {
+  color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-pinned {
+  margin-top: 12px;
+}
+.dsh-plan-pinned-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dsh-plan-pinned-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 10px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  border: var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-brand-primary) 25%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, transparent);
+}
+@media (hover: hover) {
+  .dsh-plan-pinned-row:hover {
+    background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent);
+  }
+}
+.dsh-plan-pinned-row-over {
+  border-color: var(--dsw-alias-brand-primary);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-brand-primary);
+}
+.dsh-plan-pinned-time {
+  flex: none;
+  margin-top: 3px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dsh-plan-cal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 8px;
+}
+.dsh-plan-cal-month {
+  flex: none;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.dsh-plan-cal-wd {
+  padding: 4px 0 2px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-plan-cal-cell {
+  min-height: 92px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 6px 6px;
+  border: var(--dsh-hairline-width, 0.5px) solid transparent;
+  border-radius: 10px;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+}
+.dsh-plan-cal-cell-out {
+  opacity: 0.45;
+}
+.dsh-plan-cal-cell.today {
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent);
+}
+.dsh-plan-cal-cell-over {
+  border-color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent);
+}
+.dsh-plan-cal-date {
+  flex: none;
+  align-self: flex-end;
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) {
+  .dsh-plan-cal-date:hover {
+    background: var(--dsw-alias-bg-layer-2, var(--dsh-hover, var(--dsw-alias-bg-base)));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-cal-cell.today .dsh-plan-cal-date {
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  font-weight: 600;
+}
+.dsh-plan-cal-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-primary);
+  font-size: 11.5px;
+  line-height: 17px;
+  cursor: pointer;
+  user-select: none;
+}
+@media (hover: hover) {
+  .dsh-plan-cal-chip:hover {
+    outline: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 40%, transparent);
+  }
+}
+.dsh-plan-cal-chip-q1 {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-plan-cal-chip-q1 .dsh-plan-cal-dot { background: var(--dsw-alias-state-error-primary); }
+.dsh-plan-cal-chip-q2 .dsh-plan-cal-dot { background: var(--dsw-alias-brand-primary); }
+.dsh-plan-cal-chip-q3 .dsh-plan-cal-dot { background: var(--dsw-alias-label-secondary); }
+.dsh-plan-cal-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-error-primary);
+}
+.dsh-plan-cal-pin {
+  flex: none;
+  display: inline-flex;
+  color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-cal-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-plan-cal-more {
+  border: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .dsh-plan-cal-more:hover { color: var(--dsw-alias-label-primary); }
+}
+.dsh-plan-cal-tray {
+  margin-top: 14px;
+  padding: 8px 10px 10px;
+  border-radius: 12px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+}
+.dsh-plan-cal-tray-over {
+  border-color: var(--dsw-alias-brand-primary);
+  border-style: solid;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, transparent);
+}
+.dsh-plan-cal-tray .dsh-plan-group { margin: 0 0 6px; }
+.dsh-plan-cal-tray-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dsh-plan-import-area {
+  width: 100%;
+  min-height: 160px;
+  padding: 8px 12px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  resize: vertical;
+}
+.dsh-plan-import-area:focus-visible {
+  outline: none;
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-import-hint,
+.dsh-plan-import-preview {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-plan-import-hint { color: var(--dsw-alias-label-secondary); }
+.dsh-plan-import-preview { color: var(--dsw-alias-brand-primary); font-weight: 500; }
+.dsh-plan-import-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 50;
+  width: min(460px, 92vw);
+  padding: 14px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
+}
+.dsh-plan-empty {
+  padding: 32px 8px;
+  color: var(--dsw-alias-label-secondary);
+  text-align: center;
+}
+.dsh-plan-empty p { margin: 0; }
+`;
+
+    /**
+     * The Plan panel body: heading with the remaining and overdue counts, the
+     * Today / Plans / All tab row, and each tab's content — the day's slice
+     * with one-click postpone, the plan cards with progress bars and inline
+     * step adding, and the full filterable list.
+     *
+     * Data flow: `mode` is `'loading'` until the first route answer decides
+     * between the shared store (`'api'`) and this browser's legacy copy
+     * (`'local'`; todos only — plans need the host). Every todo mutation goes
+     * through `run`, which routes to the shared store or the legacy copy and
+     * reports failures inline; plan mutations go through `runPlan`, which
+     * only exists in api mode. A one-minute clock keeps overdue marks honest
+     * while the panel rests.
+     * @param props - framework locale seat (`t`).
+     * @returns the panel section.
+     */
+    function PlanPanel(props) {
+      const { t } = props;
+      // The legacy copy paints instantly; the shared list replaces it on load.
+      const [todos, setTodos] = React.useState(loadLocalTodos);
+      const [plans, setPlans] = React.useState([]);
+      const [mode, setMode] = React.useState('loading');
+      const [tab, setTab] = React.useState('today');
+      const [filter, setFilter] = React.useState('all');
+      // The All tab's live text filter over text, notes, and plan titles.
+      const [search, setSearch] = React.useState('');
+      // The "+" composer: whether the popover is open and which form it shows.
+      const [composerOpen, setComposerOpen] = React.useState(false);
+      const [composerMode, setComposerMode] = React.useState('todo');
+      const [actionError, setActionError] = React.useState(false);
+      const [migrating, setMigrating] = React.useState(false);
+      const [now, setNow] = React.useState(() => Date.now());
+      // The todo row whose due time is being edited: { id, value } with the
+      // datetime-local string, or null when no editor is open.
+      const [dueEdit, setDueEdit] = React.useState(null);
+      // The plan card whose deadline is being edited, same shape.
+      const [deadlineEdit, setDeadlineEdit] = React.useState(null);
+      // The expanded plan card's id, or null when all cards are folded.
+      const [expandedPlanId, setExpandedPlanId] = React.useState(null);
+      // The trashed records the route reports, newest deletion first.
+      const [trash, setTrash] = React.useState([]);
+      // The day the Today tab is viewing: null means today itself.
+      const [viewDay, setViewDay] = React.useState(null);
+      // The todo whose text/notes are being edited inline: { id, text, notes }.
+      const [textEdit, setTextEdit] = React.useState(null);
+      // The plan whose title is being edited inline: { id, value }.
+      const [planTitleEdit, setPlanTitleEdit] = React.useState(null);
+      // The most recent deletion offered for one-click undo: { id, title, skipped? }.
+      const [undoState, setUndoState] = React.useState(null);
+      // The Today tab folds its done items behind one toggle; false = folded.
+      const [doneOpen, setDoneOpen] = React.useState(false);
+      // The multi-select set of todo ids the batch bar acts on.
+      const [selection, setSelection] = React.useState(() => new Set());
+      // The keyboard-focused row's id (a todo or a plan card); null = none.
+      const [kbdId, setKbdId] = React.useState(null);
+      // The shortcuts-help popover.
+      const [kbdHelpOpen, setKbdHelpOpen] = React.useState(false);
+      // The latest in-panel start/due toast: { text, tag }; auto-dismisses.
+      const [notice, setNotice] = React.useState(null);
+      // Hides the enable-alerts chip after one ask, whatever the answer.
+      const [notifyAsked, setNotifyAsked] = React.useState(false);
+      // Boundary snapshot per todo id for the due-alert watcher.
+      const seenBoundariesRef = React.useRef(new Map());
+      // The All tab's search box, focused by the "/" shortcut.
+      const searchRef = React.useRef(null);
+      // The pinned-group drag reorder: the dragged id and the drop target.
+      const dragPinnedRef = React.useRef(null);
+      const [dragOverPinned, setDragOverPinned] = React.useState(null);
+      // The calendar tab's viewed month: year*12 + monthIndex.
+      const [calMonth, setCalMonth] = React.useState(() => {
+        const nowDate = new Date();
+        return nowDate.getFullYear() * 12 + nowDate.getMonth();
+      });
+      // The calendar drag: the dragged todo id, the hovered day, the tray.
+      const calDragRef = React.useRef(null);
+      const [calDragOver, setCalDragOver] = React.useState(null);
+      const [calDragOverUndated, setCalDragOverUndated] = React.useState(false);
+      // The All tab's paste-to-import popover.
+      const [importOpen, setImportOpen] = React.useState(false);
+      // The per-row quadrant picker: the todo id plus the fixed anchor point.
+      const [prioPick, setPrioPick] = React.useState(null);
+      const revRef = React.useRef(0);
+      const migratedRef = React.useRef(false);
+
+      /** Adopt a route response unless a newer one has already landed. */
+      function applyResponse(body) {
+        if (body === null || typeof body !== 'object' || !Array.isArray(body.todos)) return;
+        if (typeof body.rev !== 'number' || body.rev < revRef.current) return;
+        revRef.current = body.rev;
+        setTodos(body.todos);
+        if (Array.isArray(body.plans)) setPlans(body.plans);
+        setTrash(Array.isArray(body.trash) ? body.trash : []);
+      }
+
+      /** Move this browser's legacy items into the shared list, once. */
+      async function migrate(body) {
+        if (migratedRef.current) return;
+        migratedRef.current = true;
+        const local = loadLocalTodos();
+        if (local.length === 0) return;
+        try {
+          // The first browser to arrive seeds the shared list; once it holds
+          // data, a later browser's legacy copy steps aside, parked rather
+          // than destroyed so its data stays recoverable.
+          const planCount = Array.isArray(body.plans) ? body.plans.length : 0;
+          if (body.todos.length === 0 && planCount === 0) {
+            setMigrating(true);
+            try {
+              applyResponse(await apiPost({ action: 'replaceAll', items: local }));
+            } finally {
+              setMigrating(false);
+            }
+          }
+          parkLocalTodos(local);
+        } catch (_error) {
+          // Leave the legacy copy in place; the next load retries the move.
+          migratedRef.current = false;
+        }
+      }
+
+      /**
+       * Try the shared store; on success adopt it. Only the first attempt may
+       * downgrade this browser to its legacy copy — a later failed refresh
+       * keeps the current mode and data instead of forking them. When the
+       * shared store is empty but this browser holds legacy items, the
+       * seeding response replaces the empty one directly, so the panel never
+       * blanks between the two.
+       */
+      async function syncFromApi(initial) {
+        try {
+          const body = await apiGet();
+          setMode('api');
+          const planCount = Array.isArray(body.plans) ? body.plans.length : 0;
+          const willSeed = !migratedRef.current && loadLocalTodos().length > 0 && body.todos.length === 0 && planCount === 0;
+          if (!willSeed) applyResponse(body);
+          await migrate(body);
+        } catch (_error) {
+          if (initial) setMode('local');
+        }
+      }
+
+      React.useEffect(() => { void syncFromApi(true); }, []);
+      // Focus and a light visible poll re-check the shared list: they upgrade
+      // a legacy-mode page once the route answers and pick up changes the
+      // agent made meanwhile — including while this window stays focused.
+      React.useEffect(() => {
+        const refresh = () => { void syncFromApi(false); };
+        window.addEventListener('focus', refresh);
+        const timer = window.setInterval(() => {
+          if (document.visibilityState === 'visible') refresh();
+        }, 30000);
+        return () => {
+          window.removeEventListener('focus', refresh);
+          window.clearInterval(timer);
+        };
+      }, []);
+      // A one-minute clock re-renders overdue marks without new data.
+      React.useEffect(() => {
+        const timer = window.setInterval(() => { setNow(Date.now()); }, 60000);
+        return () => { window.clearInterval(timer); };
+      }, []);
+      // The change feed: one server-sent-event stream pushes every store
+      // revision, so agent mutations appear immediately. The stream reconnects
+      // with a capped backoff; the focus/interval refresh above stays as the
+      // fallback for compositions without the events route.
+      React.useEffect(() => {
+        let stopped = false;
+        let failures = 0;
+        const controller = new AbortController();
+        async function readStream() {
+          const response = await fetch(EVENTS_PATH, {
+            credentials: 'same-origin',
+            headers: { accept: 'text/event-stream' },
+            signal: controller.signal,
+          });
+          if (!response.ok || response.body === null) throw new Error('http-' + response.status);
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let at;
+            while ((at = buffer.indexOf('\n\n')) !== -1) {
+              const frame = buffer.slice(0, at);
+              buffer = buffer.slice(at + 2);
+              for (const line of frame.split('\n')) {
+                if (!line.startsWith('data:')) continue;
+                try {
+                  const payload = JSON.parse(line.slice(5));
+                  if (typeof payload.rev === 'number' && payload.rev > revRef.current) {
+                    void syncFromApi(false);
+                  }
+                } catch (_error) {
+                  // A keepalive comment or a partial frame never resyncs.
+                }
+              }
+            }
+          }
+        }
+        void (async () => {
+          while (!stopped) {
+            try {
+              await readStream();
+              failures = 0;
+            } catch (_error) {
+              // A dropped or refused stream retries below.
+            }
+            if (stopped) break;
+            failures += 1;
+            await new Promise((resolve) => {
+              window.setTimeout(resolve, Math.min(1000 * 2 ** Math.min(failures - 1, 5), 30000));
+            });
+          }
+        })();
+        return () => { stopped = true; controller.abort(); };
+      }, []);
+
+      // A deletion offer expires on its own.
+      React.useEffect(() => {
+        if (undoState === null) return undefined;
+        const timer = window.setTimeout(() => { setUndoState(null); }, 8000);
+        return () => { window.clearTimeout(timer); };
+      }, [undoState]);
+
+      const remaining = todos.reduce((count, todo) => count + (todo.done ? 0 : 1), 0);
+      const overdue = todos.reduce((count, todo) => (
+        count + (!todo.done && todo.due !== undefined && todo.due < now ? 1 : 0)
+      ), 0);
+      const completedCount = todos.length - remaining;
+      const planById = new Map(plans.map((plan) => [plan.id, plan]));
+      const todayStart = startOfDay(now);
+      const viewDayStart = viewDay !== null ? viewDay : todayStart;
+      const viewDayEndDate = new Date(viewDayStart);
+      viewDayEndDate.setDate(viewDayEndDate.getDate() + 1);
+      const viewDayEnd = viewDayEndDate.getTime();
+      const viewingToday = viewDayStart === todayStart;
+      // One definition of overdue everywhere: due < now. A block that slips
+      // mid-day leaves the day group and joins the triage group, so the
+      // header count, the filter, and the group always agree.
+      const overdueTodos = todos
+        .filter((todo) => !todo.done && todo.pinned !== true && todo.due !== undefined && todo.due < now)
+        .sort((left, right) => {
+          // Triage order: high priority first, then the oldest due time.
+          const leftRank = priorityRankOf(left);
+          const rightRank = priorityRankOf(right);
+          if (leftRank !== rightRank) return leftRank - rightRank;
+          return left.due - right.due;
+        });
+      // A day's slice anchors on due, falling back to start for start-only
+      // todos so they still appear on their day.
+      const anchorOf = (todo) => (todo.due !== undefined ? todo.due : todo.start);
+      const dayTodos = todos
+        .filter((todo) => {
+          const anchor = anchorOf(todo);
+          return anchor !== undefined && anchor >= viewDayStart && anchor < viewDayEnd;
+        });
+      const dayOpen = dayTodos
+        .filter((todo) => !todo.done && todo.pinned !== true && (!viewingToday || todo.due === undefined || todo.due >= now))
+        .sort((left, right) => anchorOf(left) - anchorOf(right));
+      // The pinned slice: this day's open pinned todos, manually ordered —
+      // the pinned group is their home, so the timeline and the overdue
+      // card exclude them (no double display).
+      const dayPinned = dayTodos
+        .filter((todo) => !todo.done && todo.pinned === true && (!viewingToday || todo.due === undefined || todo.due >= now))
+        .sort((left, right) => {
+          const leftOrder = left.order !== undefined ? left.order : Number.POSITIVE_INFINITY;
+          const rightOrder = right.order !== undefined ? right.order : Number.POSITIVE_INFINITY;
+          if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+          return anchorOf(left) - anchorOf(right);
+        });
+      const dayDone = dayTodos
+        .filter((todo) => todo.done)
+        .sort((left, right) => anchorOf(left) - anchorOf(right));
+      // The day's next time-blocked todo: the nearest upcoming start. Only
+      // today has a "next" — a past or future day is being browsed, not lived.
+      let nextUpId = null;
+      if (viewingToday) {
+        let nextUpStart = Number.POSITIVE_INFINITY;
+        for (const todo of todos) {
+          if (todo.done || todo.start === undefined || todo.start <= now || todo.start >= viewDayEnd) continue;
+          if (todo.start < nextUpStart) {
+            nextUpStart = todo.start;
+            nextUpId = todo.id;
+          }
+        }
+      }
+      const dayLabel = dayLabelOf(viewDayStart, todayStart, t);
+      // The heading count reflects the view: the Today tab counts the day's
+      // open items plus the overdue group; other tabs count the whole list.
+      const headingRemaining = tab === 'today'
+        ? (viewingToday ? dayPinned.length + overdueTodos.length + dayOpen.length : dayTodos.length)
+        : remaining;
+      const headingOverdue = tab === 'today' && viewingToday ? overdueTodos.length : overdue;
+      // The enable-alerts chip shows until asked, and only when the browser
+      // supports notifications and something timed is still ahead.
+      const canNotify = typeof window !== 'undefined' && 'Notification' in window;
+      const hasTimedUpcoming = todos.some((todo) => !todo.done
+        && ((todo.start !== undefined && todo.start > now) || (todo.due !== undefined && todo.due > now)));
+      const showNotifyEnable = canNotify && !notifyAsked
+        && Notification.permission === 'default' && hasTimedUpcoming;
+      const searchNeedle = search.trim().toLowerCase();
+      const matchesSearch = (todo) => {
+        if (searchNeedle === '') return true;
+        if (todo.text.toLowerCase().includes(searchNeedle)) return true;
+        if (todo.notes !== undefined && todo.notes.toLowerCase().includes(searchNeedle)) return true;
+        if (searchNeedle.startsWith('#') && Array.isArray(todo.tags)
+          && todo.tags.some((tag) => ('#' + tag.toLowerCase()) === searchNeedle)) return true;
+        if (Array.isArray(todo.tags) && todo.tags.some((tag) => tag.toLowerCase().includes(searchNeedle))) return true;
+        const owner = todo.planId !== undefined ? planById.get(todo.planId) : undefined;
+        return owner !== undefined && owner.title.toLowerCase().includes(searchNeedle);
+      };
+      const visible = todos.filter((todo) => {
+        if (filter === 'active' && todo.done) return false;
+        if (filter === 'completed' && !todo.done) return false;
+        if (filter === 'overdue' && (todo.done || todo.due === undefined || todo.due >= now)) return false;
+        if (filter === 'important' && (todo.done || (todo.priority !== 'q1' && todo.priority !== 'q2'))) return false;
+        return matchesSearch(todo);
+      });
+      // Undone todos first — pinned floating to the top — each group by due
+      // time (undated last) with priority and manual order breaking ties,
+      // then done.
+      const sorted = visible.slice().sort((left, right) => {
+        if (left.done !== right.done) return left.done ? 1 : -1;
+        const leftPin = left.pinned === true ? 0 : 1;
+        const rightPin = right.pinned === true ? 0 : 1;
+        if (leftPin !== rightPin) return leftPin - rightPin;
+        const leftDue = left.due !== undefined ? left.due : Number.POSITIVE_INFINITY;
+        const rightDue = right.due !== undefined ? right.due : Number.POSITIVE_INFINITY;
+        if (leftDue !== rightDue) return leftDue - rightDue;
+        const leftRank = priorityRankOf(left);
+        const rightRank = priorityRankOf(right);
+        if (leftRank !== rightRank) return leftRank - rightRank;
+        const leftOrder = left.order !== undefined ? left.order : Number.POSITIVE_INFINITY;
+        const rightOrder = right.order !== undefined ? right.order : Number.POSITIVE_INFINITY;
+        if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+        return left.createdAt - right.createdAt;
+      });
+      // Active plans first by deadline (undatedlined last), then done plans.
+      const sortedPlans = plans.slice().sort((left, right) => {
+        if (left.done !== right.done) return left.done ? 1 : -1;
+        const leftDeadline = left.deadline !== undefined ? left.deadline : Number.POSITIVE_INFINITY;
+        const rightDeadline = right.deadline !== undefined ? right.deadline : Number.POSITIVE_INFINITY;
+        if (leftDeadline !== rightDeadline) return leftDeadline - rightDeadline;
+        return left.createdAt - right.createdAt;
+      });
+      const emptyKey = todos.length === 0 ? 'empty.all' : 'empty.' + filter;
+      // Completion stats for the Today heading line.
+      const stats = weekStats(todos, now);
+
+      /**
+       * Run one todo mutation against the active store, reporting failures
+       * inline.
+       * @param api - shared-store call, resolves with the route body.
+       * @param nextLocal - pure legacy-store update: current list to next.
+       * @returns whether the mutation took effect.
+       */
+      async function run(api, nextLocal) {
+        setActionError(false);
+        const next = nextLocal(todos);
+        if (mode !== 'api') {
+          setTodos(next);
+          saveLocalTodos(next);
+          return true;
+        }
+        // Optimistic in api mode too: paint the change now, reconcile with
+        // the route's answer, and fall back to the server truth on failure
+        // (the rev guard makes the reconciliation order-safe).
+        setTodos(next);
+        try {
+          applyResponse(await api());
+          return true;
+        } catch (error) {
+          void syncFromApi(false);
+          if (String(error && error.message) === 'http-404') {
+            // The todo is already gone from the shared store (the agent got
+            // there first): resync shows the truth instead of an error that
+            // retrying could never fix.
+            return false;
+          }
+          setActionError(true);
+          return false;
+        }
+      }
+
+      /** Run one plan mutation; plan controls only exist in api mode. */
+      async function runPlan(api) {
+        setActionError(false);
+        if (mode !== 'api') return false;
+        try {
+          applyResponse(await api());
+          return true;
+        } catch (error) {
+          if (String(error && error.message) === 'http-404') {
+            void syncFromApi(false);
+            return false;
+          }
+          setActionError(true);
+          return false;
+        }
+      }
+
+      /** The popover's todo submit: one optimistic add, then close on success. */
+      const composerSubmitTodo = (fields) => {
+        const item = {
+          id: createId(), text: fields.text,
+          ...(fields.start !== undefined ? { start: fields.start } : {}),
+          ...(fields.due !== undefined ? { due: fields.due } : {}),
+          ...(fields.planId !== undefined ? { planId: fields.planId } : {}),
+          ...(fields.priority !== undefined ? { priority: fields.priority } : {}),
+          ...(fields.tags !== undefined ? { tags: fields.tags } : {}),
+          ...(fields.repeat !== undefined ? { repeat: fields.repeat } : {}),
+          ...(fields.notes !== undefined ? { notes: fields.notes } : {}),
+          done: false, createdAt: Date.now(),
+        };
+        return run(
+          () => apiPost({
+            action: 'add', text: fields.text,
+            ...(fields.start !== undefined ? { start: fields.start } : {}),
+            ...(fields.due !== undefined ? { due: fields.due } : {}),
+            ...(fields.planId !== undefined ? { planId: fields.planId } : {}),
+            ...(fields.priority !== undefined ? { priority: fields.priority } : {}),
+            ...(fields.tags !== undefined ? { tags: fields.tags } : {}),
+            ...(fields.repeat !== undefined ? { repeat: fields.repeat } : {}),
+            ...(fields.notes !== undefined ? { notes: fields.notes } : {}),
+          }),
+          (current) => [...current, item],
+        ).then((took) => {
+          if (took) {
+            setComposerOpen(false);
+            // A fresh todo is never completed, so keeping the completed
+            // filter selected would hide it; show the new todo instead.
+            if (filter === 'completed') setFilter('all');
+          }
+          return took;
+        });
+      };
+
+      /**
+       * The popover's plan submit: create the plan, then its first steps in
+       * one atomic write, and land on the new card expanded and ready.
+       */
+      const composerSubmitPlan = ({ title, deadline, steps }) => {
+        return new Promise((resolve) => {
+          void (async () => {
+            setActionError(false);
+            if (mode !== 'api') { resolve(false); return; }
+            try {
+              const body = await apiPost({ action: 'addPlan', title, ...(deadline !== undefined ? { deadline } : {}) });
+              applyResponse(body);
+              const created = (Array.isArray(body.plans) ? body.plans : [])
+                .filter((plan) => plan.title === title)
+                .sort((left, right) => right.createdAt - left.createdAt)[0];
+              if (steps.length > 0 && created !== undefined) {
+                applyResponse(await apiPost({
+                  action: 'add',
+                  items: steps.map((line) => ({ text: line, planId: created.id })),
+                }));
+              }
+              setComposerOpen(false);
+              if (created !== undefined) {
+                setTab('plans');
+                setExpandedPlanId(created.id);
+              }
+              resolve(true);
+            } catch (error) {
+              if (String(error && error.message) === 'http-404') {
+                void syncFromApi(false);
+              } else {
+                setActionError(true);
+              }
+              resolve(false);
+            }
+          })();
+        });
+      };
+
+      /** One plan card's step submit: the plan is fixed for the form. */
+      const makeStepSubmit = (planId) => (fields) => {
+        const item = {
+          id: createId(), text: fields.text,
+          ...(fields.start !== undefined ? { start: fields.start } : {}),
+          ...(fields.due !== undefined ? { due: fields.due } : {}),
+          ...(fields.priority !== undefined ? { priority: fields.priority } : {}),
+          ...(fields.tags !== undefined ? { tags: fields.tags } : {}),
+          ...(fields.repeat !== undefined ? { repeat: fields.repeat } : {}),
+          ...(fields.notes !== undefined ? { notes: fields.notes } : {}),
+          planId, done: false, createdAt: Date.now(),
+        };
+        return run(
+          () => apiPost({
+            action: 'add', text: fields.text, planId,
+            ...(fields.start !== undefined ? { start: fields.start } : {}),
+            ...(fields.due !== undefined ? { due: fields.due } : {}),
+            ...(fields.priority !== undefined ? { priority: fields.priority } : {}),
+            ...(fields.tags !== undefined ? { tags: fields.tags } : {}),
+            ...(fields.repeat !== undefined ? { repeat: fields.repeat } : {}),
+            ...(fields.notes !== undefined ? { notes: fields.notes } : {}),
+          }),
+          (current) => [...current, item],
+        );
+      };
+      const toggle = (id) => {
+        void run(
+          () => apiPost({ action: 'toggle', id }),
+          (current) => current.map((todo) => (todo.id === id ? { ...todo, done: !todo.done } : todo)),
+        );
+      };
+      const remove = (id) => {
+        const target = todos.find((todo) => todo.id === id);
+        void (async () => {
+          if (await run(
+            () => apiPost({ action: 'remove', id }),
+            (current) => current.filter((todo) => todo.id !== id),
+          )) {
+            // Offer one-click undo right where the deletion happened; the
+            // trash holds the record (api mode only).
+            if (mode === 'api' && target !== undefined) {
+              setUndoState({
+                id,
+                title: target.text.length > 40 ? target.text.slice(0, 40) + '…' : target.text,
+              });
+            }
+          }
+        })();
+      };
+      /** Cycle one todo's priority through none → high → medium → low. */
+      const setTodoPriority = (item, priority) => {
+        void run(
+          () => apiPost({ action: 'edit', id: item.id, priority: priority === undefined ? '' : priority }),
+          (current) => current.map((todo) => {
+            if (todo.id !== item.id) return todo;
+            const next = { ...todo };
+            if (priority === undefined) delete next.priority;
+            else next.priority = priority;
+            return next;
+          }),
+        );
+      };
+
+      /** Pin or unpin one todo; the Today tab's pinned group is its home. */
+      const togglePin = (item) => {
+        void run(
+          () => apiPost({ action: 'edit', id: item.id, pinned: item.pinned !== true }),
+          (current) => current.map((todo) => {
+            if (todo.id !== item.id) return todo;
+            const next = { ...todo };
+            if (item.pinned === true) delete next.pinned;
+            else next.pinned = true;
+            return next;
+          }),
+        );
+      };
+
+      /** Drop one pinned row before another: the midpoint of the neighbors' order keys. */
+      const dropOnPinned = (targetId) => {
+        const draggedId = dragPinnedRef.current;
+        dragPinnedRef.current = null;
+        setDragOverPinned(null);
+        if (draggedId === null || draggedId === targetId) return;
+        const at = dayPinned.findIndex((todo) => todo.id === targetId);
+        if (at === -1) return;
+        const before = at > 0 ? dayPinned[at - 1].order : undefined;
+        const target = dayPinned[at].order;
+        let order;
+        if (before !== undefined && target !== undefined) order = (before + target) / 2;
+        else if (target !== undefined) order = target - 1;
+        else if (before !== undefined) order = before + 1;
+        else order = 0;
+        void run(
+          () => apiPost({ action: 'edit', id: draggedId, order }),
+          (current) => current.map((todo) => (todo.id === draggedId ? { ...todo, order } : todo)),
+        );
+      };
+
+      /** Toggle one todo in the multi-select set. */
+      const toggleSelect = (id) => {
+        setSelection((prev) => {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        });
+      };
+
+      /** The current tab's keyboard/selection-addressable todo list. */
+      const visibleTodoList = () => (
+        tab === 'today'
+          ? [...dayPinned, ...overdueTodos, ...dayOpen, ...(doneOpen ? dayDone : [])]
+          : tab === 'all' ? sorted : []
+      );
+
+      /** Select every todo the current tab shows. */
+      const selectAllVisible = () => {
+        setSelection(new Set(visibleTodoList().map((item) => item.id)));
+      };
+
+      /** Batch-complete every selected todo in one write. */
+      const batchComplete = () => {
+        const ids = [...selection];
+        if (ids.length === 0) return;
+        void run(
+          () => apiPost({ action: 'complete', ids }),
+          (current) => current.map((todo) => (selection.has(todo.id) ? { ...todo, done: true } : todo)),
+        );
+        setSelection(new Set());
+      };
+
+      /** Batch-reopen every selected todo in one write. */
+      const batchReopen = () => {
+        const ids = [...selection];
+        if (ids.length === 0) return;
+        void run(
+          () => apiPost({ action: 'reopen', ids }),
+          (current) => current.map((todo) => (selection.has(todo.id) ? { ...todo, done: false } : todo)),
+        );
+        setSelection(new Set());
+      };
+
+      /** Batch-postpone every selected todo by one day, keeping clock times. */
+      const batchPostpone = () => {
+        const ids = [...selection];
+        if (ids.length === 0) return;
+        const shift = (ms) => {
+          const date = new Date(ms);
+          date.setDate(date.getDate() + 1);
+          return date.getTime();
+        };
+        void run(
+          () => apiPost({ action: 'postponeMany', ids, days: 1 }),
+          (current) => current.map((todo) => {
+            if (!selection.has(todo.id)) return todo;
+            const next = { ...todo };
+            if (todo.due !== undefined) next.due = shift(todo.due);
+            if (todo.start !== undefined) next.start = shift(todo.start);
+            return next;
+          }),
+        );
+        setSelection(new Set());
+      };
+
+      /** Batch-delete every selected todo; the undo bar restores them all. */
+      const batchRemove = () => {
+        const ids = [...selection];
+        if (ids.length === 0) return;
+        const targets = todos.filter((todo) => selection.has(todo.id));
+        void (async () => {
+          if (await run(
+            () => apiPost({ action: 'removeMany', ids }),
+            (current) => current.filter((todo) => !selection.has(todo.id)),
+          )) {
+            if (mode === 'api' && targets.length > 0) {
+              const first = targets[0];
+              setUndoState({
+                ids,
+                title: first.text.length > 40 ? first.text.slice(0, 40) + '…' : first.text,
+              });
+            }
+          }
+        })();
+        setSelection(new Set());
+      };
+
+      const clearCompleted = () => {
+        void run(
+          () => apiPost({ action: 'clearCompleted' }),
+          (current) => current.filter((todo) => !todo.done),
+        );
+      };
+      /** Push one overdue todo to tomorrow: start and due shift together. */
+      const postpone = (item) => {
+        const shift = (ms) => {
+          const date = new Date(ms);
+          date.setDate(date.getDate() + 1);
+          return date.getTime();
+        };
+        void run(
+          () => apiPost({ action: 'postpone', id: item.id, days: 1 }),
+          (current) => current.map((todo) => {
+            if (todo.id !== item.id) return todo;
+            const next = { ...todo };
+            if (todo.due !== undefined) next.due = shift(todo.due);
+            if (todo.start !== undefined) next.start = shift(todo.start);
+            return next;
+          }),
+        );
+      };
+
+      /** Skip one recurring round: it goes to the trash undone, the series rolls on. */
+      const skipRound = (item) => {
+        void (async () => {
+          if (await run(
+            () => apiPost({ action: 'skip', id: item.id }),
+            (current) => current.filter((todo) => todo.id !== item.id),
+          )) {
+            // The trash holds the skipped round; offer one-click undo like a
+            // deletion (api mode only).
+            if (mode === 'api') {
+              setUndoState({
+                id: item.id,
+                title: item.text.length > 40 ? item.text.slice(0, 40) + '…' : item.text,
+                skipped: true,
+              });
+            }
+          }
+        })();
+      };
+
+      /** Open the inline text/notes/tags editor for one todo row. */
+      const startTextEdit = (item) => {
+        setDueEdit(null);
+        setTextEdit({
+          id: item.id,
+          text: item.text,
+          notes: item.notes !== undefined ? item.notes : '',
+          tags: tagsInputOf(item.tags),
+        });
+      };
+      /** Save the open text/notes/tags editor; empty notes and tags clear the fields. */
+      const saveTextEdit = () => {
+        const edit = textEdit;
+        if (edit === null || edit.text.trim() === '') return;
+        const text = edit.text.trim();
+        const notes = edit.notes.trim();
+        const tags = parseTagsInput(edit.tags);
+        setTextEdit(null);
+        void run(
+          () => apiPost({ action: 'edit', id: edit.id, text, notes, tags }),
+          (current) => current.map((todo) => {
+            if (todo.id !== edit.id) return todo;
+            const next = { ...todo, text };
+            if (notes !== '') next.notes = notes;
+            else delete next.notes;
+            if (tags.length > 0) next.tags = tags;
+            else delete next.tags;
+            return next;
+          }),
+        );
+      };
+      const onTextEditKeyDown = (event) => {
+        // Enter saves from the text input; the notes textarea keeps newlines.
+        if (event.key === 'Enter' && event.target.tagName !== 'TEXTAREA') {
+          event.preventDefault();
+          saveTextEdit();
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          setTextEdit(null);
+        }
+      };
+
+      /** Detach one step from its plan; it survives as a standalone todo. */
+      const detachStep = (id) => {
+        void run(
+          () => apiPost({ action: 'edit', id, planId: '' }),
+          (current) => current.map((todo) => {
+            if (todo.id !== id) return todo;
+            const next = { ...todo };
+            delete next.planId;
+            return next;
+          }),
+        );
+      };
+      /** Bring one trashed record back (the trash only exists in api mode). */
+      const restoreItem = (id) => {
+        void runPlan(() => apiPost({ action: 'restore', id }));
+      };
+      /** Permanently discard every trashed record, after one confirm. */
+      const emptyTrashAction = () => {
+        if (trash.length === 0) return;
+        if (!window.confirm(t('trash.empty.confirm', { count: trash.length }))) return;
+        void runPlan(() => apiPost({ action: 'emptyTrash' }));
+      };
+      /** Download the current todos as an ICS calendar. */
+      const exportIcs = () => {
+        const date = new Date();
+        const stamp = date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
+        downloadText('plan-assistant-' + stamp + '.ics', buildIcs(todos, planById), 'text/calendar;charset=utf-8');
+      };
+      /** Download the current plans and todos as a JSON backup. */
+      const exportJson = () => {
+        const date = new Date();
+        const stamp = date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
+        const body = JSON.stringify({ version: 8, exportedAt: date.toISOString(), plans, todos }, null, 2);
+        downloadText('plan-assistant-' + stamp + '.json', body, 'application/json;charset=utf-8');
+      };
+
+      /**
+       * Run one parsed import. Markdown: each heading becomes a plan, then
+       * every plan's items land in one atomic batch (smart-parsed dates,
+       * repeats, priorities, and tags included). JSON: a merge — records
+       * whose id already exists are skipped, and imported todos arrive
+       * standalone (their old plan ids do not carry over).
+       */
+      const runImport = async (parsed) => {
+        setActionError(false);
+        if (mode !== 'api') return false;
+        try {
+          if (parsed.kind === 'json') {
+            const known = new Set(todos.map((todo) => todo.id));
+            const knownPlans = new Set(plans.map((plan) => plan.id));
+            const freshTodos = (Array.isArray(parsed.todos) ? parsed.todos : [])
+              .filter((todo) => todo !== null && typeof todo === 'object' && typeof todo.text === 'string' && !known.has(todo.id));
+            const freshPlans = (Array.isArray(parsed.plans) ? parsed.plans : [])
+              .filter((plan) => plan !== null && typeof plan === 'object' && typeof plan.title === 'string' && !knownPlans.has(plan.id));
+            if (freshTodos.length > 0) {
+              applyResponse(await apiPost({
+                action: 'add',
+                items: freshTodos.map((todo) => ({
+                  text: todo.text,
+                  ...(typeof todo.due === 'number' ? { due: todo.due } : {}),
+                  ...(typeof todo.start === 'number' ? { start: todo.start } : {}),
+                  ...(typeof todo.notes === 'string' ? { notes: todo.notes } : {}),
+                  ...(typeof todo.priority === 'string' ? { priority: todo.priority } : {}),
+                  ...(Array.isArray(todo.tags) ? { tags: todo.tags } : {}),
+                })),
+              }));
+            }
+            for (const plan of freshPlans) {
+              applyResponse(await apiPost({
+                action: 'addPlan',
+                title: plan.title,
+                ...(typeof plan.deadline === 'number' ? { deadline: plan.deadline } : {}),
+              }));
+            }
+            setImportOpen(false);
+            return true;
+          }
+          // Markdown: plans first, then each plan's items in one batch.
+          const createdPlanIds = [];
+          for (const plan of parsed.plans) {
+            const body = await apiPost({
+              action: 'addPlan',
+              title: plan.title,
+              ...(plan.deadline !== undefined ? { deadline: plan.deadline } : {}),
+            });
+            applyResponse(body);
+            const created = (Array.isArray(body.plans) ? body.plans : [])
+              .filter((one) => one.title === plan.title)
+              .sort((left, right) => right.createdAt - left.createdAt)[0];
+            createdPlanIds.push(created !== undefined ? created.id : undefined);
+          }
+          const groups = new Map();
+          for (const item of parsed.items) {
+            const planId = item.planIndex !== undefined ? createdPlanIds[item.planIndex] : undefined;
+            const key = planId !== undefined ? planId : '';
+            const list = groups.get(key);
+            if (list !== undefined) list.push(item);
+            else groups.set(key, [item]);
+          }
+          for (const [planId, list] of groups) {
+            applyResponse(await apiPost({
+              action: 'add',
+              items: list.map((item) => {
+                let due;
+                let start;
+                if (item.date !== undefined && item.end !== undefined) due = new Date(item.date + 'T' + item.end).getTime();
+                if (item.date !== undefined && item.start !== undefined) start = new Date(item.date + 'T' + item.start).getTime();
+                if (due === undefined && start === undefined && item.date !== undefined) due = new Date(item.date + 'T23:59:59.999').getTime();
+                const repeat = item.repeat !== undefined
+                  ? { ...item.repeat, ...(item.until !== undefined ? { until: item.until } : {}) }
+                  : undefined;
+                return {
+                  text: item.text,
+                  ...(start !== undefined && Number.isFinite(start) ? { start } : {}),
+                  ...(due !== undefined && Number.isFinite(due) ? { due } : {}),
+                  ...(repeat !== undefined ? { repeat } : {}),
+                  ...(item.priority !== undefined ? { priority: item.priority } : {}),
+                  ...(item.tags !== undefined ? { tags: item.tags } : {}),
+                  ...(item.notes !== undefined ? { notes: item.notes } : {}),
+                  ...(planId !== '' ? { planId } : {}),
+                };
+              }),
+            }));
+          }
+          setImportOpen(false);
+          return true;
+        } catch (error) {
+          if (String(error && error.message) === 'http-404') void syncFromApi(false);
+          else setActionError(true);
+          return false;
+        }
+      };
+      /** Step the Today tab by whole days (DST-safe local arithmetic). */
+      const shiftViewDay = (direction) => {
+        const base = new Date(viewDayStart);
+        base.setDate(base.getDate() + direction);
+        setViewDay(base.getTime());
+        setDueEdit(null);
+        setTextEdit(null);
+      };
+      const goToday = () => {
+        setViewDay(null);
+        setDueEdit(null);
+        setTextEdit(null);
+      };
+      /** Save the open plan-title editor. */
+      const savePlanTitleEdit = () => {
+        const edit = planTitleEdit;
+        if (edit === null || edit.value.trim() === '') { setPlanTitleEdit(null); return; }
+        const title = edit.value.trim();
+        setPlanTitleEdit(null);
+        void runPlan(() => apiPost({ action: 'editPlan', id: edit.id, title }));
+      };
+      const onPlanTitleEditKeyDown = (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          savePlanTitleEdit();
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          setPlanTitleEdit(null);
+        }
+      };
+
+      const togglePlan = (id) => {
+        void runPlan(() => apiPost({ action: 'togglePlan', id }));
+      };
+      const removePlan = (id) => {
+        void runPlan(() => apiPost({ action: 'removePlan', id }));
+      };
+
+      /** Open the inline time editor for one todo row (times + repeat rule). */
+      const startDueEdit = (item) => {
+        setTextEdit(null);
+        setDueEdit({
+          id: item.id,
+          value: item.due !== undefined ? toDueInputValue(item.due) : '',
+          start: item.start !== undefined ? toDueInputValue(item.start) : '',
+          freq: item.repeat !== undefined ? item.repeat.freq : 'none',
+          weekdays: item.repeat !== undefined && item.repeat.freq === 'weekly' ? item.repeat.weekdays.slice() : [],
+          every: item.repeat !== undefined && item.repeat.freq === 'interval' ? String(item.repeat.days) : '2',
+          monthDay: item.repeat !== undefined && item.repeat.freq === 'monthly' ? String(item.repeat.day) : '1',
+          until: item.repeat !== undefined && item.repeat.until !== undefined ? item.repeat.until : '',
+        });
+      };
+      /** Save the open editor: times and the repeat rule write together. */
+      const saveDueEdit = () => {
+        const edit = dueEdit;
+        if (edit === null) return;
+        if (edit.value === '' && edit.start === '') return;
+        let due = edit.value !== '' ? new Date(edit.value).getTime() : null;
+        let start = edit.start !== '' ? new Date(edit.start).getTime() : null;
+        if ((due !== null && !Number.isFinite(due)) || (start !== null && !Number.isFinite(start))) {
+          setDueEdit(null);
+          return;
+        }
+        // A reversed block is almost always a transposition: swap it back.
+        if (start !== null && due !== null && start > due) {
+          const swapped = start;
+          start = due;
+          due = swapped;
+        }
+        const repeat = buildRepeatOf(edit.freq, edit.weekdays, edit.every, edit.monthDay, edit.until);
+        setDueEdit(null);
+        void run(
+          () => apiPost({ action: 'edit', id: edit.id, due, start, repeat }),
+          (current) => current.map((todo) => {
+            if (todo.id !== edit.id) return todo;
+            const next = { ...todo };
+            if (due === null) delete next.due;
+            else next.due = due;
+            if (start === null) delete next.start;
+            else next.start = start;
+            // 'none' clears the rule in place — the editor's clear path.
+            if (repeat === null) { delete next.repeat; delete next.spawned; }
+            else next.repeat = repeat;
+            return next;
+          }),
+        );
+      };
+      /** Clear the edited row's times (both due and start). */
+      const clearDueEdit = () => {
+        const edit = dueEdit;
+        if (edit === null) return;
+        setDueEdit(null);
+        void run(
+          () => apiPost({ action: 'edit', id: edit.id, due: null, start: null }),
+          (current) => current.map((todo) => {
+            if (todo.id !== edit.id) return todo;
+            const next = { ...todo };
+            delete next.due;
+            delete next.start;
+            return next;
+          }),
+        );
+      };
+      const onDueEditKeyDown = (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          saveDueEdit();
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          setDueEdit(null);
+        }
+      };
+
+      /** Save the open plan-deadline editor: a plain date lands at its end. */
+      const saveDeadlineEdit = () => {
+        const edit = deadlineEdit;
+        if (edit === null || edit.value === '') return;
+        const parsed = new Date(edit.value + 'T23:59:59.999').getTime();
+        if (!Number.isFinite(parsed)) { setDeadlineEdit(null); return; }
+        setDeadlineEdit(null);
+        void runPlan(() => apiPost({ action: 'planDeadline', id: edit.id, deadline: parsed }));
+      };
+      /** Clear the edited plan's deadline. */
+      const clearDeadlineEdit = () => {
+        const edit = deadlineEdit;
+        if (edit === null) return;
+        setDeadlineEdit(null);
+        void runPlan(() => apiPost({ action: 'planDeadline', id: edit.id }));
+      };
+
+      // ── Keyboard shortcuts ──
+
+      /** Move the keyboard focus one row up/down in the current tab. */
+      const moveKbd = (delta) => {
+        const list = tab === 'plans' ? sortedPlans : visibleTodoList();
+        if (list.length === 0) return;
+        const ids = list.map((item) => item.id);
+        const at = kbdId !== null ? ids.indexOf(kbdId) : -1;
+        const next = at === -1 ? (delta > 0 ? 0 : ids.length - 1)
+          : Math.min(ids.length - 1, Math.max(0, at + delta));
+        setKbdId(ids[next]);
+        window.requestAnimationFrame(() => {
+          const el = document.querySelector('[data-kbd-id="' + ids[next] + '"]');
+          if (el !== null && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
+        });
+      };
+
+      const kbdTodo = kbdId !== null ? todos.find((todo) => todo.id === kbdId) : undefined;
+      const kbdPlan = kbdId !== null ? plans.find((plan) => plan.id === kbdId) : undefined;
+
+      /** The panel's shortcut map; inputs and open popovers keep their keys. */
+      const onPanelKeyDown = (event) => {
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const target = event.target;
+        const tag = target !== null && typeof target === 'object' && typeof target.tagName === 'string'
+          ? target.tagName : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+          || (target !== null && typeof target === 'object' && target.isContentEditable === true)) return;
+        // A focused button keeps Space/Enter for its native click.
+        if (tag === 'BUTTON' && (event.key === ' ' || event.key === 'Enter')) return;
+        const key = event.key;
+        if (key === 'Escape') {
+          if (selection.size > 0) { setSelection(new Set()); return; }
+          if (kbdHelpOpen) { setKbdHelpOpen(false); return; }
+          if (importOpen) { setImportOpen(false); return; }
+          if (prioPick !== null) { setPrioPick(null); return; }
+          if (kbdId !== null) { setKbdId(null); return; }
+          if (composerOpen) { setComposerOpen(false); }
+          return;
+        }
+        if (composerOpen || kbdHelpOpen || importOpen || prioPick !== null) return;
+        if (key === '?') { event.preventDefault(); setKbdHelpOpen(true); return; }
+        if (key === 'n' || key === 'N') { event.preventDefault(); setComposerOpen(true); return; }
+        if (key === '/') {
+          event.preventDefault();
+          setTab('all');
+          window.requestAnimationFrame(() => { if (searchRef.current !== null) searchRef.current.focus(); });
+          return;
+        }
+        if (key === '1') { event.preventDefault(); setTab('today'); return; }
+        if (key === '2') { event.preventDefault(); setTab('calendar'); return; }
+        if (key === '3') { event.preventDefault(); setTab('plans'); return; }
+        if (key === '4') { event.preventDefault(); setTab('all'); return; }
+        if (key === 'ArrowDown' || key === 'j') { event.preventDefault(); moveKbd(1); return; }
+        if (key === 'ArrowUp' || key === 'k') { event.preventDefault(); moveKbd(-1); return; }
+        if (key === 'a' || key === 'A') { event.preventDefault(); selectAllVisible(); return; }
+        if (kbdId === null) return;
+        if (key === ' ') {
+          event.preventDefault();
+          if (kbdTodo !== undefined) toggle(kbdTodo.id);
+          else if (kbdPlan !== undefined) togglePlan(kbdPlan.id);
+          return;
+        }
+        if (key === 'e' || key === 'E') {
+          event.preventDefault();
+          if (kbdTodo !== undefined) startTextEdit(kbdTodo);
+          else if (kbdPlan !== undefined) setPlanTitleEdit({ id: kbdPlan.id, value: kbdPlan.title });
+          return;
+        }
+        if (key === 'p') {
+          if (kbdTodo !== undefined) {
+            event.preventDefault();
+            setTodoPriority(kbdTodo, nextPriorityOf(kbdTodo));
+          }
+          return;
+        }
+        if (key === 'P') {
+          if (kbdTodo !== undefined) {
+            event.preventDefault();
+            togglePin(kbdTodo);
+          }
+          return;
+        }
+        if (key === 'x' || key === 'X') {
+          if (kbdTodo !== undefined) {
+            event.preventDefault();
+            toggleSelect(kbdTodo.id);
+          }
+          return;
+        }
+        if (key === 'Delete' || key === 'Backspace') {
+          event.preventDefault();
+          if (kbdTodo !== undefined) remove(kbdTodo.id);
+          else if (kbdPlan !== undefined) removePlan(kbdPlan.id);
+        }
+      };
+
+      // ── In-panel start/due alerts ──
+
+      /** One boundary crossed: an in-panel toast plus a notification when permitted. */
+      const fireNotice = (text, tag) => {
+        setNotice({ text, tag });
+        try {
+          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+            const note = new Notification(t('panel'), { body: text, tag });
+            note.onclick = () => { window.focus(); };
+          }
+        } catch (_error) {
+          // Notifications are best-effort; the toast already shows.
+        }
+      };
+
+      React.useEffect(() => {
+        if (notice === null) return undefined;
+        const timer = window.setTimeout(() => { setNotice(null); }, 6000);
+        return () => { window.clearTimeout(timer); };
+      }, [notice]);
+
+      React.useEffect(() => {
+        // Watch every open todo's start/due boundaries: a boundary first seen
+        // in the future fires once when it passes; one already past at first
+        // sight never fires, so opening the panel stays quiet.
+        const tick = () => {
+          const nowMs = Date.now();
+          const seen = seenBoundariesRef.current;
+          for (const todo of todos) {
+            if (todo.done) continue;
+            let state = seen.get(todo.id);
+            if (state === undefined) { state = {}; seen.set(todo.id, state); }
+            for (const field of ['start', 'due']) {
+              const at = todo[field];
+              if (at === undefined) continue;
+              if (state[field] === undefined) { state[field] = at > nowMs; continue; }
+              if (state[field] === true && at <= nowMs) {
+                state[field] = false;
+                const short = todo.text.length > 40 ? todo.text.slice(0, 40) + '…' : todo.text;
+                fireNotice(t(field === 'start' ? 'notify.start' : 'notify.due', { title: short }), todo.id + ':' + field);
+              } else if (at > nowMs) state[field] = true;
+            }
+          }
+        };
+        tick();
+        const timer = window.setInterval(tick, 30000);
+        return () => { window.clearInterval(timer); };
+      }, [todos]);
+
+      /**
+       * Render one notes body as safe inline nodes: URLs link out, **bold**,
+       * *italic*, and `code` emphasize, newlines split lines. Built as React
+       * elements — never innerHTML — so hostile text cannot inject markup.
+       */
+      const renderNotesInline = (notes) => {
+        const parts = [];
+        let key = 0;
+        const urlPattern = /(https?:\/\/[^\s<>"')\]]+)/g;
+        const emphasize = (segment, segmentKey) => {
+          // Bold, then italic, then code — left to right, no nesting.
+          const nodes = [];
+          let at = 0;
+          const pattern = /\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
+          let match;
+          while ((match = pattern.exec(segment)) !== null) {
+            if (match.index > at) nodes.push(segment.slice(at, match.index));
+            if (match[1] !== undefined) nodes.push(h('strong', { key: segmentKey + 'b' + (key += 1) }, match[1]));
+            else if (match[2] !== undefined) nodes.push(h('em', { key: segmentKey + 'i' + (key += 1) }, match[2]));
+            else nodes.push(h('code', { key: segmentKey + 'c' + (key += 1) }, match[3]));
+            at = match.index + match[0].length;
+          }
+          if (at < segment.length) nodes.push(segment.slice(at));
+          return nodes;
+        };
+        const lines = String(notes).split(/\n/);
+        for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+          let at = 0;
+          let match;
+          urlPattern.lastIndex = 0;
+          while ((match = urlPattern.exec(lines[lineIndex])) !== null) {
+            if (match.index > at) parts.push(...emphasize(lines[lineIndex].slice(at, match.index), 't' + key));
+            parts.push(h('a', {
+              key: 'u' + (key += 1),
+              className: 'dsh-plan-notes-link',
+              href: match[1],
+              target: '_blank',
+              rel: 'noopener noreferrer',
+            }, match[1].length > 48 ? match[1].slice(0, 48) + '…' : match[1]));
+            at = match.index + match[0].length;
+          }
+          if (at < lines[lineIndex].length) parts.push(...emphasize(lines[lineIndex].slice(at), 't' + key));
+          if (lineIndex < lines.length - 1) parts.push(h('br', { key: 'br' + (key += 1) }));
+        }
+        return parts;
+      };
+
+      /** The per-row tag chips; clicking one searches it on the All tab. */
+      const renderTagChips = (item) => (
+        Array.isArray(item.tags) && item.tags.length > 0
+          ? item.tags.map((tag) => h('button', {
+            key: tag,
+            type: 'button',
+            className: 'dsh-plan-tagchip',
+            'aria-label': t('search.label') + ': #' + tag,
+            title: '#' + tag,
+            onClick: () => {
+              setTab('all');
+              setSearch('#' + tag);
+            },
+          }, '#' + tag))
+          : null
+      );
+
+      /** The per-row pin toggle in the hover actions. */
+      const renderPinToggle = (item) => h('button', {
+        type: 'button',
+        className: 'dsh-plan-iconbtn2' + (item.pinned === true ? ' dsh-plan-iconbtn2-on' : ''),
+        'aria-label': item.pinned === true ? t('pin.remove') : t('pin'),
+        title: item.pinned === true ? t('pin.remove') : t('pin'),
+        onClick: () => { togglePin(item); },
+      }, h(PinGlyph));
+
+      /** The notes display line under a row's text, when not editing. */
+      const renderNotesLine = (item) => (
+        (textEdit === null || textEdit.id !== item.id) && item.notes !== undefined
+          ? h('span', { className: 'dsh-plan-notes', title: item.notes }, renderNotesInline(item.notes))
+          : null
+      );
+
+      /** The inline text/tags/notes editor or the plain text button, shared by every row kind. */
+      const renderTextOrEditor = (item) => (
+        textEdit !== null && textEdit.id === item.id
+          ? h('div', { className: 'dsh-plan-text-edit' },
+            h('input', {
+              className: 'dsh-plan-input',
+              type: 'text',
+              value: textEdit.text,
+              maxLength: MAX_TEXT,
+              autoFocus: true,
+              'aria-label': t('edit.text.label'),
+              onChange: (event) => { setTextEdit({ ...textEdit, text: event.target.value }); },
+              onKeyDown: onTextEditKeyDown,
+            }),
+            h('input', {
+              className: 'dsh-plan-input',
+              type: 'text',
+              value: textEdit.tags,
+              maxLength: 200,
+              placeholder: t('tags.placeholder'),
+              'aria-label': t('tags.label'),
+              onChange: (event) => { setTextEdit({ ...textEdit, tags: event.target.value }); },
+              onKeyDown: onTextEditKeyDown,
+            }),
+            h('textarea', {
+              className: 'dsh-plan-notes-input',
+              value: textEdit.notes,
+              maxLength: MAX_NOTES,
+              placeholder: t('edit.notes.placeholder'),
+              'aria-label': t('edit.notes.label'),
+              onChange: (event) => { setTextEdit({ ...textEdit, notes: event.target.value }); },
+              onKeyDown: onTextEditKeyDown,
+            }),
+            h('div', { className: 'dsh-plan-text-edit-actions' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-plan-due-btn',
+                disabled: textEdit.text.trim() === '',
+                onClick: saveTextEdit,
+              }, t('due.save')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-plan-due-btn',
+                onClick: () => { setTextEdit(null); },
+              }, t('due.cancel')),
+            ),
+          )
+          : h('button', {
+            type: 'button',
+            className: 'dsh-plan-text',
+            title: t('edit'),
+            onClick: () => { startTextEdit(item); },
+          }, item.text)
+      );
+
+      /** The per-row multi-select circle, shared by both row kinds. */
+      const renderSelectToggle = (item) => {
+        const selected = selection.has(item.id);
+        const className = 'dsh-plan-sel'
+          + (selected ? ' dsh-plan-sel-on' : '')
+          + (selection.size > 0 ? ' dsh-plan-sel-show' : '');
+        return h('button', {
+          type: 'button',
+          className,
+          'aria-pressed': selected,
+          'aria-label': t('batch.select'),
+          title: t('batch.select'),
+          onClick: () => { toggleSelect(item.id); },
+        });
+      };
+
+      /** The per-row quadrant button: click opens the 2×2 picker at the button. */
+      const renderPriorityToggle = (item) => {
+        const prio = item.priority;
+        const className = 'dsh-plan-prio' + (prio !== undefined ? ' dsh-plan-prio-' + prio : '');
+        return h('button', {
+          type: 'button',
+          className,
+          'aria-label': t('priority.set', { level: prio === undefined ? t('priority.none') : t('priority.' + prio) }),
+          title: prio === undefined ? t('priority.label') : t('priority.' + prio),
+          onClick: (event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setPrioPick({
+              id: item.id,
+              left: rect.left,
+              top: rect.bottom + 4,
+              bottom: window.innerHeight - rect.top + 4,
+            });
+          },
+        }, h(QuadrantGlyph, { active: prio }));
+      };
+
+      /** One todo row, shared by every list the panel renders. */
+      const renderTodoRow = (item, showPlanChip, onDetach) => {
+        const isOverdue = !item.done && item.due !== undefined && item.due < now;
+        const inProgress = !item.done && item.start !== undefined && item.start <= now
+          && (item.due === undefined || item.due > now);
+        const editingTime = dueEdit !== null && dueEdit.id === item.id;
+        const editingText = textEdit !== null && textEdit.id === item.id;
+        const plan = showPlanChip && item.planId !== undefined ? planById.get(item.planId) : undefined;
+        const shortTitle = item.text.length > 80 ? item.text.slice(0, 80) + '…' : item.text;
+        const hasTime = item.due !== undefined || item.start !== undefined;
+        // Computed only for rows that carry a time: an undated todo would
+        // otherwise reach formatDue(undefined), whose Intl formatter throws
+        // RangeError: Invalid time value and blanks the whole panel.
+        const chipText = hasTime ? (() => {
+          if (item.start !== undefined && item.due !== undefined) {
+            if (startOfDay(item.start) === startOfDay(item.due)) {
+              const from = new Date(item.start);
+              const to = new Date(item.due);
+              return pad2(from.getHours()) + ':' + pad2(from.getMinutes())
+                + '–' + pad2(to.getHours()) + ':' + pad2(to.getMinutes());
+            }
+            // Cross-day blocks keep their dates; a bare clock pair would read
+            // as one day.
+            return formatDue(item.start, now, t, false) + ' – ' + formatDue(item.due, now, t, false);
+          }
+          if (item.start !== undefined) return formatDue(item.start, now, t, true) + ' →';
+          return formatDue(item.due, now, t, isOverdue);
+        })() : null;
+        const chipPrefix = isOverdue ? t('status.overdue')
+          : inProgress ? t('status.now')
+            : (item.id === nextUpId ? t('status.next') : null);
+        const rowClass = (item.done ? 'dsh-plan-row dsh-plan-row-done'
+          : inProgress ? 'dsh-plan-row dsh-plan-row-now' : 'dsh-plan-row')
+          + (selection.has(item.id) ? ' dsh-plan-row-sel' : '')
+          + (kbdId === item.id ? ' dsh-plan-kbd-focus' : '');
+        return h('li', {
+          key: item.id,
+          className: rowClass,
+          'data-kbd-id': item.id,
+        },
+          renderSelectToggle(item),
+          h('input', {
+            type: 'checkbox',
+            className: 'dsh-plan-check',
+            checked: item.done,
+            'aria-label': shortTitle,
+            onChange: () => { toggle(item.id); },
+          }),
+          h('div', { className: 'dsh-plan-main-col' },
+            renderTextOrEditor(item),
+            !editingText && item.notes !== undefined
+              ? h('span', { className: 'dsh-plan-notes', title: item.notes }, renderNotesInline(item.notes)) : null,
+          ),
+          renderPriorityToggle(item),
+          item.repeat !== undefined ? h('span', {
+            className: 'dsh-plan-repeat',
+            title: (repeatText(item.repeat, t) || '') + ' · ' + t('repeat.hint'),
+            'aria-label': t('repeat.badge'),
+          }, '↻') : null,
+          editingTime ? h(DateEditor, {
+            value: dueEdit.value,
+            startValue: dueEdit.start,
+            startLabel: t('start.label'),
+            fieldLabel: t('add.time'),
+            saveLabel: t('due.save'),
+            clearLabel: t('due.clear'),
+            cancelLabel: t('due.cancel'),
+            canClear: item.due !== undefined || item.start !== undefined,
+            repeat: {
+              t,
+              freq: dueEdit.freq,
+              weekdays: dueEdit.weekdays,
+              every: dueEdit.every,
+              monthDay: dueEdit.monthDay,
+              until: dueEdit.until,
+              onFreq: (value) => { setDueEdit({ ...dueEdit, freq: value }); },
+              onWeekdays: (value) => { setDueEdit({ ...dueEdit, weekdays: value }); },
+              onEvery: (value) => { setDueEdit({ ...dueEdit, every: value }); },
+              onMonthDay: (value) => { setDueEdit({ ...dueEdit, monthDay: value }); },
+              onUntil: (value) => { setDueEdit({ ...dueEdit, until: value }); },
+            },
+            onChange: (value) => { setDueEdit({ ...dueEdit, value }); },
+            onStartChange: (start) => { setDueEdit({ ...dueEdit, start }); },
+            onSave: saveDueEdit,
+            onClear: clearDueEdit,
+            onCancel: () => { setDueEdit(null); },
+            onKeyDown: onDueEditKeyDown,
+          })
+            : hasTime ? h('button', {
+              type: 'button',
+              className: isOverdue ? 'dsh-plan-due dsh-plan-due-overdue'
+                : inProgress ? 'dsh-plan-due dsh-plan-due-now' : 'dsh-plan-due',
+              'aria-label': t('due.edit'),
+              'data-testid': 'plan-due-chip',
+              onClick: () => { startDueEdit(item); },
+            },
+              chipPrefix !== null ? h('strong', null, chipPrefix, ' · ') : null,
+              h('span', null, chipText),
+            )
+              : h('button', {
+                type: 'button',
+                className: 'dsh-plan-due-add',
+                'aria-label': t('due.add'),
+                onClick: () => { startDueEdit(item); },
+              }, h(ClockGlyph)),
+          isOverdue ? h('button', {
+            type: 'button',
+            className: 'dsh-plan-postpone',
+            'aria-label': t('postpone'),
+            title: t('postpone'),
+            onClick: () => { postpone(item); },
+          }, h(PostponeGlyph), t('postpone.short')) : null,
+          item.repeat !== undefined && !item.done ? h('button', {
+            type: 'button',
+            className: 'dsh-plan-due-add',
+            'aria-label': t('skip'),
+            title: t('skip'),
+            onClick: () => { skipRound(item); },
+          }, h(SkipGlyph)) : null,
+          onDetach !== undefined ? h('button', {
+            type: 'button',
+            className: 'dsh-plan-chip',
+            'aria-label': t('plan.step.detach'),
+            title: t('plan.step.detach'),
+            onClick: () => { onDetach(item.id); },
+          }, h('span', null, t('plan.step.detach.short'))) : null,
+          plan !== undefined ? h('button', {
+            type: 'button',
+            className: 'dsh-plan-chip',
+            'aria-label': t('plan.view', { title: plan.title }),
+            onClick: () => {
+              setTab('plans');
+              setExpandedPlanId(plan.id);
+            },
+          }, h('span', null, '#' + plan.title)) : null,
+          renderTagChips(item),
+          h('span', { className: 'dsh-plan-acts' },
+            renderPinToggle(item),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-remove',
+              // The label quotes the text but stays short for screen readers
+              // when a todo runs long; the title tooltip carries it in full.
+              'aria-label': t('remove', { title: shortTitle }),
+              title: t('remove', { title: item.text }),
+              onClick: () => { remove(item.id); },
+            }, h(RemoveGlyph)),
+          ),
+        );
+      };
+
+      /**
+       * One Today-tab timeline row: the block's clock on a left rail, the
+       * body to its right. A same-day block puts start and end in the rail
+       * column (no duplicate chip); a cross-day block keeps its dates on a
+       * chip; a start-only row trails an arrow. Clicking the clock opens
+       * the shared time editor inside the row body.
+       */
+      const renderTimelineRow = (item) => {
+        const isOverdue = !item.done && item.due !== undefined && item.due < now;
+        const inProgress = !item.done && item.start !== undefined && item.start <= now
+          && (item.due === undefined || item.due > now);
+        const editingTime = dueEdit !== null && dueEdit.id === item.id;
+        const editingText = textEdit !== null && textEdit.id === item.id;
+        const plan = item.planId !== undefined ? planById.get(item.planId) : undefined;
+        const shortTitle = item.text.length > 80 ? item.text.slice(0, 80) + '…' : item.text;
+        const clockOf = (ms) => pad2(new Date(ms).getHours()) + ':' + pad2(new Date(ms).getMinutes());
+        const sameDayBlock = item.start !== undefined && item.due !== undefined
+          && startOfDay(item.start) === startOfDay(item.due);
+        const timeChildren = [];
+        if (item.start !== undefined) timeChildren.push(h('b', { key: 'start' }, clockOf(item.start)));
+        else if (item.due !== undefined) timeChildren.push(h('b', { key: 'due' }, clockOf(item.due)));
+        if (sameDayBlock) timeChildren.push(h('span', { key: 'end' }, clockOf(item.due)));
+        if (item.start !== undefined && item.due === undefined) timeChildren.push(h('span', { key: 'open' }, '→'));
+        const crossChip = !sameDayBlock && item.start !== undefined && item.due !== undefined
+          ? formatDue(item.start, now, t, false) + ' – ' + formatDue(item.due, now, t, false)
+          : null;
+        const statusText = isOverdue ? t('status.overdue')
+          : inProgress ? t('status.now')
+            : (item.id === nextUpId ? t('status.next') : null);
+        const statusClass = isOverdue ? 'dsh-plan-status dsh-plan-status-danger'
+          : inProgress ? 'dsh-plan-status'
+            : (item.id === nextUpId ? 'dsh-plan-status dsh-plan-status-next' : null);
+        const rowClass = (item.done ? 'dsh-plan-trow dsh-plan-trow-done'
+          : inProgress ? 'dsh-plan-trow dsh-plan-trow-now'
+            : (item.id === nextUpId ? 'dsh-plan-trow dsh-plan-trow-next' : 'dsh-plan-trow'))
+          + (selection.has(item.id) ? ' dsh-plan-trow-sel' : '')
+          + (kbdId === item.id ? ' dsh-plan-kbd-focus' : '');
+        return h('li', {
+          key: item.id,
+          className: rowClass,
+          'data-kbd-id': item.id,
+        },
+          h('button', {
+            type: 'button',
+            className: 'dsh-plan-ttime',
+            'aria-label': t('due.edit'),
+            title: t('due.edit'),
+            onClick: () => { startDueEdit(item); },
+          }, timeChildren),
+          h('span', { className: 'dsh-plan-node', 'aria-hidden': 'true' }),
+          h('div', { className: 'dsh-plan-tbody' },
+            renderSelectToggle(item),
+            h('input', {
+              type: 'checkbox',
+              className: 'dsh-plan-check',
+              checked: item.done,
+              'aria-label': shortTitle,
+              onChange: () => { toggle(item.id); },
+            }),
+            h('div', { className: 'dsh-plan-tcol' },
+              renderTextOrEditor(item),
+              !editingText && item.notes !== undefined
+                ? h('span', { className: 'dsh-plan-notes', title: item.notes }, renderNotesInline(item.notes)) : null,
+            ),
+            statusClass !== null ? h('span', { className: statusClass }, statusText) : null,
+            renderPriorityToggle(item),
+            item.repeat !== undefined ? h('span', {
+              className: 'dsh-plan-repeat',
+              title: (repeatText(item.repeat, t) || '') + ' · ' + t('repeat.hint'),
+              'aria-label': t('repeat.badge'),
+            }, '↻') : null,
+            crossChip !== null ? h('button', {
+              type: 'button',
+              className: 'dsh-plan-due',
+              'aria-label': t('due.edit'),
+              title: t('due.edit'),
+              onClick: () => { startDueEdit(item); },
+            }, h('span', null, crossChip)) : null,
+            plan !== undefined ? h('button', {
+              type: 'button',
+              className: 'dsh-plan-chip',
+              'aria-label': t('plan.view', { title: plan.title }),
+              onClick: () => {
+                setTab('plans');
+                setExpandedPlanId(plan.id);
+              },
+            }, h('span', null, '#' + plan.title)) : null,
+            renderTagChips(item),
+            h('span', { className: 'dsh-plan-acts' },
+              renderPinToggle(item),
+              item.repeat !== undefined && !item.done ? h('button', {
+                type: 'button',
+                className: 'dsh-plan-due-add',
+                'aria-label': t('skip'),
+                title: t('skip'),
+                onClick: () => { skipRound(item); },
+              }, h(SkipGlyph)) : null,
+              h('button', {
+                type: 'button',
+                className: 'dsh-plan-remove',
+                'aria-label': t('remove', { title: shortTitle }),
+                title: t('remove', { title: item.text }),
+                onClick: () => { remove(item.id); },
+              }, h(RemoveGlyph)),
+            ),
+            editingTime ? h(DateEditor, {
+              value: dueEdit.value,
+              startValue: dueEdit.start,
+              startLabel: t('start.label'),
+              fieldLabel: t('add.time'),
+              saveLabel: t('due.save'),
+              clearLabel: t('due.clear'),
+              cancelLabel: t('due.cancel'),
+              canClear: item.due !== undefined || item.start !== undefined,
+              repeat: {
+                t,
+                freq: dueEdit.freq,
+                weekdays: dueEdit.weekdays,
+                every: dueEdit.every,
+                monthDay: dueEdit.monthDay,
+                until: dueEdit.until,
+                onFreq: (value) => { setDueEdit({ ...dueEdit, freq: value }); },
+                onWeekdays: (value) => { setDueEdit({ ...dueEdit, weekdays: value }); },
+                onEvery: (value) => { setDueEdit({ ...dueEdit, every: value }); },
+                onMonthDay: (value) => { setDueEdit({ ...dueEdit, monthDay: value }); },
+                onUntil: (value) => { setDueEdit({ ...dueEdit, until: value }); },
+              },
+              onChange: (value) => { setDueEdit({ ...dueEdit, value }); },
+              onStartChange: (start) => { setDueEdit({ ...dueEdit, start }); },
+              onSave: saveDueEdit,
+              onClear: clearDueEdit,
+              onCancel: () => { setDueEdit(null); },
+              onKeyDown: onDueEditKeyDown,
+            }) : null,
+          ),
+        );
+      };
+
+      /** One plan card: header with progress and deadline, expandable steps. */
+      const renderPlanCard = (plan) => {
+        const steps = todos
+          .filter((todo) => todo.planId === plan.id)
+          .sort((left, right) => {
+            if (left.done !== right.done) return left.done ? 1 : -1;
+            const leftDue = left.due !== undefined ? left.due : Number.POSITIVE_INFINITY;
+            const rightDue = right.due !== undefined ? right.due : Number.POSITIVE_INFINITY;
+            if (leftDue !== rightDue) return leftDue - rightDue;
+            const leftRank = priorityRankOf(left);
+            const rightRank = priorityRankOf(right);
+            if (leftRank !== rightRank) return leftRank - rightRank;
+            return left.createdAt - right.createdAt;
+          });
+        const doneCount = steps.filter((step) => step.done).length;
+        const expanded = expandedPlanId === plan.id;
+        const deadlineOverdue = !plan.done && plan.deadline !== undefined && plan.deadline < now;
+        const editingDeadline = deadlineEdit !== null && deadlineEdit.id === plan.id;
+        const editingTitle = planTitleEdit !== null && planTitleEdit.id === plan.id;
+        const shortTitle = plan.title.length > 80 ? plan.title.slice(0, 80) + '…' : plan.title;
+        return h('li', {
+          key: plan.id,
+          className: (plan.done ? 'dsh-plan-card dsh-plan-card-done' : 'dsh-plan-card')
+            + (kbdId === plan.id ? ' dsh-plan-kbd-focus' : ''),
+          'data-kbd-id': plan.id,
+        },
+          h('div', { className: 'dsh-plan-card-head' },
+            h('input', {
+              type: 'checkbox',
+              className: 'dsh-plan-check',
+              checked: plan.done,
+              'aria-label': t('plan.complete'),
+              onChange: () => { togglePlan(plan.id); },
+            }),
+            editingTitle ? h('input', {
+              className: 'dsh-plan-card-title-edit',
+              type: 'text',
+              value: planTitleEdit.value,
+              maxLength: MAX_TEXT,
+              autoFocus: true,
+              'aria-label': t('plan.title.label'),
+              onChange: (event) => { setPlanTitleEdit({ id: plan.id, value: event.target.value }); },
+              onKeyDown: onPlanTitleEditKeyDown,
+            })
+              : h('button', {
+                type: 'button',
+                className: 'dsh-plan-card-title',
+                'aria-expanded': expanded,
+                onClick: () => {
+                  const next = expanded ? null : plan.id;
+                  setExpandedPlanId(next);
+                  setDeadlineEdit(null);
+                },
+              }, plan.title),
+            editingTitle ? h('button', {
+              type: 'button',
+              className: 'dsh-plan-due-btn',
+              disabled: planTitleEdit.value.trim() === '',
+              onClick: savePlanTitleEdit,
+            }, t('due.save')) : null,
+            editingTitle ? h('button', {
+              type: 'button',
+              className: 'dsh-plan-due-btn',
+              onClick: () => { setPlanTitleEdit(null); },
+            }, t('due.cancel')) : null,
+            !editingTitle ? h('button', {
+              type: 'button',
+              className: 'dsh-plan-due-add',
+              'aria-label': t('plan.edit'),
+              title: t('plan.edit'),
+              onClick: () => { setPlanTitleEdit({ id: plan.id, value: plan.title }); },
+            }, h(PencilGlyph)) : null,
+            h('span', { className: 'dsh-plan-card-count' },
+              t('plan.progress', { done: doneCount, total: steps.length })),
+            editingDeadline ? h(DateEditor, {
+              value: deadlineEdit.value,
+              fieldLabel: t('deadline.date.label'),
+              saveLabel: t('due.save'),
+              clearLabel: t('due.clear'),
+              cancelLabel: t('due.cancel'),
+              canClear: plan.deadline !== undefined,
+              dateOnly: true,
+              onChange: (value) => { setDeadlineEdit({ id: plan.id, value }); },
+              onSave: saveDeadlineEdit,
+              onClear: clearDeadlineEdit,
+              onCancel: () => { setDeadlineEdit(null); },
+              onKeyDown: onDueEditKeyDown,
+            })
+              : plan.deadline !== undefined ? h('button', {
+                type: 'button',
+                className: deadlineOverdue ? 'dsh-plan-due dsh-plan-due-overdue' : 'dsh-plan-due',
+                'aria-label': t('deadline.edit'),
+                onClick: () => { setDeadlineEdit({ id: plan.id, value: dateKeyOf(plan.deadline) }); },
+              },
+                deadlineOverdue ? h('strong', null, t('status.overdue'), ' · ') : null,
+                h('span', null, t('deadline.by', {
+                  // A day-granular deadline (its 23:59) reads as a plain date.
+                  time: isEndOfDay(plan.deadline)
+                    ? dayLabelOf(startOfDay(plan.deadline), todayStart, t)
+                    : formatDue(plan.deadline, now, t, deadlineOverdue),
+                })),
+              )
+                : h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-due-add',
+                  'aria-label': t('deadline.add'),
+                  onClick: () => { setDeadlineEdit({ id: plan.id, value: '' }); },
+                }, h(ClockGlyph)),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-remove',
+              'aria-label': t('plan.remove', { title: shortTitle }),
+              onClick: () => { removePlan(plan.id); },
+            }, h(RemoveGlyph)),
+          ),
+          steps.length > 0 ? h('div', {
+            className: 'dsh-plan-progress',
+            role: 'progressbar',
+            'aria-label': t('plan.progress.label'),
+            'aria-valuemin': 0,
+            'aria-valuemax': steps.length,
+            'aria-valuenow': doneCount,
+          }, h('div', {
+            className: 'dsh-plan-progress-fill',
+            style: { width: Math.round((doneCount / steps.length) * 100) + '%' },
+          })) : null,
+          expanded ? h('div', { className: 'dsh-plan-card-body' },
+            steps.length === 0
+              ? h('p', { className: 'dsh-plan-note' }, t('plan.steps.empty'))
+              : h('ul', { className: 'dsh-plan-list', 'aria-label': t('list.label') },
+                steps.map((step) => renderTodoRow(step, false, detachStep))),
+            h(SmartTodoForm, {
+              key: 'step-form-' + plan.id,
+              t,
+              plans,
+              todayStart,
+              defaultDate: dateKeyOf(todayStart),
+              fixedPlanId: plan.id,
+              advanced: mode === 'api',
+              submitLabel: t('plan.step.add'),
+              placeholderKey: 'plan.step.placeholder',
+              onSubmit: makeStepSubmit(plan.id),
+            }),
+          ) : null,
+        );
+      };
+
+      const errorLine = actionError
+        ? h('p', { className: 'dsh-plan-error', role: 'alert' }, t('error.action'))
+        : null;
+      // The week strip: the Monday-start window around the viewed day, one
+      // cell per day with its open-todo count; the arrows jump a whole week.
+      const weekNames = t('repeat.weekdays').split(',');
+      const weekStartDate = new Date(viewDayStart);
+      weekStartDate.setDate(weekStartDate.getDate() - (weekStartDate.getDay() + 6) % 7);
+      const weekStart = weekStartDate.getTime();
+      const openCountOn = (dayStart) => {
+        const end = new Date(dayStart);
+        end.setDate(end.getDate() + 1);
+        return todos.filter((todo) => {
+          if (todo.done) return false;
+          const anchor = anchorOf(todo);
+          return anchor !== undefined && anchor >= dayStart && anchor < end.getTime();
+        }).length;
+      };
+      const weekCells = [];
+      for (let i = 0; i < 7; i++) {
+        const day = new Date(weekStart);
+        day.setDate(day.getDate() + i);
+        const start = day.getTime();
+        const isViewed = start === viewDayStart;
+        const isToday = start === todayStart;
+        const count = openCountOn(start);
+        weekCells.push(h('button', {
+          key: String(start),
+          type: 'button',
+          className: 'dsh-plan-week-day' + (isViewed ? ' on' : '') + (isToday ? ' today' : ''),
+          'aria-pressed': isViewed,
+          'aria-current': isToday ? 'date' : undefined,
+          'data-testid': isViewed ? 'plan-day-label' : undefined,
+          onClick: () => { setViewDay(isToday ? null : start); setDueEdit(null); setTextEdit(null); },
+        },
+          h('span', { className: 'dsh-plan-week-wd' }, t('weekday.short', { day: weekNames[isoWeekdayOf(start) - 1] })),
+          h('span', { className: 'dsh-plan-week-dn' }, shortDateOf(start)),
+          h('span', { className: 'dsh-plan-week-wc' }, count > 0 ? String(count) : ''),
+        ));
+      }
+      const dayNav = h('div', { className: 'dsh-plan-week', role: 'group', 'aria-label': t('tab.today') },
+        h('button', {
+          type: 'button',
+          className: 'dsh-plan-week-arrow',
+          'aria-label': t('week.prev'),
+          onClick: () => { shiftViewDay(-7); },
+        }, '‹'),
+        h('div', { className: 'dsh-plan-week-days' }, weekCells),
+        h('button', {
+          type: 'button',
+          className: 'dsh-plan-week-arrow',
+          'aria-label': t('week.next'),
+          onClick: () => { shiftViewDay(7); },
+        }, '›'),
+        !viewingToday ? h('button', {
+          type: 'button',
+          className: 'dsh-plan-clear',
+          onClick: goToday,
+        }, t('day.back')) : null,
+      );
+      // The timeline: open items hang on the rail; today's view plants a
+      // "now" line between what has begun and what is still ahead.
+      const timelineRows = [];
+      if (viewingToday && dayOpen.length > 0) {
+        const nowClock = pad2(new Date(now).getHours()) + ':' + pad2(new Date(now).getMinutes());
+        const nowLine = h('li', { key: 'nowline', className: 'dsh-plan-nowline' },
+          h('span', { className: 'dsh-plan-nowdash' }),
+          h('span', { className: 'dsh-plan-nowtext' }, t('now.line', { time: nowClock })));
+        let planted = false;
+        for (const item of dayOpen) {
+          if (!planted && anchorOf(item) > now) {
+            timelineRows.push(nowLine);
+            planted = true;
+          }
+          timelineRows.push(renderTimelineRow(item));
+        }
+        if (!planted) timelineRows.push(nowLine);
+      } else {
+        for (const item of dayOpen) timelineRows.push(renderTimelineRow(item));
+      }
+
+      const todayBlock = h('div', null,
+        dayNav,
+        errorLine,
+        dayPinned.length > 0 ? h('section', { className: 'dsh-plan-pinned', 'aria-label': t('pin.group', { count: dayPinned.length }) },
+          h('div', { className: 'dsh-plan-group' }, t('pin.group', { count: dayPinned.length })),
+          h('ul', { className: 'dsh-plan-pinned-list' },
+            dayPinned.map((item) => h('li', {
+              key: item.id,
+              className: 'dsh-plan-pinned-row'
+                + (dragOverPinned === item.id ? ' dsh-plan-pinned-row-over' : '')
+                + (selection.has(item.id) ? ' dsh-plan-row-sel' : '')
+                + (kbdId === item.id ? ' dsh-plan-kbd-focus' : ''),
+              draggable: true,
+              'data-kbd-id': item.id,
+              onDragStart: (event) => {
+                dragPinnedRef.current = item.id;
+                if (event.dataTransfer !== null) {
+                  event.dataTransfer.effectAllowed = 'move';
+                  try { event.dataTransfer.setData('text/plain', item.id); } catch (_error) { /* older engines */ }
+                }
+              },
+              onDragOver: (event) => { event.preventDefault(); setDragOverPinned(item.id); },
+              onDragLeave: () => { setDragOverPinned((prev) => (prev === item.id ? null : prev)); },
+              onDrop: (event) => { event.preventDefault(); dropOnPinned(item.id); },
+              onDragEnd: () => { dragPinnedRef.current = null; setDragOverPinned(null); },
+            },
+              renderSelectToggle(item),
+              h('input', {
+                type: 'checkbox',
+                className: 'dsh-plan-check',
+                checked: item.done,
+                'aria-label': item.text.length > 80 ? item.text.slice(0, 80) + '…' : item.text,
+                onChange: () => { toggle(item.id); },
+              }),
+              h('div', { className: 'dsh-plan-main-col' },
+                renderTextOrEditor(item),
+                renderNotesLine(item),
+              ),
+              item.due !== undefined
+                ? h('span', { className: 'dsh-plan-pinned-time' }, formatDue(item.due, now, t, false)) : null,
+              renderPriorityToggle(item),
+              renderTagChips(item),
+              h('span', { className: 'dsh-plan-acts' },
+                renderPinToggle(item),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-remove',
+                  'aria-label': t('remove', { title: item.text }),
+                  title: t('remove', { title: item.text }),
+                  onClick: () => { remove(item.id); },
+                }, h(RemoveGlyph)),
+              ),
+            )),
+          ),
+        ) : null,
+        viewingToday && overdueTodos.length > 0 ? h('section', { className: 'dsh-plan-overdue' },
+          h('div', { className: 'dsh-plan-group dsh-plan-group-overdue' },
+            t('group.overdue'), ' · ', String(overdueTodos.length)),
+          h('ul', { className: 'dsh-plan-list', 'aria-label': t('group.overdue') },
+            overdueTodos.map((item) => renderTodoRow(item, true))),
+        ) : null,
+        dayOpen.length > 0 ? h('div', { className: 'dsh-plan-group' },
+          (viewingToday ? t('group.today') : dayLabel), ' · ', String(dayOpen.length)) : null,
+        timelineRows.length > 0 ? h('ul', { className: 'dsh-plan-tl', 'aria-label': t('group.today') },
+          timelineRows) : null,
+        dayDone.length > 0 ? h('button', {
+          type: 'button',
+          className: 'dsh-plan-done-toggle',
+          'aria-expanded': doneOpen,
+          onClick: () => { setDoneOpen(!doneOpen); },
+        }, t('done.toggle', { count: dayDone.length }), h(ChevronGlyph)) : null,
+        doneOpen && dayDone.length > 0 ? h('ul', { className: 'dsh-plan-tl', 'aria-label': t('group.done') },
+          dayDone.map((item) => renderTimelineRow(item))) : null,
+        (!viewingToday || overdueTodos.length === 0) && dayOpen.length === 0 && dayDone.length === 0
+          ? (mode === 'loading' || migrating
+            ? h('p', { className: 'dsh-plan-note', role: 'status' }, t('loading'))
+            : h('div', { className: 'dsh-plan-empty', role: 'status' },
+              h('p', null, viewingToday ? t('empty.today') : t('empty.day'))))
+          : null,
+      );
+
+      // ── The Calendar tab: a month grid whose chips drag between days ──
+
+      /** Drop a dragged chip onto one day: shift by whole days, or schedule an undated chip. */
+      const calDropOnDay = (dayStart) => {
+        const draggedId = calDragRef.current;
+        calDragRef.current = null;
+        setCalDragOver(null);
+        setCalDragOverUndated(false);
+        if (draggedId === null) return;
+        const dragged = todos.find((todo) => todo.id === draggedId);
+        if (dragged === undefined) return;
+        const anchor = dragged.due !== undefined ? dragged.due : dragged.start;
+        if (anchor === undefined) {
+          // An undated tray chip landed on a day: it becomes that day's todo.
+          const due = new Date(dayStart);
+          due.setHours(23, 59, 59, 999);
+          void run(
+            () => apiPost({ action: 'edit', id: draggedId, due: due.getTime() }),
+            (current) => current.map((todo) => (todo.id === draggedId ? { ...todo, due: due.getTime() } : todo)),
+          );
+          return;
+        }
+        const days = Math.round((dayStart - startOfDay(anchor)) / 86400000);
+        if (days === 0) return;
+        // A selected chip carries its whole selection with it.
+        const ids = selection.has(draggedId) ? [...selection] : [draggedId];
+        void run(
+          () => apiPost({ action: 'postponeMany', ids, days }),
+          (current) => current.map((todo) => {
+            if (!ids.includes(todo.id)) return todo;
+            const next = { ...todo };
+            if (todo.due !== undefined) next.due = shiftDayBy(todo.due, days);
+            if (todo.start !== undefined) next.start = shiftDayBy(todo.start, days);
+            return next;
+          }),
+        );
+        if (ids.length > 1) setSelection(new Set());
+      };
+
+      /** Drop a dated chip back onto the tray: its times clear. */
+      const calDropOnUndated = () => {
+        const draggedId = calDragRef.current;
+        calDragRef.current = null;
+        setCalDragOver(null);
+        setCalDragOverUndated(false);
+        if (draggedId === null) return;
+        const dragged = todos.find((todo) => todo.id === draggedId);
+        if (dragged === undefined || dragged.due === undefined) return;
+        void run(
+          () => apiPost({ action: 'edit', id: draggedId, due: null }),
+          (current) => current.map((todo) => {
+            if (todo.id !== draggedId) return todo;
+            const next = { ...todo };
+            delete next.due;
+            delete next.start;
+            delete next.repeat;
+            delete next.spawned;
+            return next;
+          }),
+        );
+      };
+
+      const calYear = Math.floor(calMonth / 12);
+      const calMonthIndex = ((calMonth % 12) + 12) % 12;
+      const calMatrix = monthMatrixOf(calYear, calMonthIndex);
+      const calMonthLabel = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'long' })
+        .format(new Date(calYear, calMonthIndex, 1));
+      const calTodayStart = startOfDay(now);
+      const calIsCurrentMonth = new Date(now).getFullYear() === calYear && new Date(now).getMonth() === calMonthIndex;
+      // Open todos grouped by their anchor day for the grid chips.
+      const calTodosByDay = new Map();
+      for (const todo of todos) {
+        if (todo.done) continue;
+        const anchor = todo.due !== undefined ? todo.due : todo.start;
+        if (anchor === undefined) continue;
+        const dayStart = startOfDay(anchor);
+        const list = calTodosByDay.get(dayStart);
+        if (list !== undefined) list.push(todo);
+        else calTodosByDay.set(dayStart, [todo]);
+      }
+      const calUndated = todos.filter((todo) => !todo.done && todo.due === undefined && todo.start === undefined);
+      /** One calendar chip's shared drag wiring. */
+      const calChipDrag = (todo) => ({
+        draggable: true,
+        onDragStart: (event) => {
+          calDragRef.current = todo.id;
+          if (event.dataTransfer !== null) {
+            event.dataTransfer.effectAllowed = 'move';
+            try { event.dataTransfer.setData('text/plain', todo.id); } catch (_error) { /* older engines */ }
+          }
+        },
+        onDragEnd: () => {
+          calDragRef.current = null;
+          setCalDragOver(null);
+          setCalDragOverUndated(false);
+        },
+      });
+      /** Jump to the Today tab viewing one day. */
+      const calGoToDay = (dayStart, isToday) => {
+        setTab('today');
+        setViewDay(isToday ? null : dayStart);
+        setDueEdit(null);
+        setTextEdit(null);
+      };
+      const calendarBlock = mode === 'loading'
+        ? h('p', { className: 'dsh-plan-note', role: 'status' }, t('loading'))
+        : h('div', null,
+          errorLine,
+          h('div', { className: 'dsh-plan-cal-head' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-week-arrow',
+              'aria-label': t('cal.prev'),
+              onClick: () => { setCalMonth(calMonth - 1); },
+            }, '‹'),
+            h('span', { className: 'dsh-plan-cal-month' }, calMonthLabel),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-week-arrow',
+              'aria-label': t('cal.next'),
+              onClick: () => { setCalMonth(calMonth + 1); },
+            }, '›'),
+            !calIsCurrentMonth ? h('button', {
+              type: 'button',
+              className: 'dsh-plan-clear',
+              onClick: () => {
+                const date = new Date();
+                setCalMonth(date.getFullYear() * 12 + date.getMonth());
+              },
+            }, t('cal.today')) : null,
+          ),
+          h('div', { className: 'dsh-plan-cal-grid', role: 'grid' },
+            weekNames.map((name) => h('div', { key: name, className: 'dsh-plan-cal-wd' }, t('weekday.short', { day: name }))),
+            calMatrix.map((dayStart) => {
+              const inMonth = new Date(dayStart).getMonth() === calMonthIndex;
+              const isToday = dayStart === calTodayStart;
+              const dayTodos = calTodosByDay.get(dayStart) || [];
+              const shown = dayTodos.slice(0, 3);
+              const more = dayTodos.length - shown.length;
+              return h('div', {
+                key: String(dayStart),
+                className: 'dsh-plan-cal-cell'
+                  + (inMonth ? '' : ' dsh-plan-cal-cell-out')
+                  + (isToday ? ' today' : '')
+                  + (calDragOver === dayStart ? ' dsh-plan-cal-cell-over' : ''),
+                role: 'gridcell',
+                onDragOver: (event) => { event.preventDefault(); setCalDragOver(dayStart); },
+                onDragLeave: () => { setCalDragOver((prev) => (prev === dayStart ? null : prev)); },
+                onDrop: (event) => { event.preventDefault(); calDropOnDay(dayStart); },
+              },
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-cal-date',
+                  onClick: () => { calGoToDay(dayStart, isToday); },
+                }, String(new Date(dayStart).getDate())),
+                shown.map((todo) => h('div', {
+                  key: todo.id,
+                  className: 'dsh-plan-cal-chip'
+                    + (todo.priority !== undefined ? ' dsh-plan-cal-chip-' + todo.priority : '')
+                    + (todo.pinned === true ? ' dsh-plan-cal-chip-pin' : ''),
+                  title: todo.text,
+                  onClick: () => { calGoToDay(dayStart, isToday); },
+                  ...calChipDrag(todo),
+                },
+                  todo.priority === 'q1' || todo.priority === 'q2' || todo.priority === 'q3'
+                    ? h('span', { className: 'dsh-plan-cal-dot' }) : null,
+                  todo.pinned === true ? h('span', { className: 'dsh-plan-cal-pin' }, h(PinGlyph)) : null,
+                  h('span', { className: 'dsh-plan-cal-chip-text' }, todo.text.length > 10 ? todo.text.slice(0, 10) + '…' : todo.text),
+                )),
+                more > 0 ? h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-cal-more',
+                  onClick: () => { calGoToDay(dayStart, isToday); },
+                }, t('cal.more', { count: more })) : null,
+              );
+            }),
+          ),
+          calUndated.length > 0 ? h('div', {
+            className: 'dsh-plan-cal-tray' + (calDragOverUndated ? ' dsh-plan-cal-tray-over' : ''),
+            onDragOver: (event) => { event.preventDefault(); setCalDragOverUndated(true); },
+            onDragLeave: () => { setCalDragOverUndated(false); },
+            onDrop: (event) => { event.preventDefault(); calDropOnUndated(); },
+          },
+            h('div', { className: 'dsh-plan-group' }, t('cal.undated')),
+            h('div', { className: 'dsh-plan-cal-tray-chips' },
+              calUndated.map((todo) => h('div', {
+                key: todo.id,
+                className: 'dsh-plan-cal-chip'
+                  + (todo.priority !== undefined ? ' dsh-plan-cal-chip-' + todo.priority : '')
+                  + (todo.pinned === true ? ' dsh-plan-cal-chip-pin' : ''),
+                title: todo.text,
+                onClick: () => { setTab('all'); },
+                ...calChipDrag(todo),
+              },
+                todo.priority === 'q1' || todo.priority === 'q2' || todo.priority === 'q3'
+                  ? h('span', { className: 'dsh-plan-cal-dot' }) : null,
+                h('span', { className: 'dsh-plan-cal-chip-text' }, todo.text.length > 14 ? todo.text.slice(0, 14) + '…' : todo.text),
+              )),
+            ),
+          ) : null,
+        );
+
+      const plansBlock = mode === 'loading'
+        ? h('p', { className: 'dsh-plan-note', role: 'status' }, t('loading'))
+        : h('div', null,
+        mode !== 'api'
+          ? h('p', { className: 'dsh-plan-note' }, t('plans.unavailable'))
+          : h('p', { className: 'dsh-plan-note' }, t('plan.new.hint')),
+        errorLine,
+        mode === 'api' && plans.length === 0 && !migrating
+          ? h('div', { className: 'dsh-plan-empty', role: 'status' },
+            h('p', null, t('plan.empty')))
+          : null,
+        mode === 'api' && sortedPlans.length > 0
+          ? h('ul', { className: 'dsh-plan-cards', 'aria-label': t('tab.plans'), 'data-testid': 'plan-cards' },
+            sortedPlans.map((plan) => renderPlanCard(plan)))
+          : null,
+      );
+
+      // The All tab interleaves day headers between its rows so a long list
+      // stays navigable; the homogeneous completed filter keeps a flat list.
+      const doneVisible = sorted.filter((item) => item.done).length;
+      const allRows = [];
+      if (filter !== 'completed' && sorted.length > 0) {
+        const dayCounts = new Map();
+        for (const item of sorted) {
+          if (item.done) continue;
+          const day = item.due !== undefined ? startOfDay(item.due) : null;
+          dayCounts.set(day, (dayCounts.get(day) || 0) + 1);
+        }
+        let previousDay;
+        let doneHeaderShown = false;
+        for (const item of sorted) {
+          if (item.done) {
+            if (!doneHeaderShown) {
+              doneHeaderShown = true;
+              allRows.push(h('li', {
+                key: 'done-header',
+                className: 'dsh-plan-list-header',
+              }, t('group.done'), ' · ', String(doneVisible)));
+            }
+            allRows.push(renderTodoRow(item, true));
+            continue;
+          }
+          const day = item.due !== undefined ? startOfDay(item.due) : null;
+          if (day !== previousDay) {
+            previousDay = day;
+            const overdueDay = day !== null && day < todayStart;
+            allRows.push(h('li', {
+              key: 'day-' + (day === null ? 'none' : String(day)),
+              className: overdueDay
+                ? 'dsh-plan-list-header dsh-plan-list-header-overdue'
+                : 'dsh-plan-list-header',
+            },
+              (day === null ? t('group.undated') : dayLabelOf(day, todayStart, t)),
+              ' · ', String(dayCounts.get(day) || 0)));
+          }
+          allRows.push(renderTodoRow(item, true));
+        }
+      }
+
+      const allBlock = h('div', null,
+        errorLine,
+        h('div', { className: 'dsh-plan-search' },
+          h('input', {
+            ref: searchRef,
+            className: 'dsh-plan-search-input',
+            type: 'search',
+            value: search,
+            placeholder: t('search.placeholder'),
+            'aria-label': t('search.label'),
+            'data-testid': 'plan-search',
+            onChange: (event) => { setSearch(event.target.value); },
+            onKeyDown: (event) => {
+              // Escape clears an active search before anything else consumes it.
+              if (event.key === 'Escape' && search !== '') {
+                event.preventDefault();
+                event.stopPropagation();
+                setSearch('');
+              }
+            },
+          }),
+          search !== '' ? h('button', {
+            type: 'button',
+            className: 'dsh-plan-search-clear',
+            'aria-label': t('search.clear'),
+            title: t('search.clear'),
+            onClick: () => { setSearch(''); },
+          }, '×') : null,
+        ),
+        h('div', { className: 'dsh-plan-toolbar' },
+          h('div', { className: 'dsh-plan-filters', role: 'group', 'aria-label': t('filter.label') },
+            FILTERS.map((value) => h('button', {
+              key: value,
+              type: 'button',
+              className: 'dsh-plan-filter',
+              'aria-pressed': filter === value,
+              onClick: () => { setFilter(value); },
+            }, t('filter.' + value))),
+          ),
+          h('div', { className: 'dsh-plan-toolbar-actions' },
+            completedCount > 0 ? h('button', {
+              type: 'button',
+              className: 'dsh-plan-clear',
+              onClick: clearCompleted,
+            }, t('clear.completed')) : null,
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-clear',
+              'aria-label': t('export.ics'),
+              title: t('export.ics'),
+              onClick: exportIcs,
+            }, t('export.ics')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-clear',
+              'aria-label': t('export.json'),
+              title: t('export.json'),
+              onClick: exportJson,
+            }, t('export.json')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-clear',
+              'aria-expanded': importOpen,
+              onClick: () => { setImportOpen(!importOpen); },
+            }, t('import')),
+            importOpen ? h('div', {
+              className: 'dsh-plan-kbd-overlay',
+              onClick: () => { setImportOpen(false); },
+            }) : null,
+            importOpen ? h('div', {
+              className: 'dsh-plan-import-pop',
+              role: 'dialog',
+              'aria-label': t('import'),
+              'data-testid': 'plan-import',
+            },
+              h(ImportForm, {
+                t,
+                plans,
+                todayStart,
+                onSubmit: runImport,
+                onEscape: () => { setImportOpen(false); },
+              }),
+            ) : null,
+          ),
+        ),
+        sorted.length === 0
+          ? (mode === 'loading' || migrating
+            ? h('p', { className: 'dsh-plan-note', role: 'status' }, t('loading'))
+            : h('div', { className: 'dsh-plan-empty', role: 'status' },
+              h('p', null, searchNeedle !== '' ? t('search.none', { query: search.trim() }) : t(emptyKey))))
+          : h('ul', {
+            className: 'dsh-plan-list',
+            'aria-label': t('list.label'),
+            'data-testid': 'plan-list',
+          },
+            allRows.length > 0 ? allRows : sorted.map((item) => renderTodoRow(item, true))),
+        mode === 'api' && trash.length > 0 ? h('div', { className: 'dsh-plan-trash' },
+          h('div', { className: 'dsh-plan-trash-head' },
+            h('div', { className: 'dsh-plan-group' }, t('trash.label'), ' · ', String(trash.length)),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-clear',
+              onClick: emptyTrashAction,
+            }, t('trash.empty')),
+          ),
+          h('ul', { className: 'dsh-plan-list', 'aria-label': t('trash.label') },
+            trash.slice(0, 10).map((entry) => h('li', {
+              key: entry.record.id,
+              className: 'dsh-plan-row dsh-plan-row-done',
+            },
+              h('span', { className: 'dsh-plan-trash-text' },
+                (entry.kind === 'todo' && entry.record.repeat !== undefined ? '↻ ' : '')
+                + (entry.kind === 'plan' ? t('trash.plan') + ' · ' + entry.record.title : entry.record.text)),
+              h('button', {
+                type: 'button',
+                className: 'dsh-plan-due-btn',
+                onClick: () => { restoreItem(entry.record.id); },
+              }, t('trash.restore')),
+            ))),
+          trash.length > 10 ? h('p', { className: 'dsh-plan-note' },
+            t('trash.more', { count: trash.length - 10 })) : null,
+        ) : null,
+      );
+
+      return h('section', {
+        className: 'dsh-plan-page',
+        'aria-label': t('title'),
+        'data-testid': 'plan-panel',
+        onKeyDown: onPanelKeyDown,
+      },
+        h('style', null, CSS),
+        composerOpen ? h('div', {
+          className: 'dsh-plan-popover-overlay',
+          onClick: () => { setComposerOpen(false); },
+        }) : null,
+        h('div', { className: 'dsh-plan-scroll' },
+          h('div', { className: 'dsh-plan-content' },
+            h('div', { className: 'dsh-plan-heading' },
+              h('div', null,
+                h('div', { className: 'dsh-plan-eyebrow' }, t('title')),
+                h('h1', { className: 'dsh-plan-title' }, t('tab.' + tab)),
+                stats.weekCount > 0 ? h('div', { className: 'dsh-plan-stats' },
+                  h('span', null, t('stats.week', { count: stats.weekCount })),
+                  stats.streak >= 2 ? h('span', { className: 'dsh-plan-stats-streak' }, t('stats.streak', { count: stats.streak })) : null,
+                ) : null,
+              ),
+              h('div', { className: 'dsh-plan-heading-right' },
+                h('span', { className: 'dsh-plan-count', 'aria-live': 'polite' },
+                  t('count.remaining', { count: headingRemaining }),
+                  headingOverdue > 0 ? h('span', { className: 'dsh-plan-count-overdue' }, t('count.overdue', { count: headingOverdue })) : null,
+                ),
+                showNotifyEnable ? h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-notify-enable',
+                  onClick: () => {
+                    setNotifyAsked(true);
+                    void Notification.requestPermission();
+                  },
+                }, t('notify.enable')) : null,
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-ghostbtn',
+                  'aria-label': t('kbd.help'),
+                  title: t('kbd.help'),
+                  'aria-expanded': kbdHelpOpen,
+                  onClick: () => { setKbdHelpOpen(!kbdHelpOpen); },
+                }, h(KeyboardGlyph)),
+                kbdHelpOpen ? h('div', {
+                  className: 'dsh-plan-kbd-overlay',
+                  onClick: () => { setKbdHelpOpen(false); },
+                }) : null,
+                kbdHelpOpen ? h('div', { className: 'dsh-plan-kbd-help', role: 'dialog', 'aria-label': t('kbd.help') },
+                  h('div', { className: 'dsh-plan-kbd-title' }, t('kbd.help')),
+                  h('ul', { className: 'dsh-plan-kbd-list' },
+                    KBD_HELP_ROWS.map(([keys, labelKey]) => h('li', { key: labelKey },
+                      h('kbd', null, keys),
+                      h('span', null, t(labelKey)),
+                    )),
+                  ),
+                ) : null,
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-fab',
+                  'aria-label': t('add.open'),
+                  title: t('add.open'),
+                  'aria-expanded': composerOpen,
+                  onClick: () => { setComposerOpen(true); },
+                }, '+'),
+                composerOpen ? h('div', {
+                  className: 'dsh-plan-popover',
+                  role: 'dialog',
+                  'aria-label': t('add.open'),
+                  'data-testid': 'plan-composer',
+                },
+                  h('div', { className: 'dsh-plan-segmented', role: 'group', 'aria-label': t('add.open') },
+                    h('button', {
+                      type: 'button',
+                      className: composerMode === 'todo' ? 'dsh-plan-segment dsh-plan-segment-on' : 'dsh-plan-segment',
+                      'aria-pressed': composerMode === 'todo',
+                      onClick: () => { setComposerMode('todo'); },
+                    }, t('composer.todo')),
+                    h('button', {
+                      type: 'button',
+                      className: composerMode === 'plan' ? 'dsh-plan-segment dsh-plan-segment-on' : 'dsh-plan-segment',
+                      'aria-pressed': composerMode === 'plan',
+                      disabled: mode !== 'api',
+                      onClick: () => { setComposerMode('plan'); },
+                    }, t('composer.plan')),
+                  ),
+                  composerMode === 'plan'
+                    ? h(SmartPlanForm, {
+                      key: 'plan',
+                      t,
+                      todayStart,
+                      submitLabel: t('plan.new'),
+                      onEscape: () => { setComposerOpen(false); },
+                      onSubmit: composerSubmitPlan,
+                    })
+                    : h(SmartTodoForm, {
+                      key: 'todo',
+                      t,
+                      plans,
+                      todayStart,
+                      defaultDate: dateKeyOf(viewDayStart),
+                      advanced: mode === 'api',
+                      submitLabel: t('add'),
+                      onEscape: () => { setComposerOpen(false); },
+                      onSubmit: composerSubmitTodo,
+                    }),
+                ) : null,
+              ),
+            ),
+            h('nav', { className: 'dsh-plan-tabs', 'aria-label': t('tab.label') },
+              TABS.map((value) => h('button', {
+                key: value,
+                type: 'button',
+                className: 'dsh-plan-tab',
+                'aria-pressed': tab === value,
+                onClick: () => { setTab(value); },
+              }, t('tab.' + value))),
+            ),
+            tab === 'today' ? todayBlock : tab === 'calendar' ? calendarBlock : tab === 'plans' ? plansBlock : allBlock,
+            undoState !== null ? h('div', { className: 'dsh-plan-undo', role: 'status' },
+              h('span', { className: 'dsh-plan-undo-text' },
+                undoState.ids !== undefined
+                  ? t('undo.deleted.many', { title: undoState.title, count: undoState.ids.length - 1 })
+                  : t(undoState.skipped === true ? 'undo.skipped' : 'undo.deleted', { title: undoState.title })),
+              h('button', {
+                type: 'button',
+                className: 'dsh-plan-undo-btn',
+                onClick: () => {
+                  const { id, ids } = undoState;
+                  setUndoState(null);
+                  if (ids !== undefined) { for (const one of ids) restoreItem(one); }
+                  else restoreItem(id);
+                },
+              }, t('undo.restore')),
+            ) : null,
+            notice !== null ? h('div', { className: 'dsh-plan-notice', role: 'status' },
+              h('span', { className: 'dsh-plan-notice-text' }, notice.text),
+            ) : null,
+            selection.size > 0 ? h('div', {
+              className: 'dsh-plan-batch',
+              role: 'toolbar',
+              'aria-label': t('batch.selected', { count: selection.size }),
+            },
+              h('span', { className: 'dsh-plan-batch-count' }, t('batch.selected', { count: selection.size })),
+              h('button', { type: 'button', className: 'dsh-plan-batch-btn', onClick: batchComplete }, t('batch.complete')),
+              h('button', { type: 'button', className: 'dsh-plan-batch-btn', onClick: batchReopen }, t('batch.reopen')),
+              h('button', { type: 'button', className: 'dsh-plan-batch-btn', onClick: batchPostpone }, t('batch.postpone')),
+              h('button', { type: 'button', className: 'dsh-plan-batch-btn dsh-plan-batch-danger', onClick: batchRemove }, t('batch.remove')),
+              h('button', { type: 'button', className: 'dsh-plan-batch-btn', onClick: selectAllVisible }, t('batch.select.all')),
+              h('button', { type: 'button', className: 'dsh-plan-batch-btn', onClick: () => { setSelection(new Set()); } }, t('batch.clear')),
+            ) : null,
+            prioPick !== null ? h('div', {
+              className: 'dsh-plan-prio-overlay',
+              onClick: () => { setPrioPick(null); },
+            }) : null,
+            prioPick !== null ? (() => {
+              const target = todos.find((todo) => todo.id === prioPick.id);
+              const current = target !== undefined ? target.priority : undefined;
+              const pick = (value) => {
+                if (target !== undefined) setTodoPriority(target, value);
+                setPrioPick(null);
+              };
+              const cell = (id) => h('button', {
+                type: 'button',
+                className: 'dsh-plan-prio-cell dsh-plan-prio-cell-' + id + (current === id ? ' on' : ''),
+                onClick: () => { pick(id); },
+              }, t('priority.' + id));
+              // Flip the popover above the button when it would clip below.
+              const flipUp = prioPick.top + 300 > window.innerHeight;
+              return h('div', {
+                className: 'dsh-plan-prio-pop',
+                role: 'dialog',
+                'aria-label': t('priority.label'),
+                style: {
+                  left: Math.min(prioPick.left, Math.max(8, window.innerWidth - 252)),
+                  ...(flipUp ? { bottom: prioPick.bottom } : { top: prioPick.top }),
+                },
+              },
+                h('div', { className: 'dsh-plan-prio-grid' },
+                  h('span', { className: 'dsh-plan-prio-corner' }),
+                  h('span', { className: 'dsh-plan-prio-axis' }, t('priority.urgent')),
+                  h('span', { className: 'dsh-plan-prio-axis' }, t('priority.not.urgent')),
+                  h('span', { className: 'dsh-plan-prio-axis' }, t('priority.important')),
+                  cell('q1'),
+                  cell('q2'),
+                  h('span', { className: 'dsh-plan-prio-axis' }, t('priority.not.important')),
+                  cell('q3'),
+                  cell('q4'),
+                ),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-prio-clear',
+                  onClick: () => { pick(undefined); },
+                }, t('priority.none')),
+              );
+            })() : null,
+          ),
+        ),
+      );
+    }
+
+    return {
+      inject: ['slots', 'locale'],
+      // Pure helpers exposed for the bundled tests; the loader ignores them.
+      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, parseImportText, weekStats },
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'plan-assistant: dictionaries');
+        const t = ctx.locale.bind(NS);
+        ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: PANEL_ID,
+          locale: NS,
+        }, PlanPanel));
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: PANEL_ID,
+          order: 20,
+          locale: NS,
+          label: () => t('panel'),
+        }, PlanPanelIcon));
+      },
+    };
+  },
+});

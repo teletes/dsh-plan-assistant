@@ -1,0 +1,225 @@
+/**
+ * The panel's authenticated Fetch routes over the shared store — pure and
+ * dependency-free so the bundled tests exercise them directly.
+ *
+ * - `itemsRoute(store)`: GET reads the whole state (plans, todos, trash,
+ *   rev); POST mutates through the same store operations the agent tool uses.
+ * - `eventsRoute(store)`: one `text/event-stream` response that pushes the
+ *   store revision after every mutation, with a periodic keepalive comment.
+ *   The connection bridge streams response bodies chunk by chunk and aborts
+ *   the request signal on client disconnect, which this route observes to
+ *   release its listener and timer.
+ */
+/** One authenticated Fetch route: GET reads, POST mutates. */
+export function itemsRoute(store) {
+  return async (request) => {
+    if (request.method === 'GET') {
+      return Response.json(
+        { plans: store.listPlans(), todos: store.listTodos(), trash: store.listTrash(), rev: store.rev },
+        { headers: { 'cache-control': 'no-store' } },
+      )
+    }
+    let body = null
+    try {
+      body = await request.json()
+    } catch (_error) {
+      // A non-JSON body is answered as a bad request below.
+    }
+    const action = body !== null && typeof body === 'object' && typeof body.action === 'string' ? body.action : ''
+    const timeOf = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+    const fail = (status, code) => Response.json({ error: code }, { status })
+    const ok = () => Response.json({
+      plans: store.listPlans(),
+      todos: store.listTodos(),
+      trash: store.listTrash(),
+      rev: store.rev,
+    })
+    try {
+      switch (action) {
+        case 'add': {
+          // items[] lands many todos in one atomic write (the popover's
+          // first-steps flow); a single add takes the flat fields.
+          if (Array.isArray(body.items) && body.items.length > 0) {
+            store.addTodos(body.items.map((item) => ({
+              text: typeof item === 'object' && item !== null && typeof item.text === 'string' ? item.text : '',
+              due: timeOf(item !== null && typeof item === 'object' ? item.due : undefined),
+              planId: typeof item === 'object' && item !== null && typeof item.planId === 'string' && item.planId !== '' ? item.planId : undefined,
+              start: timeOf(item !== null && typeof item === 'object' ? item.start : undefined),
+              notes: typeof item === 'object' && item !== null && typeof item.notes === 'string' && item.notes.trim() !== '' ? item.notes : undefined,
+              priority: typeof item === 'object' && item !== null && typeof item.priority === 'string' ? item.priority : undefined,
+              tags: item !== null && typeof item === 'object' && Array.isArray(item.tags) ? item.tags : undefined,
+              repeat: item !== null && typeof item === 'object' && item.repeat !== undefined && item.repeat !== null && typeof item.repeat === 'object' ? item.repeat : undefined,
+            })))
+            return ok()
+          }
+          store.addTodo(
+            typeof body.text === 'string' ? body.text : '',
+            timeOf(body.due),
+            typeof body.planId === 'string' && body.planId !== '' ? body.planId : undefined,
+            timeOf(body.start),
+            typeof body.notes === 'string' && body.notes.trim() !== '' ? body.notes : undefined,
+            body.repeat !== undefined && body.repeat !== null && typeof body.repeat === 'object' ? body.repeat : undefined,
+            typeof body.priority === 'string' && body.priority !== '' ? body.priority : undefined,
+            Array.isArray(body.tags) ? body.tags : undefined,
+          )
+          return ok()
+        }
+        case 'toggle': {
+          const todo = store.toggle(body.id)
+          return todo === undefined ? fail(404, 'not-found') : ok()
+        }
+        case 'reschedule': {
+          const todo = store.reschedule(body.id, timeOf(body.due))
+          return todo === undefined ? fail(404, 'not-found') : ok()
+        }
+        case 'postpone': {
+          // Shift whole local days, keeping clock times — start and due move
+          // together so a time block stays a block (the panel's arrow and the
+          // agent tool share this semantics).
+          const days = typeof body.days === 'number' && Number.isFinite(body.days) ? body.days : 1
+          const { shifted } = store.postpone([body.id], days)
+          return shifted.length === 0 ? fail(404, 'not-found') : ok()
+        }
+        case 'complete':
+        case 'reopen': {
+          // The panel's batch bar: one write flips every selected todo.
+          const done = action === 'complete'
+          const ids = Array.isArray(body.ids) ? body.ids : [body.ids]
+          const updated = store.setDoneMany(ids, done)
+          return updated.length === 0 ? fail(404, 'not-found') : ok()
+        }
+        case 'removeMany': {
+          const ids = Array.isArray(body.ids) ? body.ids : [body.ids]
+          return store.removeMany(ids).length === 0 ? fail(404, 'not-found') : ok()
+        }
+        case 'postponeMany': {
+          const days = typeof body.days === 'number' && Number.isFinite(body.days) ? body.days : 1
+          const ids = Array.isArray(body.ids) ? body.ids : [body.ids]
+          const { shifted } = store.postpone(ids, days)
+          return shifted.length === 0 ? fail(404, 'not-found') : ok()
+        }
+        case 'skip': {
+          // Discard one recurring round, undone, to the trash; the store
+          // spawns the successor first when this was the newest round, so the
+          // series stays alive.
+          const result = store.skip(body.id)
+          return result === undefined ? fail(404, 'not-found') : ok()
+        }
+        case 'edit': {
+          const patch = {}
+          if (typeof body.text === 'string') patch.text = body.text
+          if ('due' in body) patch.due = body.due === null ? null : timeOf(body.due)
+          if ('start' in body) patch.start = body.start === null ? null : timeOf(body.start)
+          if ('notes' in body) patch.notes = body.notes === null || body.notes === '' ? null : String(body.notes)
+          if ('planId' in body) patch.planId = body.planId === null || body.planId === '' ? null : String(body.planId)
+          if ('priority' in body) patch.priority = body.priority === null || body.priority === '' ? null : body.priority
+          if ('tags' in body) patch.tags = Array.isArray(body.tags) && body.tags.length === 0 ? null : body.tags
+          if ('pinned' in body) patch.pinned = body.pinned === true ? true : body.pinned === false ? false : null
+          if ('order' in body) patch.order = body.order === null ? null : body.order
+          if ('repeat' in body) patch.repeat = body.repeat === null || body.repeat === '' ? null : body.repeat
+          const todo = store.updateTodo(body.id, patch)
+          return todo === undefined ? fail(404, 'not-found') : ok()
+        }
+        case 'editPlan': {
+          const patch = {}
+          if (typeof body.title === 'string') patch.title = body.title
+          if ('deadline' in body) patch.deadline = body.deadline === null ? null : timeOf(body.deadline)
+          const plan = store.updatePlan(body.id, patch)
+          return plan === undefined ? fail(404, 'not-found') : ok()
+        }
+        case 'restore': {
+          const entry = store.restore(body.id)
+          return entry === undefined ? fail(404, 'not-found') : ok()
+        }
+        case 'emptyTrash':
+          store.emptyTrash()
+          return ok()
+        case 'remove':
+          return store.remove(body.id) !== undefined ? ok() : fail(404, 'not-found')
+        case 'clearCompleted':
+          store.clearCompleted()
+          return ok()
+        case 'replaceAll':
+          store.replaceAll(body.items)
+          return ok()
+        case 'addPlan':
+          store.addPlan(typeof body.title === 'string' ? body.title : '', timeOf(body.deadline))
+          return ok()
+        case 'togglePlan': {
+          const current = store.listPlans().find((plan) => plan.id === body.id)
+          if (current === undefined) return fail(404, 'not-found')
+          store.setPlanDone(body.id, !current.done)
+          return ok()
+        }
+        case 'planDeadline': {
+          const plan = store.setPlanDeadline(body.id, timeOf(body.deadline))
+          return plan === undefined ? fail(404, 'not-found') : ok()
+        }
+        case 'removePlan':
+          return store.removePlan(body.id) === -1 ? fail(404, 'not-found') : ok()
+        default:
+          return fail(400, 'bad-request')
+      }
+    } catch (_error) {
+      return fail(400, 'invalid-input')
+    }
+  }
+}
+
+/**
+ * The panel's change feed: one `text/event-stream` response that pushes the
+ * store revision after every mutation, with a periodic keepalive comment.
+ */
+export function eventsRoute(store) {
+  return async (request) => {
+    if (request.method !== 'GET') return new Response('method not allowed', { status: 405 })
+    const encoder = new TextEncoder()
+    let unsubscribe = null
+    let keepalive = null
+    let controllerRef = null
+    let closed = false
+    const send = (text) => {
+      if (closed || controllerRef === null) return
+      try {
+        controllerRef.enqueue(encoder.encode(text))
+      } catch (_error) {
+        cleanup()
+      }
+    }
+    const onAbort = () => cleanup()
+    const cleanup = () => {
+      if (closed) return
+      closed = true
+      if (unsubscribe !== null) { unsubscribe(); unsubscribe = null }
+      if (keepalive !== null) { clearInterval(keepalive); keepalive = null }
+      if (request.signal !== undefined) request.signal.removeEventListener('abort', onAbort)
+      if (controllerRef !== null) {
+        try { controllerRef.close() } catch (_error) { /* the consumer already went away */ }
+      }
+    }
+    const stream = new ReadableStream({
+      start(controller) {
+        controllerRef = controller
+        send('retry: 3000\n\n')
+        send('data: ' + JSON.stringify({ rev: store.rev }) + '\n\n')
+        unsubscribe = store.subscribe(() => {
+          send('data: ' + JSON.stringify({ rev: store.rev }) + '\n\n')
+        })
+        keepalive = setInterval(() => { send(': keepalive\n\n') }, 25000)
+        // The keepalive must never hold a Host or test process open on its own.
+        if (typeof keepalive.unref === 'function') keepalive.unref()
+        if (request.signal !== undefined) {
+          if (request.signal.aborted) { cleanup(); return }
+          request.signal.addEventListener('abort', onAbort)
+        }
+      },
+      cancel() { cleanup() },
+    })
+    return new Response(stream, {
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-store, no-transform',
+      },
+    })
+  }
+}

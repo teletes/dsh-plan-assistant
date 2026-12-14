@@ -1,0 +1,3 @@
+- insert:
+    - id: plan-assistant
+      name: '@local/plan-assistant'

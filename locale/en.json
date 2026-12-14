@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Plan assistant",
+    "description": "Adds a Plan panel with a left-sidebar entry. The data has two levels: plans are multi-day goals with an optional deadline; todos are day-scoped tasks with optional start/due time blocks, notes, and an optional owning plan. The panel offers three tabs — Today (a day agenda with date navigation, one-click postpone for overdue, in-progress and next-up highlights), Plans (cards with progress and deadlines; expand to add dated steps, detach them, or edit the title), and All (inline text/notes editing, filters, a recoverable recently-deleted section, and ICS/JSON export). The agent shares the same data through the plan tool: bulk add/edit/remove, paginated and filtered views, moving todos between plans, postponing to tomorrow, and due-time reminders delivered into the conversation. Stored by the DSH host on this machine; agent changes reach an open panel instantly over a push stream. Open it from the Plan row in the left sidebar.",
+    "detail": "docs/DETAIL.md"
+  }
+}
