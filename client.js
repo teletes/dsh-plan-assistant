@@ -2058,6 +2058,7 @@ window.__ModuleLoader__.load({
     /** Panel styles, following the host pages' spacing and token usage. */
     const CSS = `
 .dsh-plan-page {
+  position: relative;
   display: flex;
   width: 100%;
   height: 100%;
