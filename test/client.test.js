@@ -496,6 +496,29 @@ test('the 4.5 layout, quadrant-board, and inbox keys exist in both dictionaries'
   }
 })
 
+test('the smart input reads 内容： as the content prefix', () => {
+  const { parseSmartInput } = loadHelpers()
+  const parsed = parseSmartInput('复盘 内容：重点看并发标记的正确性', [], Date.now())
+  assert.equal(parsed.text, '复盘')
+  assert.equal(parsed.notes, '重点看并发标记的正确性')
+  // 备注： keeps working as the same prefix.
+  const legacy = parseSmartInput('复盘 备注：旧写法', [], Date.now())
+  assert.equal(legacy.notes, '旧写法')
+})
+
+test('the title/content split and hover tooltip are wired', () => {
+  assert.match(source, /MAX_TITLE = 20/)
+  assert.match(source, /maxLength: MAX_TITLE/)
+  assert.match(source, /titleOver/)
+  assert.match(source, /dsh-plan-tip/)
+  assert.match(source, /showTip/)
+  assert.match(source, /hoverTip/)
+  assert.match(source, /pointer-events: none/)
+  // The row text renders as a single-line headline now.
+  assert.match(source, /text-overflow: ellipsis;\s*\n\s*white-space: nowrap/)
+  assert.doesNotMatch(source, /white-space: pre-wrap;\s*\n\s*color: var\(--dsw-alias-label-primary\);\s*\n\s*font: inherit;\s*\n\s*cursor: pointer;/)
+})
+
 test('the Today layout toggle and quadrant board are wired', () => {
   assert.match(source, /todayLayout/)
   assert.match(source, /switchLayout/)
@@ -509,4 +532,50 @@ test('the Today layout toggle and quadrant board are wired', () => {
   assert.match(source, /quadDropOn/)
   assert.match(source, /renderQuadRow/)
   assert.match(source, /quadBuckets/)
+})
+
+test('the quadrant palette is warm-ladder with a green q4 and gray unsorted', () => {
+  // The four quadrant colors live as panel variables, light-dark aware.
+  assert.match(source, /--plan-q1: light-dark\(#d5484f, #ff8585\)/)
+  assert.match(source, /--plan-q2: light-dark\(#9a6700, #e3b341\)/)
+  assert.match(source, /--plan-q3: light-dark\(#4176e6, #7aaaff\)/)
+  assert.match(source, /--plan-q4: light-dark\(#1a7f37, #3fb950\)/)
+  // Every surface reads the variables — no stray token colors on quadrants.
+  assert.match(source, /\.dsh-plan-prio-q1 \{ color: var\(--plan-q1\); \}/)
+  assert.match(source, /\.dsh-plan-quad-q1 \{ --quad-c: var\(--plan-q1\); \}/)
+  assert.match(source, /\.dsh-plan-cal-chip-q4 \.dsh-plan-cal-dot \{ background: var\(--plan-q4\); \}/)
+  // The unsorted inbox carries the gray identity dot.
+  assert.match(source, /dsh-plan-inbox-dot/)
+  assert.doesNotMatch(source, /\.dsh-plan-prio-q2 \{ color: var\(--dsw-alias-brand-primary\); \}/)
+  assert.doesNotMatch(source, /\.dsh-plan-prio-q4 \{ color: var\(--dsw-alias-label-tertiary/)
+})
+
+test('the plan-deletion confirmation offers all / plan only / cancel', () => {
+  const { dict } = captureLocale()
+  const keys = ['plan.remove.title', 'plan.remove.body', 'plan.remove.body.empty', 'plan.remove.all',
+    'plan.remove.keep', 'plan.remove.cancel', 'plan.remove.trash.hint']
+  for (const key of keys) {
+    assert.equal(typeof dict.en[key], 'string', 'en has ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'zh has ' + key)
+  }
+  assert.match(dict.zh['plan.remove.keep'], /仅删除计划/)
+  assert.match(dict.zh['plan.remove.all'], /删除全部/)
+  // The remove control asks first; the dialog runs the chosen mode with cascade.
+  assert.match(source, /const removePlan = \(id\) => \{\s*hideTip\(\);\s*setPlanRemoveAsk\(\{ id \}\);/)
+  assert.doesNotMatch(source, /const removePlan = \(id\) => \{\s*void runPlan/)
+  assert.match(source, /role: 'alertdialog'/)
+  assert.match(source, /className: 'dsh-plan-confirm'/)
+  assert.match(source, /'data-testid': 'plan-remove-all'/)
+  assert.match(source, /'data-testid': 'plan-remove-keep'/)
+  assert.match(source, /'data-testid': 'plan-remove-cancel'/)
+  assert.match(source, /apiPost\(\{ action: 'removePlan', id: ask\.id, cascade \}\)/)
+  // "Delete all" only appears when the plan holds todos; cancel holds focus.
+  assert.match(source, /stepCount > 0 \? h\('button', \{\s*type: 'button',\s*className: 'dsh-plan-confirm-btn dsh-plan-confirm-danger'/)
+  assert.match(source, /className: 'dsh-plan-confirm-btn',\s*autoFocus: true/)
+  // The dialog swallows shortcuts and closes on Escape.
+  assert.match(source, /if \(planRemoveAsk !== null\) \{ setPlanRemoveAsk\(null\); return; \}/)
+  assert.match(source, /prioPick !== null \|\| planRemoveAsk !== null\) return;/)
+  // The undo bar restores a plan before its cascaded steps, one request at a time.
+  assert.match(source, /ids: \[plan\.id, \.\.\.stepIds\], title/)
+  assert.match(source, /chain\.then\(\(\) => restoreItem\(one\)\)/)
 })

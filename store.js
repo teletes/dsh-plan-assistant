@@ -522,9 +522,14 @@ export function createStore(dataFile, legacyFile) {
     if (plan.done !== allDone) plan.done = allDone
   }
 
-  /** Park one deleted record in the trash, pruning by age and count. */
-  function pushTrash(kind, record) {
-    trash.push({ kind, record, deletedAt: Date.now() })
+  /**
+   * Park one deleted record in the trash, pruning by age and count. Records
+   * parked together (a plan and its cascaded steps) share one timestamp so
+   * the newest-first listing keeps them in insertion order.
+   */
+  function pushTrash(kind, record, at) {
+    const stamp = typeof at === 'number' ? at : Date.now()
+    trash.push({ kind, record, deletedAt: stamp })
     trash = pruneTrash(trash, Date.now())
   }
 
@@ -933,27 +938,37 @@ export function createStore(dataFile, legacyFile) {
   }
 
   /**
-   * Soft-delete one plan into the trash; its todos survive as standalone
-   * items. Returns how many todos were detached, or -1 when the plan was
-   * unknown. Restoring the plan does not re-attach detached steps.
+   * Soft-delete one plan into the trash. By default its todos survive as
+   * standalone items; with cascade the todos go to the trash too, still
+   * naming the plan, so restoring the plan first and the todos after
+   * re-attaches them (the panel's undo bar does exactly that). Returns how
+   * many todos the plan held, or -1 when the plan was unknown. Restoring a
+   * plan never re-attaches detached steps.
    */
-  function removePlan(id) {
+  function removePlan(id, cascade) {
     ensureRollover(Date.now())
     const plan = findPlan(id)
     if (plan === undefined) return -1
+    const steps = todos.filter((todo) => todo.planId === id)
     plans = plans.filter((item) => item.id !== id)
-    let detached = 0
-    todos = todos.map((todo) => {
-      if (todo.planId !== id) return todo
-      detached += 1
-      const next = { ...todo }
-      delete next.planId
-      return next
-    })
+    if (cascade === true) {
+      todos = todos.filter((todo) => todo.planId !== id)
+    } else {
+      todos = todos.map((todo) => {
+        if (todo.planId !== id) return todo
+        const next = { ...todo }
+        delete next.planId
+        return next
+      })
+    }
     rev += 1
-    pushTrash('plan', plan)
+    // The plan parks first so it lists above its steps; restoring top-down
+    // then finds the owner and keeps the steps attached.
+    const stamp = Date.now()
+    pushTrash('plan', plan, stamp)
+    if (cascade === true) for (const step of steps) pushTrash('todo', step, stamp)
     persist()
-    return detached
+    return steps.length
   }
 
   /**

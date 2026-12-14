@@ -156,7 +156,8 @@ export function itemsRoute(store) {
           return plan === undefined ? fail(404, 'not-found') : ok()
         }
         case 'removePlan':
-          return store.removePlan(body.id) === -1 ? fail(404, 'not-found') : ok()
+          // cascade: true also trashes the plan's steps (they keep their planId).
+          return store.removePlan(body.id, body.cascade === true) === -1 ? fail(404, 'not-found') : ok()
         default:
           return fail(400, 'bad-request')
       }

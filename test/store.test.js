@@ -185,6 +185,38 @@ test('removePlan detaches steps and the plan stays recoverable', () => {
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
 
+test('removePlan with cascade trashes the steps and a plan-first restore re-attaches them', () => {
+  const ctx = fresh()
+  const plan = ctx.store.addPlan('冲刺')
+  const first = ctx.store.addTodo('第一步', undefined, plan.id)
+  const second = ctx.store.addTodo('第二步', undefined, plan.id)
+  const other = ctx.store.addTodo('无关', undefined)
+  assert.equal(ctx.store.removePlan(plan.id, true), 2)
+  assert.equal(ctx.store.listPlans().length, 0)
+  assert.deepEqual(ctx.store.listTodos().map((todo) => todo.id), [other.id])
+  // The plan lists above its steps so a top-down restore finds the owner.
+  const trash = ctx.store.listTrash()
+  assert.equal(trash.length, 3)
+  assert.equal(trash[0].kind, 'plan')
+  assert.deepEqual(trash.slice(1).map((entry) => entry.record.id).sort(), [first.id, second.id].sort())
+  assert.equal(trash[1].record.planId, plan.id)
+  assert.equal(ctx.store.restore(plan.id).kind, 'plan')
+  ctx.store.restore(first.id)
+  ctx.store.restore(second.id)
+  assert.equal(ctx.store.listTodos().find((todo) => todo.id === first.id).planId, plan.id)
+  assert.equal(ctx.store.listTodos().find((todo) => todo.id === second.id).planId, plan.id)
+  assert.equal(ctx.store.listPlans()[0].done, false)
+  // Restoring a step before its plan detaches it, as for any orphan.
+  const again = ctx.store.addPlan('再来')
+  const step = ctx.store.addTodo('孤步', undefined, again.id)
+  ctx.store.removePlan(again.id, true)
+  ctx.store.restore(step.id)
+  assert.equal(ctx.store.listTodos().find((todo) => todo.id === step.id).planId, undefined)
+  // A non-cascade call ignores the flag's absence and an unknown plan still reports -1.
+  assert.equal(ctx.store.removePlan('missing', true), -1)
+  fs.rmSync(ctx.dir, { recursive: true, force: true })
+})
+
 test('restore detaches a todo whose plan no longer exists', () => {
   const ctx = fresh()
   const plan = ctx.store.addPlan('消失')

@@ -53,6 +53,8 @@ window.__ModuleLoader__.load({
     const MAX_TEXT = 500;
     /** Longest notes body kept on one todo, matching the Host cap. */
     const MAX_NOTES = 2000;
+    /** Longest todo title the panel accepts — the row's one-line headline. */
+    const MAX_TITLE = 20;
 
     const en = {
       'panel': 'Plan',
@@ -66,9 +68,9 @@ window.__ModuleLoader__.load({
       'composer.todo': 'Todo',
       'composer.plan': 'Plan',
       'smart.label': 'Smart input (optional)',
-      'smart.placeholder': 'One line fills the fields below — "tomorrow 21:00-21:30 review, daily, until 12-26, 备注: focus on GC"',
+      'smart.placeholder': 'One line fills the fields below — "tomorrow 21:00-21:30 review, daily, until 12-26, note: focus on GC"',
       'smart.plan.placeholder': 'Optional — "two-week sprint, deadline 12-26" fills the fields below',
-      'add.label': 'New todo text',
+      'add.label': 'New todo title',
       'add.time': 'Due time (optional)',
       'add.start': 'Start time (optional)',
       'field.date': 'Date',
@@ -109,6 +111,13 @@ window.__ModuleLoader__.load({
       'deadline.add': 'Add a deadline',
       'plan.view': 'View plan: {title}',
       'plan.remove': 'Delete plan: {title}',
+      'plan.remove.title': 'Delete this plan?',
+      'plan.remove.body': '"{title}" has {count} todo(s). Delete them with the plan, or keep them as standalone todos?',
+      'plan.remove.body.empty': '"{title}" has no todos.',
+      'plan.remove.all': 'Delete all ({count})',
+      'plan.remove.keep': 'Delete plan only',
+      'plan.remove.cancel': 'Cancel',
+      'plan.remove.trash.hint': 'Deleted items go to the trash, where you can restore them.',
       'plan.complete': 'Complete plan (all steps)',
       'plan.steps.empty': 'No steps yet — add the first one below.',
       'plan.step.placeholder': 'Add a step…',
@@ -119,9 +128,9 @@ window.__ModuleLoader__.load({
       'plan.new.hint': 'Create a plan with the + button above.',
       'plans.unavailable': 'Plans need the host connection; this browser is on its local copy.',
       'edit': 'Edit todo',
-      'edit.text.label': 'Todo text',
-      'edit.notes.label': 'Notes',
-      'edit.notes.placeholder': 'Notes (optional)…',
+      'edit.text.label': 'Title',
+      'edit.notes.label': 'Content',
+      'edit.notes.placeholder': 'Content (optional)…',
       'status.now': 'In progress',
       'status.next': 'Next',
       'start.label': 'Start time',
@@ -270,9 +279,9 @@ window.__ModuleLoader__.load({
       'composer.todo': '待办',
       'composer.plan': '计划',
       'smart.label': '自然输入（可选）',
-      'smart.placeholder': '一句话填充下方字段——"明天21:00-21:30复盘，每天，直到12月26号，备注：重点看GC"',
+      'smart.placeholder': '一句话填充下方字段——"明天21:00-21:30复盘，每天，直到12月26号，内容：重点看GC"',
       'smart.plan.placeholder': '可选——"14天冲刺，截止12月26号"自动填充下方字段',
-      'add.label': '新待办内容',
+      'add.label': '新待办标题',
       'add.time': '结束时间（可选）',
       'add.start': '开始时间（可选）',
       'field.date': '日期',
@@ -313,6 +322,13 @@ window.__ModuleLoader__.load({
       'deadline.add': '添加截止时间',
       'plan.view': '查看计划：{title}',
       'plan.remove': '删除计划：{title}',
+      'plan.remove.title': '删除这个计划？',
+      'plan.remove.body': '"{title}" 下有 {count} 项待办。要连同待办一起删除，还是只删计划、保留待办？',
+      'plan.remove.body.empty': '"{title}" 下没有待办。',
+      'plan.remove.all': '删除全部（{count} 项）',
+      'plan.remove.keep': '仅删除计划',
+      'plan.remove.cancel': '取消',
+      'plan.remove.trash.hint': '删除的内容进入回收站，可随时恢复。',
       'plan.complete': '完成计划（全部步骤）',
       'plan.steps.empty': '还没有步骤，在下方添加第一步。',
       'plan.step.placeholder': '添加一个步骤…',
@@ -323,9 +339,9 @@ window.__ModuleLoader__.load({
       'plan.new.hint': '用上方 + 按钮新建计划。',
       'plans.unavailable': '计划需要宿主连接；当前浏览器使用本地副本，暂不可用。',
       'edit': '编辑待办',
-      'edit.text.label': '待办内容',
-      'edit.notes.label': '备注',
-      'edit.notes.placeholder': '备注（可选）…',
+      'edit.text.label': '标题',
+      'edit.notes.label': '内容',
+      'edit.notes.placeholder': '内容（可选）…',
       'status.now': '进行中',
       'status.next': '下一项',
       'start.label': '开始时间',
@@ -730,9 +746,9 @@ window.__ModuleLoader__.load({
       const today = new Date(todayStart);
       let rest = raw;
 
-      // Notes first: 备注：/note: takes everything after it, verbatim, so
-      // schedule words inside the notes never get consumed as tokens.
-      const notesMatch = rest.match(/(?:备注|note)\s*[:：]\s*/);
+      // Notes (content) first: 备注：/内容：/note: takes everything after it,
+      // verbatim, so schedule words inside the content never get consumed.
+      const notesMatch = rest.match(/(?:备注|内容|note)\s*[:：]\s*/);
       if (notesMatch !== null) {
         out.notes = rest.slice(notesMatch.index + notesMatch[0].length).trim();
         rest = rest.slice(0, notesMatch.index);
@@ -1451,8 +1467,18 @@ window.__ModuleLoader__.load({
           return;
         }
         const next = parseSmartInput(value, plansList, todayStart);
-        if (!titleTouched.current || title.trim() === '') setTitle(next.text);
-        if ((!notesTouched.current || notes.trim() === '') && next.notes !== null) setNotes(next.notes);
+        // A long parsed line splits: the first MAX_TITLE characters become
+        // the title, the overflow prepends to the content field.
+        const titleOver = next.text.length > MAX_TITLE ? next.text.slice(MAX_TITLE).trim() : null;
+        if (!titleTouched.current || title.trim() === '') {
+          setTitle(titleOver !== null ? next.text.slice(0, MAX_TITLE) : next.text);
+        }
+        if (!notesTouched.current || notes.trim() === '') {
+          const parts = [];
+          if (titleOver !== null) parts.push(titleOver);
+          if (next.notes !== null) parts.push(next.notes);
+          if (parts.length > 0) setNotes(parts.join('\n'));
+        }
         if (next.date !== null) setDate(next.date);
         if (next.start !== null) setStart(next.start);
         if (next.end !== null) setEnd(next.end);
@@ -1550,7 +1576,7 @@ window.__ModuleLoader__.load({
             className: 'dsh-plan-input',
             type: 'text',
             value: title,
-            maxLength: MAX_TEXT,
+            maxLength: MAX_TITLE,
             placeholder: t('add.label'),
             'aria-label': t('edit.text.label'),
             'data-testid': 'plan-title-input',
@@ -1887,6 +1913,18 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-base);
   font-size: 14px;
   line-height: 1.6;
+  /* The Eisenhower quadrant palette — warmth encodes importance (red/yellow
+     for the important row, blue/green below it); gray stays reserved for the
+     unsorted inbox. light-dark() follows the host's color-scheme; the plain
+     fallbacks keep older engines on the light values. */
+  --plan-q1: #d5484f;
+  --plan-q1: light-dark(#d5484f, #ff8585);
+  --plan-q2: #9a6700;
+  --plan-q2: light-dark(#9a6700, #e3b341);
+  --plan-q3: #4176e6;
+  --plan-q3: light-dark(#4176e6, #7aaaff);
+  --plan-q4: #1a7f37;
+  --plan-q4: light-dark(#1a7f37, #3fb950);
 }
 .dsh-plan-page *, .dsh-plan-page *::before, .dsh-plan-page *::after { box-sizing: border-box; }
 .dsh-plan-scroll {
@@ -2195,12 +2233,14 @@ window.__ModuleLoader__.load({
 .dsh-plan-text {
   flex: none;
   min-width: 0;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
   text-align: left;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--dsw-alias-label-primary);
   font: inherit;
   cursor: pointer;
@@ -2215,7 +2255,7 @@ window.__ModuleLoader__.load({
 .dsh-plan-notes {
   min-width: 0;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
   overflow: hidden;
   color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
@@ -3334,10 +3374,10 @@ window.__ModuleLoader__.load({
 @media (hover: none) {
   .dsh-plan-prio { opacity: 1; }
 }
-.dsh-plan-prio-q1 { color: var(--dsw-alias-state-error-primary); }
-.dsh-plan-prio-q2 { color: var(--dsw-alias-brand-primary); }
-.dsh-plan-prio-q3 { color: var(--dsw-alias-label-secondary); }
-.dsh-plan-prio-q4 { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.dsh-plan-prio-q1 { color: var(--plan-q1); }
+.dsh-plan-prio-q2 { color: var(--plan-q2); }
+.dsh-plan-prio-q3 { color: var(--plan-q3); }
+.dsh-plan-prio-q4 { color: var(--plan-q4); }
 @media (hover: hover) {
   .dsh-plan-prio:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
 }
@@ -3398,27 +3438,27 @@ window.__ModuleLoader__.load({
   outline-offset: 1px;
 }
 .dsh-plan-prio-cell-q1.on {
-  border-color: var(--dsw-alias-state-error-primary);
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
-  color: var(--dsw-alias-state-error-primary);
+  border-color: var(--plan-q1);
+  background: color-mix(in srgb, var(--plan-q1) 10%, transparent);
+  color: var(--plan-q1);
   font-weight: 500;
 }
 .dsh-plan-prio-cell-q2.on {
-  border-color: var(--dsw-alias-brand-primary);
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
-  color: var(--dsw-alias-brand-primary);
+  border-color: var(--plan-q2);
+  background: color-mix(in srgb, var(--plan-q2) 10%, transparent);
+  color: var(--plan-q2);
   font-weight: 500;
 }
 .dsh-plan-prio-cell-q3.on {
-  border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 35%, transparent);
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
-  color: var(--dsw-alias-label-primary);
+  border-color: var(--plan-q3);
+  background: color-mix(in srgb, var(--plan-q3) 10%, transparent);
+  color: var(--plan-q3);
   font-weight: 500;
 }
 .dsh-plan-prio-cell-q4.on {
-  border-color: var(--dsw-alias-border-l2);
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
-  color: var(--dsw-alias-label-secondary);
+  border-color: var(--plan-q4);
+  background: color-mix(in srgb, var(--plan-q4) 10%, transparent);
+  color: var(--plan-q4);
   font-weight: 500;
 }
 .dsh-plan-prio-clear {
@@ -3441,6 +3481,113 @@ window.__ModuleLoader__.load({
     background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
     color: var(--dsw-alias-label-primary);
   }
+}
+/* The plan-deletion confirmation: a dimmed backdrop with a centered card
+   offering "delete all", "plan only", and "cancel". */
+.dsh-plan-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent);
+}
+.dsh-plan-confirm {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 61;
+  width: min(380px, calc(100vw - 32px));
+  padding: 18px 18px 14px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--dsw-alias-label-primary) 28%, transparent);
+  transform: translate(-50%, -50%);
+}
+.dsh-plan-confirm-title {
+  margin-bottom: 6px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.dsh-plan-confirm-body {
+  margin: 0 0 14px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+.dsh-plan-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.dsh-plan-confirm-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-confirm-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  }
+}
+.dsh-plan-confirm-btn:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-confirm-danger {
+  /* A touch deeper than the error token so white label text clears AA. */
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 92%, black);
+  background: var(--dsw-alias-state-error-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 92%, black);
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+}
+@media (hover: hover) {
+  .dsh-plan-confirm-danger:hover { opacity: 0.88; }
+}
+.dsh-plan-confirm-hint {
+  margin: 10px 0 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+.dsh-plan-tip {
+  position: fixed;
+  z-index: 47;
+  max-width: 340px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
+  pointer-events: none;
+}
+.dsh-plan-tip-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.dsh-plan-tip-content {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .dsh-plan-kbd-focus {
   outline: 2px solid var(--dsw-alias-brand-primary);
@@ -3824,11 +3971,12 @@ window.__ModuleLoader__.load({
   }
 }
 .dsh-plan-cal-chip-q1 {
-  color: var(--dsw-alias-state-error-primary);
+  color: var(--plan-q1);
 }
-.dsh-plan-cal-chip-q1 .dsh-plan-cal-dot { background: var(--dsw-alias-state-error-primary); }
-.dsh-plan-cal-chip-q2 .dsh-plan-cal-dot { background: var(--dsw-alias-brand-primary); }
-.dsh-plan-cal-chip-q3 .dsh-plan-cal-dot { background: var(--dsw-alias-label-secondary); }
+.dsh-plan-cal-chip-q1 .dsh-plan-cal-dot { background: var(--plan-q1); }
+.dsh-plan-cal-chip-q2 .dsh-plan-cal-dot { background: var(--plan-q2); }
+.dsh-plan-cal-chip-q3 .dsh-plan-cal-dot { background: var(--plan-q3); }
+.dsh-plan-cal-chip-q4 .dsh-plan-cal-dot { background: var(--plan-q4); }
 .dsh-plan-cal-dot {
   flex: none;
   width: 5px;
@@ -3970,9 +4118,16 @@ window.__ModuleLoader__.load({
 }
 .dsh-plan-inbox-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   padding: 0 2px 6px;
+}
+.dsh-plan-inbox-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--dsw-alias-label-secondary);
 }
 .dsh-plan-inbox-name { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .dsh-plan-inbox-hint { color: var(--dsw-alias-label-secondary); font-size: 12px; }
@@ -4023,8 +4178,8 @@ window.__ModuleLoader__.load({
   transition: border-color 0.12s, background 0.12s;
 }
 .dsh-plan-quad-over {
-  border-color: var(--dsw-alias-brand-primary);
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, transparent);
+  border-color: var(--quad-c, var(--dsw-alias-brand-primary));
+  background: color-mix(in srgb, var(--quad-c, var(--dsw-alias-brand-primary)) 6%, transparent);
 }
 .dsh-plan-quad-head {
   display: flex;
@@ -4075,19 +4230,13 @@ window.__ModuleLoader__.load({
   font-size: 12px;
   text-align: center;
 }
-.dsh-plan-quad-q1 { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); }
-.dsh-plan-quad-q1 .dsh-plan-quad-dot { background: var(--dsw-alias-state-error-primary); }
-.dsh-plan-quad-q1 .dsh-plan-quad-name { color: var(--dsw-alias-state-error-primary); }
-.dsh-plan-quad-q1.dsh-plan-quad-over {
-  border-color: var(--dsw-alias-state-error-primary);
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 6%, transparent);
-}
-.dsh-plan-quad-q2 { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 32%, transparent); }
-.dsh-plan-quad-q2 .dsh-plan-quad-dot { background: var(--dsw-alias-brand-primary); }
-.dsh-plan-quad-q2 .dsh-plan-quad-name { color: var(--dsw-alias-brand-primary); }
-.dsh-plan-quad-q3 .dsh-plan-quad-dot { background: var(--dsw-alias-label-secondary); }
-.dsh-plan-quad-q4 .dsh-plan-quad-dot { background: color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent); }
-.dsh-plan-quad-q4 .dsh-plan-quad-name { color: var(--dsw-alias-label-secondary); }
+.dsh-plan-quad-q1 { --quad-c: var(--plan-q1); }
+.dsh-plan-quad-q2 { --quad-c: var(--plan-q2); }
+.dsh-plan-quad-q3 { --quad-c: var(--plan-q3); }
+.dsh-plan-quad-q4 { --quad-c: var(--plan-q4); }
+.dsh-plan-quad { border-color: color-mix(in srgb, var(--quad-c) 30%, transparent); }
+.dsh-plan-quad .dsh-plan-quad-dot { background: var(--quad-c); }
+.dsh-plan-quad .dsh-plan-quad-name { color: var(--quad-c); }
 .dsh-plan-empty {
   padding: 32px 8px;
   color: var(--dsw-alias-label-secondary);
@@ -4143,6 +4292,8 @@ window.__ModuleLoader__.load({
       const [textEdit, setTextEdit] = React.useState(null);
       // The plan whose title is being edited inline: { id, value }.
       const [planTitleEdit, setPlanTitleEdit] = React.useState(null);
+      // The plan whose deletion is being confirmed: { id }, or null.
+      const [planRemoveAsk, setPlanRemoveAsk] = React.useState(null);
       // The most recent deletion offered for one-click undo: { id, title, skipped? }.
       const [undoState, setUndoState] = React.useState(null);
       // The Today tab folds its done items behind one toggle; false = folded.
@@ -4188,6 +4339,9 @@ window.__ModuleLoader__.load({
       // The quadrant board's drag: the dragged todo id and the hovered target.
       const quadDragRef = React.useRef(null);
       const [quadDragOver, setQuadDragOver] = React.useState(null);
+      // The hover tooltip: one row's title plus its full content.
+      const [hoverTip, setHoverTip] = React.useState(null);
+      const hoverTipTimer = React.useRef(null);
       const revRef = React.useRef(0);
       const migratedRef = React.useRef(false);
 
@@ -4332,6 +4486,13 @@ window.__ModuleLoader__.load({
         const timer = window.setTimeout(() => { setUndoState(null); }, 8000);
         return () => { window.clearTimeout(timer); };
       }, [undoState]);
+
+      // A plan deleted elsewhere (the agent, another browser) closes its
+      // pending confirmation instead of asking about a missing record.
+      React.useEffect(() => {
+        if (planRemoveAsk === null) return;
+        if (!plans.some((plan) => plan.id === planRemoveAsk.id)) setPlanRemoveAsk(null);
+      }, [plans, planRemoveAsk]);
 
       const remaining = todos.reduce((count, todo) => count + (todo.done ? 0 : 1), 0);
       const overdue = todos.reduce((count, todo) => (
@@ -4896,9 +5057,7 @@ window.__ModuleLoader__.load({
         );
       };
       /** Bring one trashed record back (the trash only exists in api mode). */
-      const restoreItem = (id) => {
-        void runPlan(() => apiPost({ action: 'restore', id }));
-      };
+      const restoreItem = (id) => runPlan(() => apiPost({ action: 'restore', id }));
       /** Permanently discard every trashed record, after one confirm. */
       const emptyTrashAction = () => {
         if (trash.length === 0) return;
@@ -5050,8 +5209,30 @@ window.__ModuleLoader__.load({
       const togglePlan = (id) => {
         void runPlan(() => apiPost({ action: 'togglePlan', id }));
       };
+      /** Ask before deleting a plan: the dialog offers all / plan only / cancel. */
       const removePlan = (id) => {
-        void runPlan(() => apiPost({ action: 'removePlan', id }));
+        hideTip();
+        setPlanRemoveAsk({ id });
+      };
+      /**
+       * Run the confirmed deletion. cascade trashes the plan's steps too
+       * (they keep their planId); the undo bar restores the plan first and
+       * the steps after, which re-attaches them.
+       */
+      const confirmPlanRemove = (cascade) => {
+        const ask = planRemoveAsk;
+        if (ask === null) return;
+        setPlanRemoveAsk(null);
+        const plan = plans.find((item) => item.id === ask.id);
+        const stepIds = todos.filter((todo) => todo.planId === ask.id).map((todo) => todo.id);
+        void (async () => {
+          if (!await runPlan(() => apiPost({ action: 'removePlan', id: ask.id, cascade }))) return;
+          if (mode !== 'api' || plan === undefined) return;
+          const title = plan.title.length > 40 ? plan.title.slice(0, 40) + '…' : plan.title;
+          setUndoState(cascade && stepIds.length > 0
+            ? { ids: [plan.id, ...stepIds], title }
+            : { id: plan.id, title });
+        })();
       };
 
       /** Open the inline time editor for one todo row (times + repeat rule). */
@@ -5179,6 +5360,7 @@ window.__ModuleLoader__.load({
         if (tag === 'BUTTON' && (event.key === ' ' || event.key === 'Enter')) return;
         const key = event.key;
         if (key === 'Escape') {
+          if (planRemoveAsk !== null) { setPlanRemoveAsk(null); return; }
           if (selection.size > 0) { setSelection(new Set()); return; }
           if (kbdHelpOpen) { setKbdHelpOpen(false); return; }
           if (importOpen) { setImportOpen(false); return; }
@@ -5187,7 +5369,8 @@ window.__ModuleLoader__.load({
           if (composerOpen) { setComposerOpen(false); }
           return;
         }
-        if (composerOpen || kbdHelpOpen || importOpen || prioPick !== null) return;
+        // An open dialog or popover keeps every other shortcut.
+        if (composerOpen || kbdHelpOpen || importOpen || prioPick !== null || planRemoveAsk !== null) return;
         if (key === '?') { event.preventDefault(); setKbdHelpOpen(true); return; }
         if (key === 'n' || key === 'N') { event.preventDefault(); setComposerOpen(true); return; }
         if (key === '/') {
@@ -5374,9 +5557,48 @@ window.__ModuleLoader__.load({
       /** The notes display line under a row's text, when not editing. */
       const renderNotesLine = (item) => (
         (textEdit === null || textEdit.id !== item.id) && item.notes !== undefined
-          ? h('span', { className: 'dsh-plan-notes', title: item.notes }, renderNotesInline(item.notes))
+          ? h('span', {
+            className: 'dsh-plan-notes',
+            onMouseEnter: (event) => { showTip(item, event.currentTarget); },
+            onMouseLeave: hideTip,
+          }, renderNotesInline(item.notes))
           : null
       );
+
+      /**
+       * Show the title + full-content tooltip for one row after a short
+       * beat, anchored under the hovered element (flipping above near the
+       * viewport bottom). Nothing pops when the row already shows all of it.
+       */
+      const showTip = (item, target) => {
+        if (hoverTipTimer.current !== null) window.clearTimeout(hoverTipTimer.current);
+        hoverTipTimer.current = window.setTimeout(() => {
+          const content = item.notes !== undefined ? item.notes : null;
+          if (content === null && item.text.length <= MAX_TITLE) return;
+          const rect = target.getBoundingClientRect();
+          const flipUp = rect.bottom + 180 > window.innerHeight;
+          setHoverTip({
+            title: item.text,
+            content,
+            left: Math.min(rect.left, Math.max(8, window.innerWidth - 352)),
+            top: flipUp ? undefined : rect.bottom + 6,
+            bottom: flipUp ? window.innerHeight - rect.top + 6 : undefined,
+          });
+        }, 220);
+      };
+
+      /** Hide the tooltip at once; a quick sweep never pops it. */
+      const hideTip = () => {
+        if (hoverTipTimer.current !== null) {
+          window.clearTimeout(hoverTipTimer.current);
+          hoverTipTimer.current = null;
+        }
+        setHoverTip((prev) => (prev === null ? prev : null));
+      };
+
+      React.useEffect(() => () => {
+        if (hoverTipTimer.current !== null) window.clearTimeout(hoverTipTimer.current);
+      }, []);
 
       /** The inline text/tags/notes editor or the plain text button, shared by every row kind. */
       const renderTextOrEditor = (item) => (
@@ -5386,7 +5608,7 @@ window.__ModuleLoader__.load({
               className: 'dsh-plan-input',
               type: 'text',
               value: textEdit.text,
-              maxLength: MAX_TEXT,
+              maxLength: MAX_TITLE,
               autoFocus: true,
               'aria-label': t('edit.text.label'),
               onChange: (event) => { setTextEdit({ ...textEdit, text: event.target.value }); },
@@ -5428,8 +5650,9 @@ window.__ModuleLoader__.load({
           : h('button', {
             type: 'button',
             className: 'dsh-plan-text',
-            title: t('edit'),
             onClick: () => { startTextEdit(item); },
+            onMouseEnter: (event) => { showTip(item, event.currentTarget); },
+            onMouseLeave: hideTip,
           }, item.text)
       );
 
@@ -6113,6 +6336,7 @@ window.__ModuleLoader__.load({
           onDrop: (event) => { event.preventDefault(); quadDropOn('unsorted'); },
         },
           h('div', { className: 'dsh-plan-inbox-head' },
+            h('span', { className: 'dsh-plan-inbox-dot', 'aria-hidden': 'true' }),
             h('span', { className: 'dsh-plan-inbox-name' }, t('quad.unsorted')),
             h('span', { className: 'dsh-plan-inbox-hint' }, t('quad.unsorted.hint')),
             h('span', { className: 'dsh-plan-inbox-count' }, t('quad.count', { count: quadBuckets.unsorted.length })),
@@ -6379,7 +6603,7 @@ window.__ModuleLoader__.load({
                   onClick: () => { calGoToDay(dayStart, isToday); },
                   ...calChipDrag(todo),
                 },
-                  todo.priority === 'q1' || todo.priority === 'q2' || todo.priority === 'q3'
+                  todo.priority !== undefined
                     ? h('span', { className: 'dsh-plan-cal-dot' }) : null,
                   todo.pinned === true ? h('span', { className: 'dsh-plan-cal-pin' }, h(PinGlyph)) : null,
                   h('span', { className: 'dsh-plan-cal-chip-text' }, todo.text.length > 10 ? todo.text.slice(0, 10) + '…' : todo.text),
@@ -6409,7 +6633,7 @@ window.__ModuleLoader__.load({
                 onClick: () => { setTab('all'); },
                 ...calChipDrag(todo),
               },
-                todo.priority === 'q1' || todo.priority === 'q2' || todo.priority === 'q3'
+                todo.priority !== undefined
                   ? h('span', { className: 'dsh-plan-cal-dot' }) : null,
                 h('span', { className: 'dsh-plan-cal-chip-text' }, todo.text.length > 14 ? todo.text.slice(0, 14) + '…' : todo.text),
               )),
@@ -6729,8 +6953,10 @@ window.__ModuleLoader__.load({
                 onClick: () => {
                   const { id, ids } = undoState;
                   setUndoState(null);
-                  if (ids !== undefined) { for (const one of ids) restoreItem(one); }
-                  else restoreItem(id);
+                  // Restore in list order, one request at a time: a plan comes
+                  // before its cascaded steps so the steps find their owner.
+                  const queue = ids !== undefined ? ids : [id];
+                  void queue.reduce((chain, one) => chain.then(() => restoreItem(one)), Promise.resolve());
                 },
               }, t('undo.restore')),
             ) : null,
@@ -6795,6 +7021,64 @@ window.__ModuleLoader__.load({
                 }, t('priority.none')),
               );
             })() : null,
+            planRemoveAsk !== null ? (() => {
+              const plan = plans.find((item) => item.id === planRemoveAsk.id);
+              if (plan === undefined) return null;
+              const stepCount = todos.filter((todo) => todo.planId === plan.id).length;
+              const shortTitle = plan.title.length > 40 ? plan.title.slice(0, 40) + '…' : plan.title;
+              const close = () => { setPlanRemoveAsk(null); };
+              return [
+                h('div', { key: 'overlay', className: 'dsh-plan-confirm-overlay', onClick: close }),
+                h('div', {
+                  key: 'dialog',
+                  className: 'dsh-plan-confirm',
+                  role: 'alertdialog',
+                  'aria-modal': 'true',
+                  'aria-labelledby': 'dsh-plan-confirm-title',
+                  'aria-describedby': 'dsh-plan-confirm-body',
+                  'data-testid': 'plan-remove-confirm',
+                },
+                  h('div', { className: 'dsh-plan-confirm-title', id: 'dsh-plan-confirm-title' }, t('plan.remove.title')),
+                  h('p', { className: 'dsh-plan-confirm-body', id: 'dsh-plan-confirm-body' },
+                    stepCount > 0
+                      ? t('plan.remove.body', { title: shortTitle, count: stepCount })
+                      : t('plan.remove.body.empty', { title: shortTitle })),
+                  h('div', { className: 'dsh-plan-confirm-actions' },
+                    // Cancel takes focus: a stray Enter never deletes anything.
+                    h('button', {
+                      type: 'button',
+                      className: 'dsh-plan-confirm-btn',
+                      autoFocus: true,
+                      'data-testid': 'plan-remove-cancel',
+                      onClick: close,
+                    }, t('plan.remove.cancel')),
+                    h('button', {
+                      type: 'button',
+                      className: 'dsh-plan-confirm-btn',
+                      'data-testid': 'plan-remove-keep',
+                      onClick: () => { confirmPlanRemove(false); },
+                    }, t('plan.remove.keep')),
+                    stepCount > 0 ? h('button', {
+                      type: 'button',
+                      className: 'dsh-plan-confirm-btn dsh-plan-confirm-danger',
+                      'data-testid': 'plan-remove-all',
+                      onClick: () => { confirmPlanRemove(true); },
+                    }, t('plan.remove.all', { count: stepCount })) : null,
+                  ),
+                  h('p', { className: 'dsh-plan-confirm-hint' }, t('plan.remove.trash.hint')),
+                ),
+              ];
+            })() : null,
+            hoverTip !== null ? h('div', {
+              className: 'dsh-plan-tip',
+              role: 'tooltip',
+              style: { left: hoverTip.left, top: hoverTip.top, bottom: hoverTip.bottom },
+            },
+              h('div', { className: 'dsh-plan-tip-title' }, hoverTip.title),
+              hoverTip.content !== null
+                ? h('div', { className: 'dsh-plan-tip-content' }, hoverTip.content)
+                : null,
+            ) : null,
           ),
         ),
       );

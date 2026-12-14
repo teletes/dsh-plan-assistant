@@ -293,6 +293,38 @@ test('togglePlan on a step-owning plan completes every step', async () => {
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
 
+test('removePlan cascades through the route and the tool, and the tool reports both modes', async () => {
+  const ctx = fresh()
+  const plan = ctx.store.addPlan('连坐计划')
+  ctx.store.addTodo('甲', undefined, plan.id)
+  ctx.store.addTodo('乙', undefined, plan.id)
+  const response = await post(ctx.store, { action: 'removePlan', id: plan.id, cascade: true })
+  assert.equal(response.status, 200)
+  assert.equal(ctx.store.listPlans().length, 0)
+  assert.equal(ctx.store.listTodos().length, 0)
+  assert.equal(ctx.store.listTrash().length, 3)
+  assert.equal(ctx.store.listTrash()[0].kind, 'plan')
+  // Restoring the plan first keeps the steps attached.
+  ctx.store.restore(plan.id)
+  ctx.store.restore(ctx.store.listTrash()[0].record.id)
+  ctx.store.restore(ctx.store.listTrash()[0].record.id)
+  assert.equal(ctx.store.listTodos().length, 2)
+  assert.equal(ctx.store.listTodos().every((todo) => todo.planId === plan.id), true)
+  // The tool's default still detaches; cascade trashes instead.
+  const keep = ctx.store.addPlan('保留步骤')
+  const step = ctx.store.addTodo('留下的', undefined, keep.id)
+  const detached = await ctx.tool.execute({ action: 'remove_plan', id: keep.id })
+  assert.match(detached.message, /became standalone/)
+  assert.equal(ctx.store.listTodos().find((todo) => todo.id === step.id).planId, undefined)
+  const all = await ctx.tool.execute({ action: 'remove_plan', id: plan.id, cascade: true })
+  assert.match(all.message, /and its 2 todos to the trash/)
+  assert.equal(ctx.store.listTodos().length, 1)
+  assert.equal(ctx.store.listTrash().filter((entry) => entry.kind === 'todo').length, 2)
+  const missing = await post(ctx.store, { action: 'removePlan', id: 'nope', cascade: true })
+  assert.equal(missing.status, 404)
+  fs.rmSync(ctx.dir, { recursive: true, force: true })
+})
+
 test('the postpone route shifts start and due together', async () => {
   const ctx = fresh()
   const due = new Date(2026, 11, 13, 20, 55).getTime()

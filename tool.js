@@ -229,7 +229,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       + 'Break a goal into steps: add_plan once, then add its steps with due and that planId — several steps per day are fine, and items[] adds many in one call. '
       + 'list/today return one page (default 50, max 200 lines) — page through with offset/limit and filter with status/planId/from/to; ids beyond the current page stay invisible until you page to them. '
       + 'edit changes a todo in place (text/due/start/notes/planId; planId "" detaches) — never delete and re-create just to change text. '
-      + 'remove moves todos to a recoverable trash (trash/restore/empty_trash); remove_plan detaches its steps instead of deleting them. '
+      + 'remove moves todos to a recoverable trash (trash/restore/empty_trash); remove_plan detaches its steps instead of deleting them unless cascade is true. '
       + 'A plan with steps derives its done state from them: complete_plan marks every step done, and finishing the last step completes the plan. '
       + 'Recurring todos: add/edit accept repeat (a rule string) — once a round\'s due time passes, the next round appears automatically as a full copy with shifted times (fixed schedule; missed rounds stay overdue and completing never shifts the schedule). '
       + 'skip discards one round to the trash while keeping the series alive; a rule change takes effect from the newest round onward. '
@@ -256,15 +256,16 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           + 'reschedule: set (ISO date-time) or clear ("") one todo\'s due time; clearing the due of a recurring round also clears its rule. '
           + 'plan_deadline: set or clear a plan\'s deadline. '
           + 'complete_plan/reopen_plan: mark a plan and all its steps done, or reopen them. '
-          + 'remove_plan: delete a plan to the trash; its steps become standalone todos. '
+          + 'remove_plan: delete a plan to the trash; its steps become standalone todos, or go to the trash too when cascade is true. '
           + 'clear_completed: move every completed todo to the trash. '
           + 'trash: list recoverable deletions. restore: bring id/ids back from the trash. empty_trash: purge permanently. '
           + 'remind: schedule a reminder minutes (default 30) before a todo\'s due/start time or a plan\'s deadline.',
       },
       text: {
         type: 'string',
-        description: 'Todo text for add and edit; plan title for add_plan and edit_plan. One short line (max '
-          + MAX_TEXT + ' characters).',
+        description: 'The todo\'s short title for add and edit — aim for at most 20 characters; the panel shows it '
+          + 'as the row\'s one-line headline, and longer detail belongs in notes. Plan title for add_plan and '
+          + 'edit_plan. Hard cap ' + MAX_TEXT + ' characters.',
       },
       id: {
         type: 'string',
@@ -317,8 +318,8 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       },
       notes: {
         type: 'string',
-        description: 'Optional for add and edit: longer detail text behind the one-line summary (max 2000 characters); '
-          + 'edit: "" clears it.',
+        description: 'Optional for add and edit: the longer content behind the short title (max 2000 characters) — '
+          + 'the panel previews one line and reveals the full text on hover; edit: "" clears it.',
       },
       priority: {
         type: 'string',
@@ -347,6 +348,11 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       order: {
         type: 'number',
         description: 'Optional for edit: a manual sort key within the pinned group (smaller first; omit/null clears).',
+      },
+      cascade: {
+        type: 'boolean',
+        description: 'Optional for remove_plan: true moves the plan\'s steps to the trash as well (default false leaves them as '
+          + 'standalone todos). Cascaded steps keep their planId, so restoring the plan first and the steps after re-attaches them.',
       },
       repeat: {
         type: 'string',
@@ -705,15 +711,20 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
         }
         case 'remove_plan': {
           const plan = store.listPlans().find((item) => item.id === args.id)
-          const detached = store.removePlan(args.id)
-          if (detached === -1) throw new Error('no plan with id ' + JSON.stringify(args.id))
+          const steps = store.removePlan(args.id, args.cascade === true)
+          if (steps === -1) throw new Error('no plan with id ' + JSON.stringify(args.id))
+          const title = plan !== undefined ? plan.title : args.id
           return {
             action: 'remove_plan',
             plans: store.listPlans(),
             items: view(),
-            message: 'Removed plan "' + (plan !== undefined ? plan.title : args.id) + '"; ' + detached + ' todo'
-              + (detached === 1 ? '' : 's') + ' became standalone. The plan is in the trash — restore with action '
-              + '"restore" and id ' + JSON.stringify(args.id) + '.',
+            message: args.cascade === true
+              ? 'Removed plan "' + title + '" and its ' + steps + ' todo' + (steps === 1 ? '' : 's')
+                + ' to the trash — restore the plan first (action "restore", id ' + JSON.stringify(args.id)
+                + '), then the steps, to re-attach them.'
+              : 'Removed plan "' + title + '"; ' + steps + ' todo'
+                + (steps === 1 ? '' : 's') + ' became standalone. The plan is in the trash — restore with action '
+                + '"restore" and id ' + JSON.stringify(args.id) + '.',
           }
         }
         case 'clear_completed': {
