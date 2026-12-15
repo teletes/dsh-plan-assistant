@@ -302,7 +302,15 @@ test('expanding a plan reads; adding a step is an explicit inline composer', () 
   // quadrant button is hover-only now that the dot carries the color.
   assert.match(source, /const renderLeadCheck = /)
   assert.match(source, /'dsh-plan-check dsh-plan-dot'/)
-  assert.match(source, /renderLeadCheck\(item, shortTitle\)/)
+  // Every todo row kind leads with it: the plain list rows, the quadrant
+  // board, the Today timeline, and the pinned group; only the plan-card
+  // header keeps the plain checkbox.
+  assert.ok((source.match(/renderLeadCheck\(item, shortTitle\)/g) || []).length >= 3, 'list, quadrant, and timeline rows')
+  assert.match(source, /renderLeadCheck\(item, item\.text\.length/)
+  assert.equal((source.match(/className: 'dsh-plan-check',/g) || []).length, 1, 'only the plan header keeps a plain checkbox')
+  // The timeline's now/next accents follow the panel blue as well.
+  assert.match(source, /\.dsh-plan-trow-now \.dsh-plan-node \{[^}]*background: var\(--plan-accent\);/)
+  assert.match(source, /\.dsh-plan-nowtext \{\s*color: var\(--plan-accent\);/)
   assert.doesNotMatch(source, /dsh-plan-prio-q1, \.dsh-plan-prio-q2[^{]*\{ opacity: 1; \}/)
 })
 

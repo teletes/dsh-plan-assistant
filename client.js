@@ -2835,7 +2835,7 @@ window.__ModuleLoader__.load({
   text-decoration: line-through;
 }
 .dsh-plan-row-now {
-  box-shadow: inset 2px 0 0 var(--dsw-alias-brand-primary);
+  box-shadow: inset 2px 0 0 var(--plan-accent);
 }
 .dsh-plan-overdue {
   margin-top: 12px;
@@ -2955,9 +2955,9 @@ window.__ModuleLoader__.load({
   border: 2px solid color-mix(in srgb, var(--dsw-alias-label-primary) 28%, transparent);
 }
 .dsh-plan-trow-now .dsh-plan-node {
-  background: var(--dsw-alias-brand-primary);
-  border-color: var(--dsw-alias-brand-primary);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+  background: var(--plan-accent);
+  border-color: var(--plan-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--plan-accent) 14%, transparent);
 }
 .dsh-plan-trow-done .dsh-plan-node {
   border-color: var(--dsw-alias-border-l2);
@@ -2979,10 +2979,10 @@ window.__ModuleLoader__.load({
   }
 }
 .dsh-plan-trow-now .dsh-plan-tbody {
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, transparent);
+  background: color-mix(in srgb, var(--plan-accent) 9%, transparent);
 }
 .dsh-plan-trow-now:hover .dsh-plan-tbody {
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 13%, transparent);
+  background: color-mix(in srgb, var(--plan-accent) 13%, transparent);
 }
 .dsh-plan-tcol {
   flex: 1;
@@ -3007,8 +3007,8 @@ window.__ModuleLoader__.load({
   margin-top: 2px;
   padding: 1px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
-  color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--plan-accent) 14%, transparent);
+  color: var(--plan-accent);
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;
@@ -3016,7 +3016,7 @@ window.__ModuleLoader__.load({
 }
 .dsh-plan-status-next {
   background: transparent;
-  border: var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-brand-primary) 40%, transparent);
+  border: var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--plan-accent) 40%, transparent);
 }
 .dsh-plan-status-danger {
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
@@ -3055,16 +3055,16 @@ window.__ModuleLoader__.load({
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--dsw-alias-brand-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 20%, transparent);
+  background: var(--plan-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--plan-accent) 20%, transparent);
 }
 .dsh-plan-nowdash {
   flex: none;
   width: 46px;
-  border-top: 1.5px dashed color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent);
+  border-top: 1.5px dashed color-mix(in srgb, var(--plan-accent) 55%, transparent);
 }
 .dsh-plan-nowtext {
-  color: var(--dsw-alias-brand-primary);
+  color: var(--plan-accent);
   font-size: 12px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
@@ -3216,8 +3216,8 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-brand-primary);
 }
 .dsh-plan-due-now {
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
-  color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--plan-accent) 12%, transparent);
+  color: var(--plan-accent);
 }
 .dsh-plan-trash {
   margin-top: 24px;
@@ -7754,13 +7754,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dsh-plan-node', 'aria-hidden': 'true' }),
           h('div', { className: 'dsh-plan-tbody' },
             renderSelectToggle(item),
-            h('input', {
-              type: 'checkbox',
-              className: 'dsh-plan-check',
-              checked: item.done,
-              'aria-label': shortTitle,
-              onChange: () => { toggle(item.id); },
-            }),
+            renderLeadCheck(item, shortTitle),
             h('div', { className: 'dsh-plan-tcol' },
               renderTextOrEditor(item),
               !editingText && item.notes !== undefined
