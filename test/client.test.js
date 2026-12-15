@@ -277,6 +277,182 @@ test('the + composer, popover, and smart form are wired', () => {
   assert.match(source, /disabled: title\.trim\(\) === ''/)
 })
 
+test('expanding a plan reads; adding a step is an explicit inline composer', () => {
+  // The card body ends with a ghost row and never mounts the full form: the
+  // old `step-form-` wiring (whose autoFocus scrolled the panel on expand)
+  // is gone.
+  assert.doesNotMatch(source, /key: 'step-form-'/)
+  assert.match(source, /className: 'dsh-plan-ghost'/)
+  assert.match(source, /'data-testid': 'plan-step-ghost'/)
+  assert.match(source, /function QuickStepForm/)
+  assert.match(source, /h\(QuickStepForm, \{/)
+  assert.match(source, /'data-testid': 'plan-step-quick-input'/)
+  assert.match(source, /stepQuickPlanId/)
+  // Toggling a card's title folds the composer with the card.
+  assert.match(source, /setStepQuickPlanId\(null\);\n\s+\},\n\s+\}, plan\.title\)/)
+  // The dialog is a centered modal whose segmented control is a tablist,
+  // and the todo form opens compact with a details toggle.
+  assert.match(source, /'aria-modal': 'true'/)
+  assert.match(source, /className: 'dsh-plan-dialog-head'/)
+  assert.match(source, /role: 'tablist'/)
+  assert.match(source, /compact: true,/)
+  assert.match(source, /className: 'dsh-plan-more'/)
+  assert.match(source, /className: 'dsh-plan-kv'/)
+  // Rows lead with the priority dot that morphs into the checkbox; the
+  // quadrant button is hover-only now that the dot carries the color.
+  assert.match(source, /const renderLeadCheck = /)
+  assert.match(source, /'dsh-plan-check dsh-plan-dot'/)
+  assert.match(source, /renderLeadCheck\(item, shortTitle\)/)
+  assert.doesNotMatch(source, /dsh-plan-prio-q1, \.dsh-plan-prio-q2[^{]*\{ opacity: 1; \}/)
+})
+
+test('the leading dot: quadrant colors outrank the gray base, the check centers, accents are the panel blue', () => {
+  // Cascade: the single-class `.dsh-plan-dot-q1 { … }` form lost to the
+  // two-class gray base; the quadrant rules now carry three classes and sit
+  // after the base rule.
+  const base = source.indexOf('.dsh-plan-check.dsh-plan-dot {')
+  assert.ok(base !== -1)
+  for (const n of [1, 2, 3, 4]) {
+    const rule = `.dsh-plan-check.dsh-plan-dot.dsh-plan-dot-q${n} { --plan-dot: var(--plan-q${n}); }`
+    assert.ok(source.includes(rule), 'missing quadrant rule q' + n)
+    assert.ok(source.indexOf(rule) > base, 'quadrant rule q' + n + ' follows the base rule')
+  }
+  assert.doesNotMatch(source, /\n\.dsh-plan-dot-q\d \{/)
+  // The check mark shares the dot's grid cell and is centered in it.
+  assert.match(source, /\.dsh-plan-check\.dsh-plan-dot \{[^}]*place-items: center;/)
+  // DSH's brand-primary is near-black; completion, progress, chips, and the
+  // quick-form ring use the panel's own blue instead.
+  assert.match(source, /--plan-accent: light-dark\(#4176e6, #7aaaff\);/)
+  assert.match(source, /--plan-dot: var\(--plan-accent\);/)
+  assert.match(source, /\.dsh-plan-progress-fill \{[^}]*background: var\(--plan-accent\);/)
+  assert.match(source, /\.dsh-plan-kv \{[^}]*color-mix\(in srgb, var\(--plan-accent\) 32%, transparent\)/)
+})
+
+test('the new-todo dialog keys exist in both dictionaries', () => {
+  const { dict } = captureLocale()
+  const required = [
+    'plan.step.open', 'plan.step.quick.hint', 'plan.step.quick.plain',
+    'more.options', 'more.summary', 'dialog.close',
+  ]
+  for (const key of required) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+})
+
+test('resolveTimes: a bare date is due at day end, blocks roll past midnight, junk drops', () => {
+  const { resolveTimes } = loadHelpers()
+  // Date only: due at 23:59:59.999 local, no start.
+  const day = resolveTimes('2026-12-16', '', '')
+  assert.equal(day.start, null)
+  assert.equal(new Date(day.due).getHours(), 23)
+  assert.equal(new Date(day.due).getDate(), 16)
+  // A start/end block on one date.
+  const block = resolveTimes('2026-12-16', '21:00', '21:30')
+  assert.equal(new Date(block.start).getHours(), 21)
+  assert.equal(new Date(block.due).getMinutes(), 30)
+  // End at or before start rolls the due to the next day.
+  const night = resolveTimes('2026-12-16', '23:00', '01:00')
+  assert.equal(new Date(night.due).getDate(), 17)
+  // A time without a date resolves to nothing (the forms reject it first).
+  assert.deepEqual(JSON.parse(JSON.stringify(resolveTimes('', '10:00', ''))), { due: null, start: null })
+  // A nonsense date never becomes NaN in the payload.
+  assert.deepEqual(JSON.parse(JSON.stringify(resolveTimes('2026-13-40', '', ''))), { due: null, start: null })
+})
+
+test('fieldChipsOf lists only the parsed fields with near-day names', () => {
+  const { fieldChipsOf } = loadHelpers()
+  const today = new Date(2026, 11, 15).getTime()
+  const t = (key, params) => (params === undefined ? key : key + ':' + JSON.stringify(params))
+  // Empty fields → no chips.
+  assert.deepEqual(JSON.parse(JSON.stringify(fieldChipsOf({}, today, t))), [])
+  // A near date is prefixed with the day word; far dates stay compact.
+  const chips = fieldChipsOf({
+    date: '2026-12-16', start: '15:00', end: '16:00',
+    repeat: { freq: 'daily', until: '2026-12-26' }, priority: 'q1', tags: ['面试', 'redis'],
+  }, today, t)
+  const plain = JSON.parse(JSON.stringify(chips))
+  assert.deepEqual(plain.map((chip) => chip.key), ['date', 'time', 'repeat', 'priority', 'tag:面试', 'tag:redis'])
+  assert.equal(plain[0].label, 'field.date')
+  assert.equal(plain[0].value, 'day.tomorrow 12/16')
+  assert.equal(plain[1].value, '15:00 – 16:00')
+  assert.equal(plain[2].value, 'repeat.daily' + 'repeat.until:' + JSON.stringify({ date: '2026-12-26' }))
+  assert.equal(plain[3].value, 'P1 priority.q1')
+  assert.equal(plain[4].value, '#面试')
+  const far = fieldChipsOf({ date: '2027-01-20' }, today, t)
+  assert.equal(JSON.parse(JSON.stringify(far))[0].value, '1/20')
+})
+
+test('QuickStepForm and the compact todo form render light, and the line fills the fields', () => {
+  const definition = loadModule()
+  // A tree-building React: setters record their values so a change handler's
+  // effect on state stays observable without a renderer.
+  const setValues = []
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState: (init) => [typeof init === 'function' ? init() : init, (next) => { setValues.push(typeof next === 'function' ? next() : next) }],
+    useRef: (init) => ({ current: init }),
+    useEffect: () => {},
+  }
+  const mod = definition.factory((id) => {
+    if (id === 'react') return react
+    throw new Error('unexpected require: ' + id)
+  })
+  const t = (key) => key
+  const classes = (node, out = []) => {
+    if (Array.isArray(node)) { node.forEach((child) => classes(child, out)); return out }
+    if (node !== null && typeof node === 'object' && 'type' in node) {
+      if (node.props.className !== undefined) out.push(...String(node.props.className).split(/\s+/))
+      classes(node.children, out)
+    }
+    return out
+  }
+  const find = (node, pred) => {
+    if (Array.isArray(node)) { for (const child of node) { const hit = find(child, pred); if (hit) return hit } return null }
+    if (node === null || typeof node !== 'object' || !('type' in node)) return null
+    if (pred(node)) return node
+    return find(node.children, pred)
+  }
+  const today = new Date(2026, 11, 15).getTime()
+
+  // The inline step composer: one line, chips row, details closed by default.
+  const quick = mod.__test.QuickStepForm({ t, plans: [], todayStart: today, submitLabel: 'add', placeholderKey: 'p', onSubmit: async () => true })
+  const quickClasses = classes(quick)
+  assert.ok(quickClasses.includes('dsh-plan-quick'))
+  assert.ok(quickClasses.includes('dsh-plan-quick-input'))
+  assert.ok(quickClasses.includes('dsh-plan-more'))
+  assert.ok(quickClasses.includes('dsh-plan-add-sm'))
+  assert.ok(!quickClasses.includes('dsh-plan-time-field'), 'details stay closed until asked for')
+  // Typing a sentence routes the parsed pieces into the field setters.
+  setValues.length = 0
+  const line = find(quick, (node) => node.props['data-testid'] === 'plan-step-quick-input')
+  line.props.onChange({ target: { value: '明天 15:00 写周报 p1 #工作' } })
+  assert.ok(setValues.includes('写周报'), 'title is the stripped sentence')
+  assert.ok(setValues.includes('q1'), 'priority parsed')
+  assert.ok(setValues.includes('工作'), 'tags parsed')
+  assert.ok(setValues.includes('15:00'), 'clock parsed')
+  assert.ok(setValues.some((value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)), 'date parsed to a calendar key')
+  // Emptying the line drops every parsed field with it.
+  setValues.length = 0
+  line.props.onChange({ target: { value: '   ' } })
+  assert.ok(setValues.filter((value) => value === '').length >= 7, 'all text fields reset')
+  assert.ok(!setValues.includes('q1'))
+
+  // The dialog's todo form in compact mode: chips + details toggle, the
+  // field grid, repeat controls, plan picker, and notes all wait behind it.
+  const compact = mod.__test.SmartTodoForm({ t, plans: [{ id: 'p1', title: '冲刺' }], todayStart: today, advanced: true, compact: true, submitLabel: 'add', onSubmit: async () => true })
+  const compactClasses = classes(compact)
+  assert.ok(compactClasses.includes('dsh-plan-chips'))
+  assert.ok(compactClasses.includes('dsh-plan-more'))
+  assert.ok(compactClasses.includes('dsh-plan-input'))
+  assert.ok(!compactClasses.includes('dsh-plan-notes-create'))
+  assert.ok(!compactClasses.includes('dsh-plan-repeat-controls'))
+  // Without compact the same form shows everything (the step composer no
+  // longer uses it, but the prop stays optional).
+  const full = mod.__test.SmartTodoForm({ t, plans: [{ id: 'p1', title: '冲刺' }], todayStart: today, advanced: true, submitLabel: 'add', onSubmit: async () => true })
+  assert.ok(classes(full).includes('dsh-plan-notes-create'))
+})
+
 test('the recurring badge, skip control, and search box are wired', () => {
   // The badge renders for rows that carry a rule, the skip button posts the
   // skip action with undo, and the All tab filters live by text.
@@ -616,6 +792,56 @@ test('the goal bar, banner, wizard, and generator actions are wired', () => {
   assert.match(source, /if \(Array\.isArray\(body\.generations\)\) setGenerations\(body\.generations\)/)
 })
 
+test('the research step shows the generator activity with an elapsed clock', () => {
+  const { dict } = captureLocale()
+  for (const key of ['gen.activity.elapsed', 'gen.activity.starting', 'gen.activity.manual', 'gen.activity.think', 'gen.activity.tool',
+    'gen.activity.running', 'gen.activity.done', 'gen.activity.failed', 'gen.activity.turnEnd', 'gen.activity.trail',
+    'gen.research.expect', 'gen.research.slow']) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+  assert.match(dict.zh['gen.research.slow'], /\{time\}/)
+  assert.match(source, /function useElapsed\(from, active = true\)/)
+  assert.match(source, /function activityLabel\(entry, t\)/)
+  assert.match(source, /'data-testid': 'plan-gen-activity'/)
+  // The quiet nudge: a minute without activity offers the skip beside the hint.
+  assert.match(source, /slow: idle >= slowAfter/)
+  assert.match(source, /useActivityClock\(record, record\.createdAt, 60\)/)
+})
+
+test('answered research is the drafting step, with the live stream count and the answer clock', () => {
+  const { dict } = captureLocale()
+  for (const key of ['gen.drafting.title', 'gen.drafting.sub', 'gen.drafting.basedOn', 'gen.drafting.generating', 'gen.drafting.starting',
+    'gen.drafting.expect', 'gen.drafting.slow', 'gen.activity.chars']) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+  assert.match(dict.zh['gen.drafting.slow'], /\{time\}/)
+  assert.match(dict.en['gen.activity.chars'], /\{count\}/)
+  assert.match(source, /function DraftingStep\(/)
+  assert.match(source, /'data-testid': 'plan-gen-drafting'/)
+  // The wizard prefers the drafting step once the questions are answered.
+  assert.match(source, /record\.status === 'researching' && generationAnswered\(record\)/)
+  assert.match(source, /function stageOf\(record\)/)
+  // The preview (and the drafting that precedes it) sit on step 4, not 5.
+  assert.match(source, /drafting: 3, preview: 3, committed: 4/)
+})
+
+test('the Understand step styles its field chips under their own class names', () => {
+  // `.dsh-plan-field` is the add form's column field: a wizard rule on that
+  // class once leaked a fixed height, a border and a row gap into the form.
+  const chipRule = source.match(/^\.dsh-plan-fieldchip \{.*$/m)
+  assert.ok(chipRule !== null, 'the field chip rule exists')
+  assert.match(chipRule[0], /display: flex; align-items: center/)
+  assert.doesNotMatch(source, /^\.dsh-plan-field \{ display: inline-flex/m)
+  assert.match(source, /className: 'dsh-plan-fieldchip' \+/)
+  // The overlay is the size container and the inner wrapper turns into a
+  // column on a narrow panel; an element cannot query its own width.
+  assert.match(source, /\.dsh-plan-wiz \{[^}]*container-type: inline-size/)
+  assert.match(source, /className: 'dsh-plan-wiz-inner'/)
+  assert.match(source, /@container \(max-width: 719px\) \{\s*\.dsh-plan-wiz-inner \{ flex-direction: column; \}/)
+})
+
 test('groupSchedule and draftSummary honor removed steps and moved blocks', () => {
   const { groupSchedule, draftSummary, budgetHours } = loadHelpers()
   const day = new Date()
@@ -643,4 +869,37 @@ test('groupSchedule and draftSummary honor removed steps and moved blocks', () =
   assert.equal(summary.over, false)
   assert.equal(budgetHours(360), '6')
   assert.equal(budgetHours(150), '2.5')
+})
+
+test('manual-mode records hand the panel the right prompt for their stage', () => {
+  const { manualPromptStage } = loadHelpers()
+  // Session mode never needs a pasted prompt.
+  assert.equal(manualPromptStage({ mode: 'session', sessionId: 's', facts: [], questions: [] }), null)
+  assert.equal(manualPromptStage({ mode: 'session', sessionId: 's' }, 'skip'), null)
+  assert.equal(manualPromptStage(undefined), null)
+  // A fresh manual record: the opening generator prompt, for both intents.
+  const fresh = { mode: 'manual', facts: [], questions: [] }
+  assert.equal(manualPromptStage(fresh), 'generator')
+  assert.equal(manualPromptStage(fresh, 'skip'), 'generator')
+  // A conversation is working but nothing is answered: nothing to copy, skip is a message to it.
+  const started = { mode: 'manual', facts: [{ id: 'f1', text: 'x', kind: 'ok' }], questions: [] }
+  assert.equal(manualPromptStage(started), null)
+  assert.equal(manualPromptStage(started, 'skip'), 'skip')
+  const asked = { mode: 'manual', facts: [], questions: [{ id: 'q', text: 'Q', options: [{ id: 'a', label: 'A', recommended: true }] }] }
+  assert.equal(manualPromptStage(asked), null)
+  assert.equal(manualPromptStage(asked, 'skip'), 'skip')
+  // Answered: the follow-up prompt goes back into the same conversation.
+  const answered = { mode: 'manual', facts: [], questions: [{ id: 'q', text: 'Q', answer: 'a', options: [{ id: 'a', label: 'A', recommended: true }] }] }
+  assert.equal(manualPromptStage(answered), 'answers')
+  assert.equal(manualPromptStage(answered, 'skip'), 'skip')
+  // The manual-mode keys exist in both dictionaries, and the panel shows the launch reason.
+  const dictionaries = captureLocale().dict
+  for (const key of ['gen.manual.launchFailed', 'gen.manual.started', 'gen.manual.answered', 'gen.manual.copy.answers', 'gen.manual.notice.answers', 'gen.manual.notice.skip']) {
+    assert.ok(dictionaries.en[key] !== undefined, 'en lacks ' + key)
+    assert.ok(dictionaries.zh[key] !== undefined, 'zh lacks ' + key)
+  }
+  assert.match(dictionaries.en['gen.manual.launchFailed'], /\{reason\}/)
+  assert.match(dictionaries.zh['gen.manual.launchFailed'], /\{reason\}/)
+  assert.match(source, /record\.launchError !== undefined/)
+  assert.match(source, /'data-testid': 'plan-gen-manual'/)
 })

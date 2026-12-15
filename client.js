@@ -16,11 +16,19 @@
  *   highlights.
  * - Calendar: a month grid with drag rescheduling and an undated tray.
  * - Plans: one card per plan with a progress bar and deadline; expanding a
- *   card shows its steps, adds new dated steps inside the plan, and can
- *   detach steps or edit the plan title inline. The plan generator's goal bar
- *   sits above the cards: one sentence opens a five-step wizard whose draft
- *   an agent in a background conversation researches and the panel writes
- *   after the user's confirmation.
+ *   card only shows its steps (reading never pops a form or steals focus).
+ *   A quiet "add a step" row closes the list; clicking it turns into a
+ *   one-line composer that parses the sentence into date, time, repeat,
+ *   priority, and tags (shown as chips, correctable under "details") and
+ *   keeps adding on Enter. Steps can be detached and the plan title edited
+ *   inline. The plan generator's goal bar sits above the cards: one sentence
+ *   opens a five-step wizard whose draft an agent in a background
+ *   conversation researches and the panel writes after the user's
+ *   confirmation.
+ * - New todo / new plan: the heading's "+" opens a centered dialog whose
+ *   segmented control names what is being created; the todo form opens
+ *   compact (line, title, parsed chips) with the heavier fields behind a
+ *   details toggle.
  * - All: the full todo list with filters, inline text/notes editing, a
  *   recoverable recently-deleted section, markdown/JSON import, and ICS/JSON
  *   export.
@@ -125,9 +133,15 @@ window.__ModuleLoader__.load({
       'plan.remove.cancel': 'Cancel',
       'plan.remove.trash.hint': 'Deleted items go to the trash, where you can restore them.',
       'plan.complete': 'Complete plan (all steps)',
-      'plan.steps.empty': 'No steps yet — add the first one below.',
+      'plan.steps.empty': 'No steps yet.',
       'plan.step.placeholder': 'Add a step…',
       'plan.step.add': 'Add',
+      'plan.step.open': 'Add a step',
+      'plan.step.quick.hint': 'Enter adds and keeps the line open · Esc folds',
+      'plan.step.quick.plain': 'A title alone is enough — date, time, priority and #tags can be written in the line',
+      'more.options': 'Details',
+      'more.summary': 'date · time · priority · tags · repeat · notes',
+      'dialog.close': 'Close',
       'plan.progress': '{done}/{total}',
       'plan.progress.label': 'Plan progress',
       'plan.empty': 'No plans yet. Create a plan for a bigger goal, then break it into daily todos.',
@@ -229,6 +243,7 @@ window.__ModuleLoader__.load({
       'kbd.tabs': 'Switch tabs',
       'kbd.move': 'Move focus',
       'kbd.toggle': 'Complete / reopen',
+      'kbd.expand': 'Expand / fold a plan',
       'kbd.edit': 'Edit text',
       'kbd.priority': 'Cycle priority',
       'kbd.select': 'Toggle selection',
@@ -314,7 +329,33 @@ window.__ModuleLoader__.load({
       'gen.research.sub': 'Facts that change the plan appear here as they are found.',
       'gen.research.empty': 'Waiting for the first fact…',
       'gen.research.skip': 'Skip remaining research',
+      'gen.research.expect': 'Research usually takes 1–3 minutes; facts appear here as the generator reports them.',
+      'gen.research.slow': 'No activity for {time}. You can keep waiting, or skip the rest of the research.',
+      'gen.activity.elapsed': '{time} elapsed',
+      'gen.activity.starting': 'Starting the generator…',
+      'gen.activity.manual': 'Waiting for the generator in your conversation to report…',
+      'gen.activity.think': 'Thinking',
+      'gen.activity.tool': 'Tool {name}',
+      'gen.activity.running': 'Running',
+      'gen.activity.done': 'Done',
+      'gen.activity.failed': 'Failed',
+      'gen.activity.turnEnd': 'The generator ended its turn without asking; check the conversation.',
+      'gen.activity.trail': 'Recent activity',
+      'gen.activity.chars': 'about {count} characters',
+      'gen.drafting.title': 'Drafting the plan',
+      'gen.drafting.sub': 'The generator turns your answers into steps, time blocks, risks and the done definition. The draft comes to you for review first — nothing is written yet.',
+      'gen.drafting.basedOn': 'Based on your choices:',
+      'gen.drafting.generating': 'Composing the draft',
+      'gen.drafting.starting': 'Waiting for the generator to pick up your answers…',
+      'gen.drafting.expect': 'Drafting usually takes 1–3 minutes, longer with many steps; the length counts up as it is written.',
+      'gen.drafting.slow': 'No activity for {time}. The generator may still be thinking; you can minimize the wizard and come back.',
       'gen.manual.body': 'This host cannot open a conversation from the panel. Copy the prompt below into a new conversation; the wizard continues by itself.',
+      'gen.manual.launchFailed': 'The background conversation could not be started ({reason}), so the wizard runs in manual mode.',
+      'gen.manual.started': 'The generator is researching in the conversation you started; its facts appear here as it reports them.',
+      'gen.manual.answered': 'Your answers are recorded. Copy the follow-up prompt below into that same conversation; the wizard continues by itself.',
+      'gen.manual.copy.answers': 'Copy follow-up prompt',
+      'gen.manual.notice.answers': 'Follow-up prompt copied — paste it into the generator conversation.',
+      'gen.manual.notice.skip': 'Skip prompt copied — paste it into the generator conversation.',
       'gen.decide.title': '{count} question(s) shape the plan',
       'gen.decide.sub': 'Everything else uses the recommended defaults; you can skip all of them.',
       'gen.decide.skip': 'Skip, use recommendations',
@@ -337,7 +378,6 @@ window.__ModuleLoader__.load({
       'gen.preview.end': 'End',
       'gen.preview.save': 'Save',
       'gen.preview.cancel': 'Cancel',
-      'gen.waiting.draft': 'Drafting the plan…',
       'gen.write.title': 'Written to your plans',
       'gen.write.body': 'Plan "{title}" now has {count} steps.',
       'gen.write.open': 'Open the plan',
@@ -411,9 +451,15 @@ window.__ModuleLoader__.load({
       'plan.remove.cancel': '取消',
       'plan.remove.trash.hint': '删除的内容进入回收站，可随时恢复。',
       'plan.complete': '完成计划（全部步骤）',
-      'plan.steps.empty': '还没有步骤，在下方添加第一步。',
+      'plan.steps.empty': '还没有步骤。',
       'plan.step.placeholder': '添加一个步骤…',
       'plan.step.add': '添加',
+      'plan.step.open': '添加步骤',
+      'plan.step.quick.hint': '回车添加并继续 · Esc 收起',
+      'plan.step.quick.plain': '只写标题也可以；日期、时间、优先级、#标签 直接写在句子里',
+      'more.options': '详细选项',
+      'more.summary': '日期 · 时间 · 优先级 · 标签 · 循环 · 备注',
+      'dialog.close': '关闭',
       'plan.progress': '{done}/{total}',
       'plan.progress.label': '计划进度',
       'plan.empty': '还没有计划。较大的目标先建计划，再分解成每天的待办。',
@@ -515,6 +561,7 @@ window.__ModuleLoader__.load({
       'kbd.tabs': '切换页签',
       'kbd.move': '上下移动焦点',
       'kbd.toggle': '完成 / 重开',
+      'kbd.expand': '展开 / 收起计划',
       'kbd.edit': '编辑文字',
       'kbd.priority': '切换优先级',
       'kbd.select': '加入多选',
@@ -600,7 +647,33 @@ window.__ModuleLoader__.load({
       'gen.research.sub': '会影响计划的事实会随调研逐条出现在这里。',
       'gen.research.empty': '等待第一条事实…',
       'gen.research.skip': '跳过剩余调研',
+      'gen.research.expect': '调研通常需要 1–3 分钟，事实会随生成器的汇报逐条出现。',
+      'gen.research.slow': '已有 {time} 没有新动静，可以继续等待，或跳过剩余调研。',
+      'gen.activity.elapsed': '已进行 {time}',
+      'gen.activity.starting': '正在启动生成器…',
+      'gen.activity.manual': '等待你发起的对话里的生成器汇报…',
+      'gen.activity.think': '思考中',
+      'gen.activity.tool': '调用工具 {name}',
+      'gen.activity.running': '进行中',
+      'gen.activity.done': '已完成',
+      'gen.activity.failed': '失败',
+      'gen.activity.turnEnd': '生成器结束了这一轮但没有提问，请查看对话。',
+      'gen.activity.trail': '最近动静',
+      'gen.activity.chars': '已输出约 {count} 字',
+      'gen.drafting.title': '正在拆解计划',
+      'gen.drafting.sub': '生成器正根据你的回答安排步骤与时间块，并写出风险与完成定义；草稿会先给你预览，不会直接写入。',
+      'gen.drafting.basedOn': '按你的选择：',
+      'gen.drafting.generating': '正在生成草稿',
+      'gen.drafting.starting': '等待生成器接收你的回答…',
+      'gen.drafting.expect': '拆解通常需要 1–3 分钟，步骤多时更久；字数会随着生成实时增长。',
+      'gen.drafting.slow': '已有 {time} 没有新动静，生成器可能仍在思考；可以先收起向导，稍后再看。',
       'gen.manual.body': '当前宿主不支持从面板发起对话。把提示词复制到新对话里，向导会自动继续。',
+      'gen.manual.launchFailed': '后台对话启动失败（{reason}），向导已改为手动模式。',
+      'gen.manual.started': '生成器正在你发起的对话里调研，事实会随它的汇报同步出现在这里。',
+      'gen.manual.answered': '已记录你的回答。把下面的继续提示复制到同一个对话里，向导会自动继续。',
+      'gen.manual.copy.answers': '复制继续提示',
+      'gen.manual.notice.answers': '继续提示已复制，粘贴到生成器的对话里即可。',
+      'gen.manual.notice.skip': '跳过提示已复制，粘贴到生成器的对话里即可。',
       'gen.decide.title': '{count} 个问题会改变计划走向',
       'gen.decide.sub': '其余细节已按推荐处理，可以直接跳过。',
       'gen.decide.skip': '跳过，全部按推荐',
@@ -623,7 +696,6 @@ window.__ModuleLoader__.load({
       'gen.preview.end': '结束',
       'gen.preview.save': '保存',
       'gen.preview.cancel': '取消',
-      'gen.waiting.draft': '正在拆解草稿…',
       'gen.write.title': '已写入计划',
       'gen.write.body': '计划「{title}」已包含 {count} 步。',
       'gen.write.open': '打开计划',
@@ -646,6 +718,7 @@ window.__ModuleLoader__.load({
       ['V', 'kbd.layout'],
       ['↑ ↓ j k', 'kbd.move'],
       ['Space', 'kbd.toggle'],
+      ['Enter', 'kbd.expand'],
       ['E', 'kbd.edit'],
       ['P', 'kbd.priority'],
       ['Shift P', 'kbd.pin'],
@@ -1135,6 +1208,28 @@ window.__ModuleLoader__.load({
       return null;
     }
 
+    /**
+     * Resolve the creation forms' date/start/end inputs into the stored due
+     * and start. A date with no times is due at its day's very end; a
+     * cross-midnight block (end at or before start) rolls its due to the
+     * next day; non-finite values drop out. Pure and offline.
+     */
+    function resolveTimes(date, start, end) {
+      let due = null;
+      let startMs = null;
+      if (date !== '' && end !== '') due = new Date(date + 'T' + end).getTime();
+      if (date !== '' && start !== '') startMs = new Date(date + 'T' + start).getTime();
+      if (due === null && startMs === null && date !== '') due = new Date(date + 'T23:59:59.999').getTime();
+      if (due !== null && startMs !== null && Number.isFinite(due) && Number.isFinite(startMs) && due <= startMs) {
+        const rolled = new Date(due);
+        rolled.setDate(rolled.getDate() + 1);
+        due = rolled.getTime();
+      }
+      if (due !== null && !Number.isFinite(due)) due = null;
+      if (startMs !== null && !Number.isFinite(startMs)) startMs = null;
+      return { due, start: startMs };
+    }
+
     /** One tags input line (space- or comma-separated) into a clean array. */
     function parseTagsInput(raw) {
       if (typeof raw !== 'string') return [];
@@ -1506,6 +1601,40 @@ window.__ModuleLoader__.load({
       return new Intl.DateTimeFormat(undefined, { month: 'numeric', day: 'numeric' }).format(new Date(dayStart));
     }
 
+    /**
+     * The parsed-field chips both composers show under their smart line:
+     * the date (今天/明天 prefixed when near), the time block, the repeat
+     * rule, the priority quadrant, and #tags — only the fields that are
+     * set, each as { key, label, value } where label is the muted field
+     * name or null. Pure.
+     */
+    function fieldChipsOf(fields, todayStart, t) {
+      const chips = [];
+      if (typeof fields.date === 'string' && fields.date !== '') {
+        const dayStart = startOfDay(new Date(fields.date + 'T00:00').getTime());
+        if (Number.isFinite(dayStart)) {
+          const days = Math.round((dayStart - todayStart) / 86400000);
+          const near = days === 0 || days === 1 || days === -1 ? dayLabelOf(dayStart, todayStart, t) + ' ' : '';
+          chips.push({ key: 'date', label: t('field.date'), value: near + shortDateOf(dayStart) });
+        }
+      }
+      if (fields.start || fields.end) {
+        const both = fields.start && fields.end;
+        chips.push({ key: 'time', label: null, value: both ? fields.start + ' – ' + fields.end : (fields.end || fields.start) });
+      }
+      if (fields.repeat) {
+        const label = repeatText(fields.repeat, t);
+        if (label !== null) chips.push({ key: 'repeat', label: null, value: label });
+      }
+      if (fields.priority) {
+        chips.push({ key: 'priority', label: null, value: 'P' + fields.priority.slice(1) + ' ' + t('priority.' + fields.priority) });
+      }
+      for (const tag of Array.isArray(fields.tags) ? fields.tags : []) {
+        chips.push({ key: 'tag:' + tag, label: null, value: '#' + tag });
+      }
+      return chips;
+    }
+
     /** Shift one time by whole local days, keeping its clock time. */
     function shiftDayBy(ms, days) {
       const date = new Date(ms);
@@ -1582,14 +1711,16 @@ window.__ModuleLoader__.load({
      * The shared creation form: one smart text line plus date / start / end /
      * repeat / plan controls. Typing live-parses the line and fills the
      * fields it recognizes — unrecognized fields keep their values, so
-     * manual tweaks survive further typing. The preview line shows what
-     * will be created; submit reports the first missing piece inline (the
-     * form's way of asking for it). `advanced` false (the local fallback)
-     * hides the host-only repeat and plan controls.
+     * manual tweaks survive further typing. Submit reports the first missing
+     * piece inline (the form's way of asking for it). `advanced` false (the
+     * local fallback) hides the host-only repeat and plan controls.
+     * `compact` true (the new-todo dialog) keeps the line and title only,
+     * shows the parsed fields as chips, and folds the rest behind a
+     * "details" toggle so the dialog opens light.
      */
     function SmartTodoForm(props) {
       const {
-        t, plans, todayStart, defaultDate, fixedPlanId, advanced,
+        t, plans, todayStart, defaultDate, fixedPlanId, advanced, compact,
         submitLabel, placeholderKey, onEscape, onSubmit,
       } = props;
       const plansList = Array.isArray(plans) ? plans : [];
@@ -1607,6 +1738,7 @@ window.__ModuleLoader__.load({
       const [priority, setPriority] = React.useState('');
       const [tags, setTags] = React.useState('');
       const [notes, setNotes] = React.useState('');
+      const [moreOpen, setMoreOpen] = React.useState(false);
       const [error, setError] = React.useState(null);
       // A hand-corrected title or notes is never overwritten by the smart
       // line again — until it is emptied or the smart line is cleared.
@@ -1676,20 +1808,9 @@ window.__ModuleLoader__.load({
         if (freq !== 'none' && repeat === null) { setError(t('add.error.weekdays')); return; }
         if (repeat !== null && end === '') { setError(t('add.error.repeat.end')); endRef.current?.focus(); return; }
         if (date === '' && (start !== '' || end !== '')) { setError(t('add.error.date')); return; }
-        let due = null;
-        let startMs = null;
-        if (date !== '' && end !== '') due = new Date(date + 'T' + end).getTime();
-        if (date !== '' && start !== '') startMs = new Date(date + 'T' + start).getTime();
-        // A date with no times is a day-scoped todo: due at its very end.
-        if (due === null && startMs === null && date !== '') due = new Date(date + 'T23:59:59.999').getTime();
-        // A cross-midnight block (end at or before start) rolls to the next day.
-        if (due !== null && startMs !== null && Number.isFinite(due) && Number.isFinite(startMs) && due <= startMs) {
-          const rolled = new Date(due);
-          rolled.setDate(rolled.getDate() + 1);
-          due = rolled.getTime();
-        }
-        if (due !== null && !Number.isFinite(due)) due = null;
-        if (startMs !== null && !Number.isFinite(startMs)) startMs = null;
+        const times = resolveTimes(date, start, end);
+        const due = times.due;
+        const startMs = times.start;
         void (async () => {
           if (await onSubmit({
             text: cleanTitle,
@@ -1704,6 +1825,11 @@ window.__ModuleLoader__.load({
         })();
       };
 
+      const chips = fieldChipsOf({
+        date, start, end,
+        repeat: buildRepeatOf(freq, weekdays, every, monthDay, until),
+        priority, tags: parseTagsInput(tags),
+      }, todayStart, t);
       return h('form', { className: 'dsh-plan-smart-form', onSubmit: submit },
         h('label', { className: 'dsh-plan-field' },
           h('span', { className: 'dsh-plan-time-field-label' }, t('smart.label')),
@@ -1739,7 +1865,20 @@ window.__ModuleLoader__.load({
             onChange: (event) => { titleTouched.current = true; setTitle(event.target.value); },
           }),
         ),
-        h('div', { className: 'dsh-plan-smart-fields' },
+        compact === true ? h('div', { className: 'dsh-plan-chips', 'aria-live': 'polite' },
+          chips.map((chip) => h(ParsedChip, { key: chip.key, name: chip.label, value: chip.value })),
+        ) : null,
+        // Compact: the heavy fields wait behind a details toggle; the chips
+        // above already show what the line parsed.
+        compact === true ? h('button', {
+          type: 'button',
+          className: 'dsh-plan-more',
+          'aria-expanded': moreOpen,
+          'aria-controls': 'plan-todo-more',
+          onClick: () => { setMoreOpen(!moreOpen); },
+        }, h(ChevronGlyph), t('more.options'),
+          moreOpen ? null : h('span', { className: 'dsh-plan-more-summary' }, t('more.summary'))) : null,
+        compact === true && !moreOpen ? null : h('div', { className: 'dsh-plan-smart-fields', id: 'plan-todo-more' },
           h('label', { className: 'dsh-plan-time-field' },
             h('span', { className: 'dsh-plan-time-field-label' }, t('field.date')),
             h('input', {
@@ -1793,7 +1932,7 @@ window.__ModuleLoader__.load({
             }),
           ),
         ),
-        advanced === true ? h(RepeatControls, {
+        advanced === true && (compact !== true || moreOpen) ? h(RepeatControls, {
           t, freq, weekdays, every, monthDay, until,
           onFreq: (value) => { setFreq(value); setError(null); },
           onWeekdays: setWeekdays,
@@ -1801,7 +1940,7 @@ window.__ModuleLoader__.load({
           onMonthDay: setMonthDay,
           onUntil: setUntil,
         }) : null,
-        advanced === true && fixedPlanId === undefined && plansList.length > 0 ? h('div', { className: 'dsh-plan-repeat-controls' },
+        advanced === true && fixedPlanId === undefined && plansList.length > 0 && (compact !== true || moreOpen) ? h('div', { className: 'dsh-plan-repeat-controls' },
           h('label', { className: 'dsh-plan-time-field' },
             h('span', { className: 'dsh-plan-time-field-label' }, t('plan.pick')),
             h('select', {
@@ -1816,7 +1955,7 @@ window.__ModuleLoader__.load({
             ),
           ),
         ) : null,
-        h('label', { className: 'dsh-plan-field' },
+        compact === true && !moreOpen ? null : h('label', { className: 'dsh-plan-field' },
           h('span', { className: 'dsh-plan-time-field-label' }, t('edit.notes.label')),
           h('textarea', {
             className: 'dsh-plan-notes-create',
@@ -1950,6 +2089,194 @@ window.__ModuleLoader__.load({
      * rule can be changed or cleared in place. `dateOnly` mode (plan
      * deadlines) edits a plain date the caller saves as that day's end.
      */
+    /** One parsed-field chip: the muted field name (when it has one) and its value. */
+    function ParsedChip({ name, value }) {
+      return h('span', { className: 'dsh-plan-kv' }, name !== null ? h('i', null, name) : null, value);
+    }
+
+    /**
+     * The inline step composer under an expanded plan: one smart line (the
+     * plan is fixed) whose parsed date, time, repeat, priority, and tags
+     * show as chips, an optional details row to correct them by hand, and
+     * Enter adding the step while the line stays open for the next one.
+     * Escape folds back to the ghost row. It mounts only after an explicit
+     * click on that row, so its focus never steals a scroll from a card
+     * that merely expanded to be read.
+     */
+    function QuickStepForm(props) {
+      const { t, plans, todayStart, submitLabel, placeholderKey, onEscape, onSubmit } = props;
+      const plansList = Array.isArray(plans) ? plans : [];
+      const [smart, setSmart] = React.useState('');
+      const [title, setTitle] = React.useState('');
+      const [date, setDate] = React.useState('');
+      const [start, setStart] = React.useState('');
+      const [end, setEnd] = React.useState('');
+      const [freq, setFreq] = React.useState('none');
+      const [weekdays, setWeekdays] = React.useState([]);
+      const [every, setEvery] = React.useState('2');
+      const [monthDay, setMonthDay] = React.useState('1');
+      const [until, setUntil] = React.useState('');
+      const [priority, setPriority] = React.useState('');
+      const [tags, setTags] = React.useState('');
+      const [more, setMore] = React.useState(false);
+      const [error, setError] = React.useState(null);
+
+      const clearFields = () => {
+        setTitle('');
+        setDate('');
+        setStart('');
+        setEnd('');
+        setFreq('none');
+        setWeekdays([]);
+        setUntil('');
+        setPriority('');
+        setTags('');
+      };
+
+      const onSmartChange = (value) => {
+        setSmart(value);
+        setError(null);
+        // An emptied line drops every parsed field with it, so the next
+        // sentence never inherits the previous one's date or priority.
+        if (value.trim() === '') { clearFields(); return; }
+        const next = parseSmartInput(value, plansList, todayStart);
+        setTitle(next.text);
+        if (next.date !== null) setDate(next.date);
+        if (next.start !== null) setStart(next.start);
+        if (next.end !== null) setEnd(next.end);
+        if (next.repeat !== null) {
+          setFreq(next.repeat.freq);
+          if (next.repeat.freq === 'weekly') setWeekdays(next.repeat.weekdays);
+          if (next.repeat.freq === 'interval') setEvery(String(next.repeat.days));
+          if (next.repeat.freq === 'monthly') setMonthDay(String(next.repeat.day));
+        }
+        if (next.until !== null) setUntil(next.until);
+        if (next.priority !== null) setPriority(next.priority);
+        if (next.tags !== null) setTags(tagsInputOf(next.tags));
+      };
+
+      const submit = (event) => {
+        event.preventDefault();
+        const cleanTitle = title.trim();
+        if (cleanTitle === '') { setError(t('add.error.text')); return; }
+        const repeat = buildRepeatOf(freq, weekdays, every, monthDay, until);
+        if (date === '' && (start !== '' || end !== '')) { setError(t('add.error.date')); return; }
+        const times = resolveTimes(date, start, end);
+        const tagList = parseTagsInput(tags);
+        void (async () => {
+          if (await onSubmit({
+            text: cleanTitle,
+            ...(times.start !== null ? { start: times.start } : {}),
+            ...(times.due !== null ? { due: times.due } : {}),
+            ...(repeat !== null ? { repeat } : {}),
+            ...(priority !== '' ? { priority } : {}),
+            ...(tagList.length > 0 ? { tags: tagList } : {}),
+          })) {
+            setSmart('');
+            clearFields();
+            setError(null);
+          }
+        })();
+      };
+
+      const repeat = buildRepeatOf(freq, weekdays, every, monthDay, until);
+      const chips = fieldChipsOf({ date, start, end, repeat, priority, tags: parseTagsInput(tags) }, todayStart, t);
+      return h('form', { className: 'dsh-plan-quick', onSubmit: submit, 'data-testid': 'plan-step-quick' },
+        h('div', { className: 'dsh-plan-quick-row' },
+          h('span', { className: 'dsh-plan-ghost-plus', 'aria-hidden': true }),
+          h('input', {
+            className: 'dsh-plan-quick-input',
+            type: 'text',
+            value: smart,
+            maxLength: MAX_TEXT,
+            placeholder: t(placeholderKey !== undefined ? placeholderKey : 'plan.step.placeholder'),
+            'aria-label': t('plan.step.open'),
+            // Explicitly opened by the ghost-row click: focusing is the point.
+            autoFocus: true,
+            'data-testid': 'plan-step-quick-input',
+            onChange: (event) => { onSmartChange(event.target.value); },
+            onKeyDown: (event) => {
+              if (event.key === 'Escape' && onEscape !== undefined) {
+                event.preventDefault();
+                event.stopPropagation();
+                onEscape();
+              }
+            },
+          }),
+          h('div', { className: 'dsh-plan-quick-side' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-more',
+              'aria-expanded': more,
+              'aria-controls': 'plan-step-quick-more',
+              onClick: () => { setMore(!more); },
+            }, h(ChevronGlyph), t('more.options')),
+            h('button', { className: 'dsh-plan-add dsh-plan-add-sm', type: 'submit', disabled: title.trim() === '' }, submitLabel),
+          ),
+        ),
+        h('div', { className: 'dsh-plan-quick-foot' },
+          chips.map((chip) => h(ParsedChip, { key: chip.key, name: chip.label, value: chip.value })),
+          smart.trim() === ''
+            ? h('span', { className: 'dsh-plan-quick-hint' }, t('plan.step.quick.hint'))
+            : (chips.length === 0 ? h('span', { className: 'dsh-plan-quick-hint' }, t('plan.step.quick.plain')) : null),
+        ),
+        more ? h('div', { className: 'dsh-plan-smart-fields dsh-plan-quick-more', id: 'plan-step-quick-more' },
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('field.date')),
+            h('input', {
+              className: 'dsh-plan-time', type: 'date', value: date,
+              'aria-label': t('field.date'),
+              onChange: (event) => { setDate(event.target.value); },
+            }),
+          ),
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('start.short')),
+            h('input', {
+              className: 'dsh-plan-time', type: 'time', value: start,
+              'aria-label': t('start.label'),
+              onChange: (event) => { setStart(event.target.value); },
+            }),
+          ),
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('end.short')),
+            h('input', {
+              className: 'dsh-plan-time', type: 'time', value: end,
+              'aria-label': t('add.time'),
+              onChange: (event) => { setEnd(event.target.value); },
+            }),
+          ),
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('priority.label')),
+            h('select', {
+              className: 'dsh-plan-select',
+              value: priority,
+              'aria-label': t('priority.label'),
+              onChange: (event) => { setPriority(event.target.value); },
+            },
+              h('option', { value: '' }, t('priority.none')),
+              h('option', { value: 'q1' }, t('priority.q1')),
+              h('option', { value: 'q2' }, t('priority.q2')),
+              h('option', { value: 'q3' }, t('priority.q3')),
+              h('option', { value: 'q4' }, t('priority.q4')),
+            ),
+          ),
+          h('label', { className: 'dsh-plan-time-field' },
+            h('span', { className: 'dsh-plan-time-field-label' }, t('tags.label')),
+            h('input', {
+              className: 'dsh-plan-time',
+              type: 'text',
+              value: tags,
+              maxLength: 200,
+              placeholder: t('tags.placeholder'),
+              'aria-label': t('tags.label'),
+              onChange: (event) => { setTags(event.target.value); },
+            }),
+          ),
+        ) : null,
+        error !== null ? h('p', { className: 'dsh-plan-hint', role: 'alert' }, error) : null,
+      );
+    }
+
     /**
      * The paste-to-import form: markdown builds plans and todos (each line
      * re-running the smart parser), a JSON backup merges. The preview line
@@ -2082,6 +2409,11 @@ window.__ModuleLoader__.load({
   --plan-q3: light-dark(#4176e6, #7aaaff);
   --plan-q4: #1a7f37;
   --plan-q4: light-dark(#1a7f37, #3fb950);
+  /* The panel's own blue accent for progress, completion, and parsed-field
+     chips: the host's brand-primary is near-black in DSH, which reads as a
+     disabled state for these fills. */
+  --plan-accent: #4176e6;
+  --plan-accent: light-dark(#4176e6, #7aaaff);
 }
 .dsh-plan-page *, .dsh-plan-page *::before, .dsh-plan-page *::after { box-sizing: border-box; }
 .dsh-plan-scroll {
@@ -2379,6 +2711,67 @@ window.__ModuleLoader__.load({
 .dsh-plan-check:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 1px;
+}
+/* Todo rows lead with a priority-colored dot (gray when unranked) that
+   morphs into the checkbox on hover and stays a filled, checked box once
+   done. The plan-card header keeps the plain checkbox above: a plan is not
+   a step. */
+.dsh-plan-check.dsh-plan-dot {
+  --plan-dot: color-mix(in srgb, var(--dsw-alias-label-primary) 42%, transparent);
+  /* A 24px hit area around the same visual center as the old 18px box. */
+  width: 24px;
+  height: 24px;
+  margin: -1px -3px 0 -3px;
+  border-color: transparent;
+  background: transparent;
+  /* The dot/box (::before) and the check (::after) share one grid cell;
+     center both so the check lands in the middle of the filled box. */
+  place-items: center;
+}
+/* Ranked items: the dot, the hover box, and the done fill all take the
+   quadrant color. These must outrank the base rule above, hence the
+   three-class selectors. */
+.dsh-plan-check.dsh-plan-dot.dsh-plan-dot-q1 { --plan-dot: var(--plan-q1); }
+.dsh-plan-check.dsh-plan-dot.dsh-plan-dot-q2 { --plan-dot: var(--plan-q2); }
+.dsh-plan-check.dsh-plan-dot.dsh-plan-dot-q3 { --plan-dot: var(--plan-q3); }
+.dsh-plan-check.dsh-plan-dot.dsh-plan-dot-q4 { --plan-dot: var(--plan-q4); }
+.dsh-plan-check.dsh-plan-dot::before,
+.dsh-plan-check.dsh-plan-dot::after { grid-area: 1 / 1; }
+.dsh-plan-check.dsh-plan-dot::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--plan-dot);
+  transition: width 0.16s ease, height 0.16s ease, border-radius 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+@media (hover: hover) {
+  .dsh-plan-check.dsh-plan-dot:hover {
+    border-color: transparent;
+    background: transparent;
+  }
+  .dsh-plan-check.dsh-plan-dot:hover::before {
+    width: 16px;
+    height: 16px;
+    box-sizing: border-box;
+    border: 1.5px solid var(--plan-dot);
+    border-radius: 5px;
+    background: transparent;
+  }
+}
+.dsh-plan-check.dsh-plan-dot:checked {
+  border-color: transparent;
+  background: transparent;
+}
+.dsh-plan-check.dsh-plan-dot:checked::before {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--plan-dot);
+}
+/* An unranked item completes in the panel's accent blue. */
+.dsh-plan-check.dsh-plan-dot:checked:not(.dsh-plan-dot-q1):not(.dsh-plan-dot-q2):not(.dsh-plan-dot-q3):not(.dsh-plan-dot-q4) {
+  --plan-dot: var(--plan-accent);
 }
 .dsh-plan-main-col {
   display: flex;
@@ -3103,31 +3496,73 @@ window.__ModuleLoader__.load({
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 1px;
 }
+/* The new-todo / new-plan dialog: a dimmed backdrop with a centered card,
+   above the kbd help and confirm layers. */
 .dsh-plan-popover-overlay {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 70;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent);
 }
 .dsh-plan-popover {
-  position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
-  z-index: 50;
-  width: min(440px, 92vw);
-  padding: 16px;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 71;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 14px 18px 18px;
   border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
-  box-shadow: 0 8px 28px color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--dsw-alias-label-primary) 28%, transparent);
+  transform: translate(-50%, -50%);
 }
+.dsh-plan-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dsh-plan-dialog-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-dialog-close:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-dialog-close:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+/* The large segmented control: it names what the dialog creates. */
 .dsh-plan-segmented {
+  flex: 1;
   display: flex;
   gap: 4px;
-  margin-bottom: 10px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
 }
 .dsh-plan-segment {
   flex: 1;
-  height: 28px;
+  height: 32px;
   padding: 0 10px;
   border: 0;
   border-radius: 8px;
@@ -3135,20 +3570,88 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 13px;
+  font-weight: 500;
   line-height: 22px;
   cursor: pointer;
 }
 @media (hover: hover) {
-  .dsh-plan-segment:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+  .dsh-plan-segment:hover { color: var(--dsw-alias-label-primary); }
 }
 .dsh-plan-segment-on {
-  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-primary);
-  font-weight: 500;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
 }
 .dsh-plan-segment:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+.dsh-plan-segment:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+/* The details toggle under a compact form, and the parsed-field chips. */
+.dsh-plan-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-more:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-more:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-more > svg { transition: transform 0.18s; }
+.dsh-plan-more[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.dsh-plan-more-summary {
+  margin-left: 2px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-plan-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dsh-plan-chips:empty { display: none; }
+.dsh-plan-kv {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--plan-accent) 32%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--plan-accent) 9%, transparent);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-kv > i {
+  font-style: normal;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-plan-add-sm {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
 }
 .dsh-plan-smart-form { display: flex; flex-direction: column; gap: 10px; }
 .dsh-plan-field {
@@ -3434,18 +3937,108 @@ window.__ModuleLoader__.load({
 .dsh-plan-progress-fill {
   height: 100%;
   border-radius: 2px;
-  background: var(--dsw-alias-brand-primary);
+  background: var(--plan-accent);
 }
 .dsh-plan-card-body {
   margin-top: 10px;
 }
-.dsh-plan-step-form {
+/* The ghost row closing an expanded plan: one quiet line whose dashed
+   placeholder sits exactly where the new step's checkbox will land. */
+.dsh-plan-ghost {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% - 9px);
+  height: 34px;
+  margin: 2px 4px 8px 5px;
+  padding: 0 10px 0 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+@media (hover: hover) {
+  .dsh-plan-ghost:hover {
+    background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-plan-ghost:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+.dsh-plan-ghost-plus {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.dsh-plan-ghost-plus::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 1.5px dashed color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent);
+  border-radius: 6px;
+}
+.dsh-plan-ghost:hover .dsh-plan-ghost-plus::before { border-color: var(--dsw-alias-brand-primary); }
+/* The inline step composer: one smart line in a focus-ringed box, the
+   parsed chips and a key hint under it, and the optional details row. */
+.dsh-plan-quick {
+  margin: 2px 4px 8px 1px;
+  padding: 6px 6px 6px 4px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plan-accent) 55%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--plan-accent) 14%, transparent);
+}
+.dsh-plan-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dsh-plan-quick-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
+.dsh-plan-quick-input:focus-visible { outline: none; }
+.dsh-plan-quick-input::placeholder { color: var(--dsw-alias-label-secondary); }
+.dsh-plan-quick-side {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.dsh-plan-quick-foot {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 6px 0 0 38px;
 }
-.dsh-plan-step-form .dsh-plan-input { min-width: 160px; }
+.dsh-plan-quick-hint {
+  margin-left: auto;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-plan-quick-more {
+  margin-top: 8px;
+  padding-left: 38px;
+}
+.dsh-plan-quick-more .dsh-plan-time { width: 100%; }
 .dsh-plan-note {
   margin: 0;
   padding: 8px 10px;
@@ -3525,7 +4118,8 @@ window.__ModuleLoader__.load({
   opacity: 0;
   transition: opacity 0.15s;
 }
-.dsh-plan-prio-q1, .dsh-plan-prio-q2, .dsh-plan-prio-q3, .dsh-plan-prio-q4 { opacity: 1; }
+/* The leading dot already carries the priority color, so the quadrant
+   button waits for a hover (or a keyboard focus) in every row. */
 .dsh-plan-row:hover .dsh-plan-prio, .dsh-plan-trow:hover .dsh-plan-prio,
 .dsh-plan-row:focus-within .dsh-plan-prio, .dsh-plan-trow:focus-within .dsh-plan-prio { opacity: 1; }
 @media (hover: none) {
@@ -4465,8 +5059,12 @@ window.__ModuleLoader__.load({
 .dsh-plan-stage-check { width: 9px; height: 5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: rotate(-45deg) translateY(-1px); display: block; }
 .dsh-plan-stages .dsh-plan-stage-dot { width: 14px; height: 14px; }
 
-/* Wizard overlay */
-.dsh-plan-wiz { position: absolute; inset: 0; z-index: 30; display: flex; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
+/* Wizard overlay. The overlay is the size container (an element cannot query
+   itself, hence the inner wrapper that carries the flex direction), so the
+   rail adapts to the panel's width rather than the window's: the panel may
+   sit in a narrow sidebar. */
+.dsh-plan-wiz { position: absolute; inset: 0; z-index: 30; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); container-type: inline-size; }
+.dsh-plan-wiz-inner { display: flex; width: 100%; height: 100%; }
 .dsh-plan-wiz-side { flex: none; width: 236px; box-sizing: border-box; padding: 26px 18px 24px 28px; border-right: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base)); display: flex; flex-direction: column; }
 .dsh-plan-wiz-goal { margin: 6px 0 18px; font-size: 14px; line-height: 21px; font-weight: 500; }
 .dsh-plan-wiz-steps { list-style: none; margin: 0; padding: 0; }
@@ -4491,14 +5089,18 @@ window.__ModuleLoader__.load({
 .dsh-plan-written-icon { width: 48px; height: 48px; margin: 0 auto 14px; border-radius: 24px; background: var(--dsw-alias-brand-primary); display: grid; place-items: center; }
 .dsh-plan-written-icon .dsh-plan-stage-check { width: 16px; height: 9px; border-width: 3px; }
 
-/* Understand: fields */
-.dsh-plan-fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.dsh-plan-field { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent); background: var(--plan-soft); font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.dsh-plan-field-label { white-space: nowrap; }
-.dsh-plan-field-input { border: 0; background: none; font: inherit; font-size: 14px; color: var(--dsw-alias-label-primary); padding: 0; min-width: 0; color-scheme: inherit; }
-.dsh-plan-field-input:focus { outline: none; }
-.dsh-plan-field-static { cursor: default; }
-.dsh-plan-field-scope { font-size: 14px; color: var(--dsw-alias-label-primary); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Understand: the parsed fields as editable chips, aligned in a grid.
+   Its own class names: .dsh-plan-field is the add form's column field and
+   .dsh-plan-chip the plan card's tag badge. */
+.dsh-plan-fieldchips { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-top: 16px; }
+.dsh-plan-fieldchip { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 6px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent); background: var(--plan-soft); font-size: 12px; color: var(--dsw-alias-label-secondary); cursor: text; transition: border-color .12s ease, box-shadow .12s ease; }
+.dsh-plan-fieldchip:focus-within { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 70%, transparent); box-shadow: 0 0 0 3px var(--plan-soft); }
+.dsh-plan-fieldchip-wide { grid-column: 1 / -1; }
+.dsh-plan-fieldchip-label { flex: none; min-width: 4em; line-height: 22px; white-space: nowrap; }
+.dsh-plan-fieldchip-input { flex: 1 1 0; min-width: 0; height: 24px; border: 0; background: none; font: inherit; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); padding: 0; color-scheme: inherit; text-overflow: ellipsis; }
+.dsh-plan-fieldchip-input:focus { outline: none; }
+.dsh-plan-fieldchip-static { cursor: default; }
+.dsh-plan-fieldchip-scope { flex: 1 1 0; min-width: 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Research: facts */
 .dsh-plan-facts { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -4508,6 +5110,29 @@ window.__ModuleLoader__.load({
 .dsh-plan-fact-warn .dsh-plan-fact-mark { background: color-mix(in srgb, var(--plan-q2) 16%, transparent); color: var(--plan-q2); }
 .dsh-plan-manual { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-interactive-bg-hover)); font-size: 14px; line-height: 22px; }
 .dsh-plan-manual p { margin: 0 0 10px; }
+.dsh-plan-manual p.dsh-plan-manual-reason { color: var(--plan-q2); }
+/* Research: the generator's live activity (the host-written trail) */
+.dsh-plan-live { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 10px 12px; border-radius: 12px; background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-interactive-bg-hover)); transition: box-shadow .2s ease; }
+.dsh-plan-live-slow { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plan-q2) 45%, transparent); }
+.dsh-plan-live .dsh-plan-pulse { width: 18px; height: 18px; margin-top: 2px; }
+.dsh-plan-live .dsh-plan-pulse::before { width: 6px; height: 6px; }
+.dsh-plan-live-main { flex: 1; min-width: 0; }
+.dsh-plan-live-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 22px; }
+.dsh-plan-live-label { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--dsw-alias-label-primary); }
+.dsh-plan-live-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-plan-live-time { flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.dsh-plan-live-state { flex: none; display: inline-block; width: 14px; text-align: center; font-size: 12px; font-weight: 700; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-live-state-run { color: var(--dsw-alias-brand-primary); animation: dsh-plan-spin 1.2s linear infinite; }
+.dsh-plan-live-state-done { color: var(--plan-q4); }
+.dsh-plan-live-state-error { color: var(--plan-q2); }
+@keyframes dsh-plan-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .dsh-plan-live-state-run { animation: none; } }
+.dsh-plan-trail { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-trail-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.dsh-plan-trail-row time { flex: none; font-variant-numeric: tabular-nums; }
+.dsh-plan-trail-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-plan-research-hint { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-research-hint-warn { color: var(--plan-q2); }
 
 /* Decide: questions */
 .dsh-plan-audit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; }
@@ -4576,14 +5201,34 @@ window.__ModuleLoader__.load({
   .dsh-plan-wiz-bar { padding: 12px 24px; }
   .dsh-plan-opts { grid-template-columns: 1fr; }
 }
+/* The same fallbacks keyed to the panel's width, not the window's. */
+@container (max-width: 899px) {
+  .dsh-plan-two { grid-template-columns: minmax(0, 1fr); }
+  .dsh-plan-opts { grid-template-columns: 1fr; }
+}
+/* A narrow panel: the rail becomes a strip above the step, so the step keeps its width. */
+@container (max-width: 719px) {
+  .dsh-plan-wiz-inner { flex-direction: column; }
+  .dsh-plan-wiz-side { width: auto; padding: 16px 20px 12px; border-right: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+  .dsh-plan-wiz-goal { margin: 4px 0 12px; font-size: 13px; line-height: 20px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .dsh-plan-wiz-steps { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .dsh-plan-wiz-steps .dsh-plan-stage { flex: 0 1 auto; min-width: 0; align-items: center; gap: 5px; padding: 0; font-size: 12px; }
+  .dsh-plan-wiz-steps .dsh-plan-stage::before { display: none; }
+  .dsh-plan-wiz-steps .dsh-plan-stage-dot { width: 16px; height: 16px; }
+  .dsh-plan-stage-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dsh-plan-stage-label small { display: none; }
+  .dsh-plan-wiz-foot { display: none; }
+  .dsh-plan-wiz-body { padding: 20px 20px 16px; }
+  .dsh-plan-wiz-bar { padding: 12px 20px 14px; }
+}
 `;
 
     // ── Plan generator (the wizard; see GENERATOR-SPEC §6) ──
 
     /** The wizard's five stages, in order; a record's status names its stage. */
     const GEN_STAGES = ['parsing', 'researching', 'asking', 'preview', 'committed']
-    /** Stage index per status; `drafting` shares the preview's slot as its "working" state. */
-    const GEN_STAGE_OF = { parsing: 0, researching: 1, asking: 2, drafting: 3, preview: 4, committed: 4, failed: -1, cancelled: -1 }
+    /** Stage index per status; `drafting` and answered research share the preview's slot as its "working" state. */
+    const GEN_STAGE_OF = { parsing: 0, researching: 1, asking: 2, drafting: 3, preview: 3, committed: 4, failed: -1, cancelled: -1 }
     /** Statuses that still count as an unfinished generation. */
     const GEN_ACTIVE = ['parsing', 'researching', 'asking', 'drafting', 'preview']
     /** Daily budgets the Understand step offers, in minutes. */
@@ -4649,6 +5294,145 @@ window.__ModuleLoader__.load({
       return Number.isInteger(hours) ? String(hours) : hours.toFixed(1).replace(/\.0$/, '')
     }
 
+    /** Seconds since `from`, re-rendered every second while `active` and the caller is mounted. */
+    function useElapsed(from, active = true) {
+      const [now, setNow] = React.useState(Date.now())
+      React.useEffect(() => {
+        if (!active) return undefined
+        const timer = window.setInterval(() => { setNow(Date.now()); }, 1000)
+        return () => { window.clearInterval(timer) }
+      }, [active])
+      const start = typeof from === 'number' && Number.isFinite(from) ? from : now
+      return Math.max(0, Math.floor((now - start) / 1000))
+    }
+
+    /** "m:ss" for a duration in seconds. */
+    function formatElapsed(seconds) {
+      return Math.floor(seconds / 60) + ':' + pad2(seconds % 60)
+    }
+
+    /** "hh:mm:ss" on the wall clock for one activity entry. */
+    function clockTime(at) {
+      const date = new Date(typeof at === 'number' ? at : Date.now())
+      return pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds())
+    }
+
+    /**
+     * The research/drafting clock: seconds elapsed since `since` (the record's
+     * start, or the answer time once drafting), seconds since the generator
+     * last showed life, and whether that silence has passed `slowAfter`.
+     */
+    function useActivityClock(record, since, slowAfter) {
+      const start = typeof since === 'number' && Number.isFinite(since) ? since : record.createdAt
+      const elapsed = useElapsed(start)
+      const lastAt = typeof record.lastActivityAt === 'number' ? Math.max(record.lastActivityAt, start) : start
+      const idle = Math.max(0, elapsed - Math.floor((lastAt - start) / 1000))
+      return { elapsed, idle, slow: idle >= slowAfter }
+    }
+
+    /** Whether the user's answers are in, so research is really the drafting that follows. */
+    function generationAnswered(record) {
+      return Array.isArray(record.questions) && record.questions.some((question) => question !== null && typeof question === 'object' && question.answer !== undefined)
+    }
+
+    /**
+     * The stage a record is on. Answered research is already the drafting
+     * step — the preview's working state — rather than the research step it
+     * returned to in the state machine.
+     */
+    function stageOf(record) {
+      if (record.status === 'researching' && generationAnswered(record)) return 3
+      const index = GEN_STAGE_OF[record.status]
+      return index !== undefined ? index : -1
+    }
+
+    /**
+     * The text of one activity entry — what the generator is doing in its
+     * conversation, written by the host from the committed session events.
+     */
+    function activityLabel(entry, t) {
+      if (entry.kind === 'think') return t('gen.activity.think')
+      if (entry.kind === 'say') return '“' + entry.text + '”'
+      if (entry.kind === 'turn-end') return t('gen.activity.turnEnd')
+      return t('gen.activity.tool', { name: entry.name }) + (typeof entry.hint === 'string' && entry.hint !== '' ? ' · ' + entry.hint : '')
+    }
+
+    /** A tool entry's state glyph: running until its result, then done or failed. */
+    function ActivityGlyph(props) {
+      const { entry, t } = props
+      if (entry === undefined || entry.kind !== 'tool') return null
+      const state = entry.done === true ? (entry.error === true ? 'error' : 'done') : 'run'
+      const glyph = state === 'run' ? '⟳' : state === 'done' ? '✓' : '✗'
+      return h('span', { className: 'dsh-plan-live-state dsh-plan-live-state-' + state, role: 'img', 'aria-label': t('gen.activity.' + (state === 'run' ? 'running' : state === 'done' ? 'done' : 'failed')) }, glyph)
+    }
+
+    /**
+     * The generator's live block: what it is doing right now (a model call in
+     * progress is named by `thinkLabel`, with the characters streamed so far
+     * while the answer is being composed), the time elapsed from `clock`, and
+     * the trail before it. `emptyLabel` stands in before the first entry.
+     */
+    function LiveActivity(props) {
+      const { t, record, clock, thinkLabel, emptyLabel } = props
+      const activity = Array.isArray(record.activity) ? record.activity : []
+      const latest = activity.length > 0 ? activity[activity.length - 1] : undefined
+      // A model call whose stream is still flowing: the host refreshes the
+      // stamp at least once a second while tokens arrive.
+      const streaming = typeof record.streamChars === 'number' && record.streamChars > 0 && clock.idle < 3
+        && (latest === undefined || latest.kind === 'think')
+      const headLabel = latest === undefined ? emptyLabel
+        : latest.kind === 'think' ? (streaming ? thinkLabel + ' · ' + t('gen.activity.chars', { count: record.streamChars }) : thinkLabel)
+          : activityLabel(latest, t)
+      return h('div', { className: 'dsh-plan-live' + (clock.slow ? ' dsh-plan-live-slow' : ''), 'data-testid': 'plan-gen-activity' },
+        h('span', { className: 'dsh-plan-pulse', 'aria-hidden': 'true' }),
+        h('div', { className: 'dsh-plan-live-main' },
+          h('div', { className: 'dsh-plan-live-head' },
+            h('span', { className: 'dsh-plan-live-label', 'aria-live': 'polite' },
+              h('span', { className: 'dsh-plan-live-text' }, headLabel),
+              h(ActivityGlyph, { entry: latest, t }),
+            ),
+            h('span', { className: 'dsh-plan-live-time' }, t('gen.activity.elapsed', { time: formatElapsed(clock.elapsed) })),
+          ),
+          activity.length > 1 ? h('ul', { className: 'dsh-plan-trail', 'aria-label': t('gen.activity.trail') },
+            activity.slice(0, -1).reverse().slice(0, 4).map((entry, index) => h('li', { key: String(activity.length - 2 - index) + ':' + String(entry.at), className: 'dsh-plan-trail-row' },
+              h('time', null, clockTime(entry.at)),
+              h('span', { className: 'dsh-plan-trail-text' }, activityLabel(entry, t), ' ', h(ActivityGlyph, { entry, t })),
+            )),
+          ) : null,
+        ),
+      )
+    }
+
+    /** The manual-mode note: how the user carries prompts, with the copy button for `stage`. */
+    function ManualNote(props) {
+      const { t, record, stage } = props
+      const started = record.facts.length > 0 || record.questions.length > 0
+      const note = stage === 'answers' ? t('gen.manual.answered') : started ? t('gen.manual.started') : t('gen.manual.body')
+      return h('div', { className: 'dsh-plan-manual', 'data-testid': 'plan-gen-manual' },
+        record.launchError !== undefined ? h('p', { className: 'dsh-plan-manual-reason' }, t('gen.manual.launchFailed', { reason: record.launchError })) : null,
+        h('p', null, note),
+        stage !== null ? h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: () => { props.onCopyPrompt(stage); } }, t(stage === 'answers' ? 'gen.manual.copy.answers' : 'gen.banner.copy')) : null,
+      )
+    }
+
+    /**
+     * Which prompt a manual-mode record hands the user for its conversation,
+     * by intent: 'copy' is the panel's main button — 'answers' once the
+     * questions are answered, 'generator' before any conversation has
+     * reported, null while the generator is simply working — and 'skip' is
+     * the skip button — 'skip' for a running conversation, else 'generator'.
+     * Session-mode records need no pasted prompt and yield null.
+     */
+    function manualPromptStage(record, intent = 'copy') {
+      if (record === null || typeof record !== 'object' || record.mode !== 'manual' || record.sessionId !== undefined) return null
+      const questions = Array.isArray(record.questions) ? record.questions : []
+      const answered = questions.some((question) => question !== null && typeof question === 'object' && question.answer !== undefined)
+      const started = questions.length > 0 || (Array.isArray(record.facts) ? record.facts : []).length > 0
+      if (intent === 'skip') return started ? 'skip' : 'generator'
+      if (answered) return 'answers'
+      return started ? null : 'generator'
+    }
+
     /** The one-line goal bar above the Plans tab: Enter or the button starts a generation. */
     function GoalBar(props) {
       const { t } = props
@@ -4702,7 +5486,7 @@ window.__ModuleLoader__.load({
     /** The five-stage progress of one generation, horizontal (banner) or vertical (wizard rail). */
     function StageRail(props) {
       const { t, record, vertical } = props
-      const current = GEN_STAGE_OF[record.status] !== undefined ? GEN_STAGE_OF[record.status] : -1
+      const current = stageOf(record)
       const stageKey = (index) => 'gen.stage.' + GEN_STAGES[index]
       return h(vertical ? 'ol' : 'div', {
         className: vertical ? 'dsh-plan-wiz-steps' : 'dsh-plan-stages',
@@ -4720,7 +5504,7 @@ window.__ModuleLoader__.load({
             vertical && index === 0 && record.parsed !== undefined ? h('small', null, stageHint(record, index, t)) : null,
             vertical && index === 1 && record.facts !== undefined ? h('small', null, t('gen.rail.facts', { count: record.facts.length })) : null,
             vertical && index === 2 && record.questions !== undefined ? h('small', null, t('gen.rail.questions', { count: record.questions.length })) : null,
-            vertical && index === 4 && record.summary !== undefined ? h('small', null, t('gen.rail.steps', { count: record.draft !== undefined ? record.draft.steps.length : 0 })) : null,
+            vertical && index === 3 && record.summary !== undefined ? h('small', null, t('gen.rail.steps', { count: record.draft !== undefined ? record.draft.steps.length : 0 })) : null,
           ),
         )
       }))
@@ -4738,16 +5522,32 @@ window.__ModuleLoader__.load({
     /** The slim banner shown while a generation runs outside the wizard. */
     function GenBanner(props) {
       const { t, record } = props
+      // In manual mode the user carries prompts: the opening one until the
+      // questions are answered, then the follow-up for the same conversation.
       const manual = record.mode === 'manual' && record.sessionId === undefined
-      return h('section', { className: 'dsh-plan-banner', role: 'status', 'aria-live': 'polite', 'data-testid': 'plan-gen-banner' },
+      const stage = manualPromptStage(record)
+      const answered = stage === 'answers'
+      const researching = record.status === 'researching'
+      const elapsed = useElapsed(record.createdAt, researching)
+      const activity = Array.isArray(record.activity) ? record.activity : []
+      const latest = activity.length > 0 ? activity[activity.length - 1] : undefined
+      return h('section', { className: 'dsh-plan-banner', 'data-testid': 'plan-gen-banner' },
         h('span', { className: 'dsh-plan-pulse', 'aria-hidden': 'true' }),
         h('div', { className: 'dsh-plan-banner-main' },
-          h('div', { className: 'dsh-plan-banner-title' }, t('gen.banner.title', { title: record.parsed !== undefined && record.parsed.title ? record.parsed.title : record.goal })),
+          h('div', { className: 'dsh-plan-banner-title', role: 'status' }, t('gen.banner.title', { title: record.parsed !== undefined && record.parsed.title ? record.parsed.title : record.goal })),
           h(StageRail, { t, record }),
-          manual && record.status === 'researching' ? h('div', { className: 'dsh-plan-banner-note' }, t('gen.banner.manual')) : null,
+          researching ? h('div', { className: 'dsh-plan-banner-note' },
+            manual
+              ? (record.launchError !== undefined ? t('gen.manual.launchFailed', { reason: record.launchError }) : t('gen.banner.manual'))
+              : h(React.Fragment, null,
+                h('span', { role: 'status' }, latest !== undefined ? activityLabel(latest, t) : t('gen.activity.starting')),
+                ' — ',
+                t('gen.activity.elapsed', { time: formatElapsed(elapsed) }),
+              ),
+          ) : null,
         ),
         h('div', { className: 'dsh-plan-banner-acts' },
-          manual ? h('button', { type: 'button', className: 'dsh-plan-linkbtn', onClick: () => { props.onCopyPrompt(); } }, t('gen.banner.copy')) : null,
+          manual ? h('button', { type: 'button', className: 'dsh-plan-linkbtn', onClick: () => { props.onCopyPrompt(stage !== null ? stage : 'generator'); } }, t(answered ? 'gen.manual.copy.answers' : 'gen.banner.copy')) : null,
           record.status === 'preview' || record.status === 'asking'
             ? h('button', { type: 'button', className: 'dsh-plan-btn', onClick: props.onOpen }, t('gen.banner.resume'))
             : h('button', { type: 'button', className: 'dsh-plan-linkbtn', onClick: props.onOpen }, t('gen.banner.open')),
@@ -4756,12 +5556,15 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** One editable field of the Understand step. */
+    /**
+     * One editable field of the Understand step: a chip with the field name
+     * and its control in one row; `wide` chips span the whole grid row.
+     */
     function FieldChip(props) {
-      const { t, label, children } = props
-      return h('label', { className: 'dsh-plan-field' },
-        h('span', { className: 'dsh-plan-field-label' }, label),
-        children,
+      const { label, wide } = props
+      return h('label', { className: 'dsh-plan-fieldchip' + (wide === true ? ' dsh-plan-fieldchip-wide' : '') },
+        h('span', { className: 'dsh-plan-fieldchip-label' }, label),
+        props.children,
       )
     }
 
@@ -4793,14 +5596,14 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 1 })),
         h('h2', { className: 'dsh-plan-h2' }, t('gen.understand.title')),
         h('p', { className: 'dsh-plan-sub' }, t('gen.understand.sub')),
-        h('div', { className: 'dsh-plan-fields' },
-          h(FieldChip, { t, label: t('gen.field.title') },
-            h('input', { className: 'dsh-plan-field-input', value: title, onChange: (event) => { setTitle(event.target.value); }, 'aria-label': t('gen.field.title') })),
-          h(FieldChip, { t, label: t('gen.field.deadline') },
-            h('input', { className: 'dsh-plan-field-input', type: 'date', value: deadline, onChange: (event) => { setDeadline(event.target.value); }, 'aria-label': t('gen.field.deadline') })),
-          h(FieldChip, { t, label: t('gen.field.budget') },
+        h('div', { className: 'dsh-plan-fieldchips' },
+          h(FieldChip, { label: t('gen.field.title'), wide: true },
+            h('input', { className: 'dsh-plan-fieldchip-input', value: title, onChange: (event) => { setTitle(event.target.value); }, 'aria-label': t('gen.field.title') })),
+          h(FieldChip, { label: t('gen.field.deadline') },
+            h('input', { className: 'dsh-plan-fieldchip-input', type: 'date', value: deadline, onChange: (event) => { setDeadline(event.target.value); }, 'aria-label': t('gen.field.deadline') })),
+          h(FieldChip, { label: t('gen.field.budget') },
             h('select', {
-              className: 'dsh-plan-field-input',
+              className: 'dsh-plan-fieldchip-input',
               value: budget,
               onChange: (event) => { setBudget(event.target.value === '' ? '' : Number(event.target.value)); },
               'aria-label': t('gen.field.budget'),
@@ -4808,9 +5611,9 @@ window.__ModuleLoader__.load({
               h('option', { value: '' }, t('gen.field.none')),
               budgets.map((minutes) => h('option', { key: minutes, value: minutes }, t('gen.field.budget.value', { hours: budgetHours(minutes) }))),
             )),
-          parsed.scope !== undefined ? h('span', { className: 'dsh-plan-field dsh-plan-field-static' },
-            h('span', { className: 'dsh-plan-field-label' }, t('gen.field.scope')),
-            h('span', { className: 'dsh-plan-field-scope' }, parsed.scope),
+          parsed.scope !== undefined ? h('span', { className: 'dsh-plan-fieldchip dsh-plan-fieldchip-static', title: parsed.scope },
+            h('span', { className: 'dsh-plan-fieldchip-label' }, t('gen.field.scope')),
+            h('span', { className: 'dsh-plan-fieldchip-scope' }, parsed.scope),
           ) : null,
         ),
         h('div', { className: 'dsh-plan-wiz-note' }, t('gen.wizard.notwritten')),
@@ -4820,17 +5623,25 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** The Research step: facts stream in as the agent reports them. */
+    /**
+     * The Research step: the generator's live activity (what it is doing in
+     * its conversation, with the time elapsed and a nudge to skip when it
+     * goes quiet), then the facts as the agent reports them.
+     */
     function ResearchStep(props) {
       const { t, record } = props
+      // In manual mode the user is the transport between the panel and a
+      // conversation: the opening prompt until a conversation reports, the
+      // follow-up once the questions are answered, and nothing to copy while
+      // the generator is simply working.
+      const manual = record.mode === 'manual' && record.sessionId === undefined
+      const clock = useActivityClock(record, record.createdAt, 60)
       return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-research' },
         h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 2 })),
         h('h2', { className: 'dsh-plan-h2' }, t('gen.research.title')),
         h('p', { className: 'dsh-plan-sub' }, t('gen.research.sub')),
-        record.mode === 'manual' && record.facts.length === 0 ? h('div', { className: 'dsh-plan-manual' },
-          h('p', null, t('gen.manual.body')),
-          h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onCopyPrompt }, t('gen.banner.copy')),
-        ) : null,
+        h(LiveActivity, { t, record, clock, thinkLabel: t('gen.activity.think'), emptyLabel: manual ? t('gen.activity.manual') : t('gen.activity.starting') }),
+        manual ? h(ManualNote, { t, record, stage: manualPromptStage(record), onCopyPrompt: props.onCopyPrompt }) : null,
         record.facts.length === 0
           ? h('p', { className: 'dsh-plan-note' }, t('gen.research.empty'))
           : h('ul', { className: 'dsh-plan-facts', 'aria-label': t('gen.decide.facts') },
@@ -4838,8 +5649,42 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsh-plan-fact-mark', 'aria-hidden': 'true' }, fact.kind === 'ok' ? '✓' : fact.kind === 'warn' ? '!' : '·'),
               h('span', { className: 'dsh-plan-fact-text' }, fact.text),
             ))),
-        h('div', { className: 'dsh-plan-wiz-actions' },
+        h('div', { className: 'dsh-plan-research-hint' + (clock.slow ? ' dsh-plan-research-hint-warn' : '') },
+          h('span', null, clock.slow ? t('gen.research.slow', { time: formatElapsed(clock.idle) }) : t('gen.research.expect')),
+          clock.slow ? h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onSkip }, t('gen.research.skip')) : null,
+        ),
+        !clock.slow ? h('div', { className: 'dsh-plan-wiz-actions' },
           h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onSkip }, t('gen.research.skip')),
+        ) : null,
+      )
+    }
+
+    /**
+     * The Drafting step: the questions are answered and the agent composes the
+     * whole draft — one long tool call that commits nothing for minutes. The
+     * step names what it is doing (the stream's growing length), shows the
+     * choices the draft rests on, and keeps the clock from the answer time.
+     */
+    function DraftingStep(props) {
+      const { t, record } = props
+      const manual = record.mode === 'manual' && record.sessionId === undefined
+      const clock = useActivityClock(record, typeof record.answeredAt === 'number' ? record.answeredAt : record.createdAt, 120)
+      const picks = record.questions
+        .filter((question) => question.answer !== undefined)
+        .map((question) => ({ text: question.text, label: (question.options.find((option) => option.id === question.answer) || question.options[0] || { label: '' }).label }))
+        .filter((pick) => pick.label !== '')
+      return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-drafting' },
+        h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 4 })),
+        h('h2', { className: 'dsh-plan-h2' }, t('gen.drafting.title')),
+        h('p', { className: 'dsh-plan-sub' }, t('gen.drafting.sub')),
+        picks.length > 0 ? h('div', { className: 'dsh-plan-audit' },
+          h('span', { className: 'dsh-plan-audit-label' }, t('gen.drafting.basedOn')),
+          picks.map((pick) => h('span', { key: pick.text, className: 'dsh-plan-fchip', title: pick.text }, pick.label)),
+        ) : null,
+        h(LiveActivity, { t, record, clock, thinkLabel: t('gen.drafting.generating'), emptyLabel: manual ? t('gen.activity.manual') : t('gen.drafting.starting') }),
+        manual ? h(ManualNote, { t, record, stage: manualPromptStage(record), onCopyPrompt: props.onCopyPrompt }) : null,
+        h('div', { className: 'dsh-plan-research-hint' + (clock.slow ? ' dsh-plan-research-hint-warn' : '') },
+          h('span', null, clock.slow ? t('gen.drafting.slow', { time: formatElapsed(clock.idle) }) : t('gen.drafting.expect')),
         ),
       )
     }
@@ -5004,7 +5849,7 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'dsh-plan-grip', 'aria-hidden': 'true' }, '⠿'),
                   h('input', {
                     type: 'checkbox',
-                    className: 'dsh-plan-check',
+                    className: 'dsh-plan-check dsh-plan-dot',
                     checked: !off,
                     'aria-label': step.text,
                     onChange: () => { toggle(step.id); },
@@ -5066,7 +5911,7 @@ window.__ModuleLoader__.load({
     /** The wizard overlay: a stage rail on the left, the current step on the right. */
     function GeneratorWizard(props) {
       const { t, record } = props
-      const stage = GEN_STAGE_OF[record.status] !== undefined ? GEN_STAGE_OF[record.status] : -1
+      const stage = stageOf(record)
       let body
       if (record.status === 'failed' || record.status === 'cancelled') {
         body = h('div', { className: 'dsh-plan-wiz-step' },
@@ -5095,35 +5940,38 @@ window.__ModuleLoader__.load({
         body = h(DecideStep, { t, record, onAnswers: props.onAnswers })
       } else if (record.status === 'preview') {
         body = h(PreviewStep, { t, record, onConfirm: props.onConfirm, onBack: props.onBack })
-      } else if (record.status === 'drafting') {
-        body = h('div', { className: 'dsh-plan-wiz-step dsh-plan-wiz-step-center' },
-          h('p', { className: 'dsh-plan-note' }, t('gen.waiting.draft')),
-        )
+      } else if (record.status === 'drafting' || (record.status === 'researching' && generationAnswered(record))) {
+        // The answers are in: the agent composes the draft, not more research.
+        body = h(DraftingStep, { t, record, onCopyPrompt: props.onCopyPrompt })
       } else {
         body = h(ResearchStep, { t, record, onSkip: props.onSkip, onCopyPrompt: props.onCopyPrompt })
       }
       const started = new Date(record.createdAt)
-      return h('div', { className: 'dsh-plan-wiz', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('gen.wizard.title'), 'data-testid': 'plan-gen-wizard' },
-        h('aside', { className: 'dsh-plan-wiz-side' },
-          h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.title')),
-          h('div', { className: 'dsh-plan-wiz-goal' }, record.goal),
-          h(StageRail, { t, record, vertical: true }),
-          h('div', { className: 'dsh-plan-wiz-foot' },
-            record.mode === 'manual' ? t('gen.wizard.source.manual') : t('gen.wizard.source.session'),
-            h('br', null),
-            t('gen.wizard.elapsed', { time: pad2(started.getHours()) + ':' + pad2(started.getMinutes()) }),
-          ),
-        ),
-        h('section', { className: 'dsh-plan-wiz-main' },
-          h('div', { className: 'dsh-plan-wiz-body' }, body),
-          h('div', { className: 'dsh-plan-wiz-bar' },
-            h('div', { className: 'dsh-plan-wiz-bar-l' },
-              h('span', { className: 'dsh-plan-bar-hint' }, t('gen.wizard.notwritten')),
+      // The inner wrapper carries the flex direction: the overlay is the
+      // container-query container and cannot style itself by its own width.
+      return h('div', { className: 'dsh-plan-wiz', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('gen.wizard.title'), 'data-testid': 'plan-gen-wizard', 'data-stage': String(stage) },
+        h('div', { className: 'dsh-plan-wiz-inner' },
+          h('aside', { className: 'dsh-plan-wiz-side' },
+            h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.title')),
+            h('div', { className: 'dsh-plan-wiz-goal' }, record.goal),
+            h(StageRail, { t, record, vertical: true }),
+            h('div', { className: 'dsh-plan-wiz-foot' },
+              record.mode === 'manual' ? t('gen.wizard.source.manual') : t('gen.wizard.source.session'),
+              h('br', null),
+              t('gen.wizard.elapsed', { time: pad2(started.getHours()) + ':' + pad2(started.getMinutes()) }),
             ),
-            h('div', { className: 'dsh-plan-wiz-bar-r' },
-              GEN_ACTIVE.includes(record.status) ? h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onMinimize }, t('gen.wizard.minimize')) : null,
-              GEN_ACTIVE.includes(record.status) ? h('button', { type: 'button', className: 'dsh-plan-gbtn dsh-plan-gbtn-danger', onClick: props.onCancel }, t('gen.cancel')) : null,
-              !GEN_ACTIVE.includes(record.status) ? h('button', { type: 'button', className: 'dsh-plan-btn', onClick: props.onClose }, t('gen.write.close')) : null,
+          ),
+          h('section', { className: 'dsh-plan-wiz-main' },
+            h('div', { className: 'dsh-plan-wiz-body' }, body),
+            h('div', { className: 'dsh-plan-wiz-bar' },
+              h('div', { className: 'dsh-plan-wiz-bar-l' },
+                h('span', { className: 'dsh-plan-bar-hint' }, t('gen.wizard.notwritten')),
+              ),
+              h('div', { className: 'dsh-plan-wiz-bar-r' },
+                GEN_ACTIVE.includes(record.status) ? h('button', { type: 'button', className: 'dsh-plan-gbtn', onClick: props.onMinimize }, t('gen.wizard.minimize')) : null,
+                GEN_ACTIVE.includes(record.status) ? h('button', { type: 'button', className: 'dsh-plan-gbtn dsh-plan-gbtn-danger', onClick: props.onCancel }, t('gen.cancel')) : null,
+                !GEN_ACTIVE.includes(record.status) ? h('button', { type: 'button', className: 'dsh-plan-btn', onClick: props.onClose }, t('gen.write.close')) : null,
+              ),
             ),
           ),
         ),
@@ -5171,6 +6019,10 @@ window.__ModuleLoader__.load({
       const [deadlineEdit, setDeadlineEdit] = React.useState(null);
       // The expanded plan card's id, or null when all cards are folded.
       const [expandedPlanId, setExpandedPlanId] = React.useState(null);
+      // The expanded plan whose "add a step" ghost row has been clicked and
+      // turned into the inline composer, or null when every card shows the
+      // row. Expanding a card alone never sets this: reading stays reading.
+      const [stepQuickPlanId, setStepQuickPlanId] = React.useState(null);
       // The trashed records the route reports, newest deletion first.
       const [trash, setTrash] = React.useState([]);
       // The plan generator's records, newest first; the wizard follows one by id.
@@ -5616,7 +6468,17 @@ window.__ModuleLoader__.load({
 
       /** The Decide step's answers go back to the conversation as the next prompt. */
       const answerGeneration = (id, answers) => genRun({ action: 'generation.answer', id, answers });
-      const skipGenerationResearch = (id) => genRun({ action: 'generation.skipResearch', id });
+      /**
+       * Skip the remaining research. Session mode tells the conversation; in
+       * manual mode the user pastes the skip prompt into it — or, before any
+       * conversation has reported, the opening generator prompt.
+       */
+      const skipGenerationResearch = (id) => {
+        const stage = manualPromptStage(generations.find((one) => one.id === id), 'skip')
+        if (stage === null) return genRun({ action: 'generation.skipResearch', id })
+        if (stage === 'generator') return copyGenerationPrompt(id).then(() => true)
+        return genRun({ action: 'generation.skipResearch', id }, (body) => { void copyPromptText(body.prompt, 'skip') })
+      }
 
       /** The Preview step's write: the panel, not the agent, commits the plan. */
       const confirmGeneration = async (id, edits) => {
@@ -5634,13 +6496,18 @@ window.__ModuleLoader__.load({
         void startGeneration(record.goal);
       }
 
-      /** Manual mode: fetch the generator prompt and put it on the clipboard. */
-      const copyGenerationPrompt = async (id) => {
+      /** Put one generator prompt on the clipboard and say which one it was. */
+      const copyPromptText = async (text, kind) => {
+        if (typeof text !== 'string') throw new Error('no prompt');
+        await navigator.clipboard.writeText(text);
+        setNotice({ text: t(kind === 'answers' ? 'gen.manual.notice.answers' : kind === 'skip' ? 'gen.manual.notice.skip' : 'gen.banner.manual'), tag: 'gen' });
+      }
+
+      /** Manual mode: fetch the generator prompt for the record's stage and put it on the clipboard. */
+      const copyGenerationPrompt = async (id, stage) => {
         try {
-          const body = await apiPost({ action: 'generation.prompt', id });
-          if (typeof body.prompt !== 'string') throw new Error('no prompt');
-          await navigator.clipboard.writeText(body.prompt);
-          setNotice({ text: t('gen.banner.manual'), tag: 'gen' });
+          const body = await apiPost({ action: 'generation.prompt', id, ...(stage !== undefined ? { stage } : {}) });
+          await copyPromptText(body.prompt, stage);
         } catch (_error) {
           setActionError(true);
         }
@@ -6373,6 +7240,14 @@ window.__ModuleLoader__.load({
           else if (kbdPlan !== undefined) togglePlan(kbdPlan.id);
           return;
         }
+        // Enter on a focused plan card expands or folds it — reading only;
+        // the step composer still waits for its own row.
+        if (key === 'Enter' && kbdPlan !== undefined) {
+          event.preventDefault();
+          setExpandedPlanId(expandedPlanId === kbdPlan.id ? null : kbdPlan.id);
+          setStepQuickPlanId(null);
+          return;
+        }
         if (key === 'e' || key === 'E') {
           event.preventDefault();
           if (kbdTodo !== undefined) startTextEdit(kbdTodo);
@@ -6647,6 +7522,20 @@ window.__ModuleLoader__.load({
         });
       };
 
+      /**
+       * The row's leading control: a priority-colored dot (gray when
+       * unranked) that turns into the checkbox on hover and stays a filled,
+       * checked box once done. One click completes or reopens the todo.
+       */
+      const renderLeadCheck = (item, label) => h('input', {
+        type: 'checkbox',
+        className: 'dsh-plan-check dsh-plan-dot' + (item.priority !== undefined ? ' dsh-plan-dot-' + item.priority : ''),
+        checked: item.done,
+        'aria-label': label,
+        'data-testid': 'plan-lead-check',
+        onChange: () => { toggle(item.id); },
+      });
+
       /** The per-row quadrant button: click opens the 2×2 picker at the button. */
       const renderPriorityToggle = (item) => {
         const prio = item.priority;
@@ -6709,13 +7598,7 @@ window.__ModuleLoader__.load({
           'data-kbd-id': item.id,
         },
           renderSelectToggle(item),
-          h('input', {
-            type: 'checkbox',
-            className: 'dsh-plan-check',
-            checked: item.done,
-            'aria-label': shortTitle,
-            onChange: () => { toggle(item.id); },
-          }),
+          renderLeadCheck(item, shortTitle),
           h('div', { className: 'dsh-plan-main-col' },
             renderTextOrEditor(item),
             !editingText && item.notes !== undefined
@@ -7009,6 +7892,8 @@ window.__ModuleLoader__.load({
                   const next = expanded ? null : plan.id;
                   setExpandedPlanId(next);
                   setDeadlineEdit(null);
+                  // A toggle folds any open step composer with its card.
+                  setStepQuickPlanId(null);
                 },
               }, plan.title),
             editingTitle ? h('button', {
@@ -7088,18 +7973,27 @@ window.__ModuleLoader__.load({
               ? h('p', { className: 'dsh-plan-note' }, t('plan.steps.empty'))
               : h('ul', { className: 'dsh-plan-list', 'aria-label': t('list.label') },
                 steps.map((step) => renderTodoRow(step, false, detachStep))),
-            h(SmartTodoForm, {
-              key: 'step-form-' + plan.id,
-              t,
-              plans,
-              todayStart,
-              defaultDate: dateKeyOf(todayStart),
-              fixedPlanId: plan.id,
-              advanced: mode === 'api',
-              submitLabel: t('plan.step.add'),
-              placeholderKey: 'plan.step.placeholder',
-              onSubmit: makeStepSubmit(plan.id),
-            }),
+            // The card body ends with one quiet "add a step" row; only a
+            // click on it opens the composer, so expanding a plan to read
+            // its steps never pops a form or scrolls the panel.
+            stepQuickPlanId === plan.id
+              ? h(QuickStepForm, {
+                key: 'step-quick-' + plan.id,
+                t,
+                plans,
+                todayStart,
+                submitLabel: t('plan.step.add'),
+                placeholderKey: 'plan.step.placeholder',
+                onEscape: () => { setStepQuickPlanId(null); },
+                onSubmit: makeStepSubmit(plan.id),
+              })
+              : h('button', {
+                type: 'button',
+                className: 'dsh-plan-ghost',
+                'aria-label': t('plan.step.open'),
+                'data-testid': 'plan-step-ghost',
+                onClick: () => { setStepQuickPlanId(plan.id); },
+              }, h('span', { className: 'dsh-plan-ghost-plus', 'aria-hidden': true }), t('plan.step.open')),
           ) : null,
         );
       };
@@ -7249,13 +8143,7 @@ window.__ModuleLoader__.load({
           onDragEnd: () => { quadDragRef.current = null; setQuadDragOver(null); },
         },
           renderSelectToggle(item),
-          h('input', {
-            type: 'checkbox',
-            className: 'dsh-plan-check',
-            checked: item.done,
-            'aria-label': shortTitle,
-            onChange: () => { toggle(item.id); },
-          }),
+          renderLeadCheck(item, shortTitle),
           h('div', { className: 'dsh-plan-main-col' },
             renderTextOrEditor(item),
             renderNotesLine(item),
@@ -7358,13 +8246,7 @@ window.__ModuleLoader__.load({
               onDragEnd: () => { dragPinnedRef.current = null; setDragOverPinned(null); },
             },
               renderSelectToggle(item),
-              h('input', {
-                type: 'checkbox',
-                className: 'dsh-plan-check',
-                checked: item.done,
-                'aria-label': item.text.length > 80 ? item.text.slice(0, 80) + '…' : item.text,
-                onChange: () => { toggle(item.id); },
-              }),
+              renderLeadCheck(item, item.text.length > 80 ? item.text.slice(0, 80) + '…' : item.text),
               h('div', { className: 'dsh-plan-main-col' },
                 renderTextOrEditor(item),
                 renderNotesLine(item),
@@ -7823,13 +8705,73 @@ window.__ModuleLoader__.load({
           onClose: () => { setWizardId(null); },
           onMinimize: minimizeWizard,
           onRetry: () => { retryGeneration(wizardRecord); },
-          onCopyPrompt: () => { void copyGenerationPrompt(wizardRecord.id); },
+          onCopyPrompt: (stage) => { void copyGenerationPrompt(wizardRecord.id, stage); },
           onOpenPlan: (planId) => { setWizardId(null); setTab('plans'); setExpandedPlanId(planId); },
         }) : null,
         composerOpen ? h('div', {
           className: 'dsh-plan-popover-overlay',
           onClick: () => { setComposerOpen(false); },
         }) : null,
+        // The new-todo / new-plan dialog: a centered card over a dimmed
+        // backdrop. The segmented control names what is being created; the
+        // todo form opens compact (line, title, parsed chips) with the rest
+        // behind its details toggle, so the dialog never opens as a wall
+        // of fields.
+        composerOpen ? h('div', {
+          className: 'dsh-plan-popover',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': t('add.open'),
+          'data-testid': 'plan-composer',
+        },
+          h('div', { className: 'dsh-plan-dialog-head' },
+            h('div', { className: 'dsh-plan-segmented', role: 'tablist', 'aria-label': t('add.open') },
+              h('button', {
+                type: 'button',
+                role: 'tab',
+                className: composerMode === 'todo' ? 'dsh-plan-segment dsh-plan-segment-on' : 'dsh-plan-segment',
+                'aria-selected': composerMode === 'todo',
+                onClick: () => { setComposerMode('todo'); },
+              }, t('composer.todo')),
+              h('button', {
+                type: 'button',
+                role: 'tab',
+                className: composerMode === 'plan' ? 'dsh-plan-segment dsh-plan-segment-on' : 'dsh-plan-segment',
+                'aria-selected': composerMode === 'plan',
+                disabled: mode !== 'api',
+                onClick: () => { setComposerMode('plan'); },
+              }, t('composer.plan')),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'dsh-plan-dialog-close',
+              'aria-label': t('dialog.close'),
+              title: t('dialog.close'),
+              onClick: () => { setComposerOpen(false); },
+            }, h(RemoveGlyph)),
+          ),
+          composerMode === 'plan'
+            ? h(SmartPlanForm, {
+              key: 'plan',
+              t,
+              todayStart,
+              submitLabel: t('plan.new'),
+              onEscape: () => { setComposerOpen(false); },
+              onSubmit: composerSubmitPlan,
+            })
+            : h(SmartTodoForm, {
+              key: 'todo',
+              t,
+              plans,
+              todayStart,
+              defaultDate: dateKeyOf(viewDayStart),
+              advanced: mode === 'api',
+              compact: true,
+              submitLabel: t('add'),
+              onEscape: () => { setComposerOpen(false); },
+              onSubmit: composerSubmitTodo,
+            }),
+        ) : null,
         h('div', { className: 'dsh-plan-scroll' },
           h('div', { className: 'dsh-plan-content' },
             h('div', { className: 'dsh-plan-heading' },
@@ -7883,48 +8825,6 @@ window.__ModuleLoader__.load({
                   'aria-expanded': composerOpen,
                   onClick: () => { setComposerOpen(true); },
                 }, '+'),
-                composerOpen ? h('div', {
-                  className: 'dsh-plan-popover',
-                  role: 'dialog',
-                  'aria-label': t('add.open'),
-                  'data-testid': 'plan-composer',
-                },
-                  h('div', { className: 'dsh-plan-segmented', role: 'group', 'aria-label': t('add.open') },
-                    h('button', {
-                      type: 'button',
-                      className: composerMode === 'todo' ? 'dsh-plan-segment dsh-plan-segment-on' : 'dsh-plan-segment',
-                      'aria-pressed': composerMode === 'todo',
-                      onClick: () => { setComposerMode('todo'); },
-                    }, t('composer.todo')),
-                    h('button', {
-                      type: 'button',
-                      className: composerMode === 'plan' ? 'dsh-plan-segment dsh-plan-segment-on' : 'dsh-plan-segment',
-                      'aria-pressed': composerMode === 'plan',
-                      disabled: mode !== 'api',
-                      onClick: () => { setComposerMode('plan'); },
-                    }, t('composer.plan')),
-                  ),
-                  composerMode === 'plan'
-                    ? h(SmartPlanForm, {
-                      key: 'plan',
-                      t,
-                      todayStart,
-                      submitLabel: t('plan.new'),
-                      onEscape: () => { setComposerOpen(false); },
-                      onSubmit: composerSubmitPlan,
-                    })
-                    : h(SmartTodoForm, {
-                      key: 'todo',
-                      t,
-                      plans,
-                      todayStart,
-                      defaultDate: dateKeyOf(viewDayStart),
-                      advanced: mode === 'api',
-                      submitLabel: t('add'),
-                      onEscape: () => { setComposerOpen(false); },
-                      onSubmit: composerSubmitTodo,
-                    }),
-                ) : null,
               ),
             ),
             h('nav', { className: 'dsh-plan-tabs', 'aria-label': t('tab.label') },
@@ -7944,7 +8844,7 @@ window.__ModuleLoader__.load({
                 record: activeGen,
                 onOpen: () => { minimizedGenRef.current = null; setWizardId(activeGen.id); },
                 onCancel: () => { void cancelGeneration(activeGen.id); },
-                onCopyPrompt: () => { void copyGenerationPrompt(activeGen.id); },
+                onCopyPrompt: (stage) => { void copyGenerationPrompt(activeGen.id, stage); },
               })
               : null,
             tab === 'today' ? todayBlock : tab === 'calendar' ? calendarBlock : tab === 'plans' ? plansBlock : allBlock,
@@ -8093,7 +8993,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       // Pure helpers exposed for the bundled tests; the loader ignores them.
-      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, parseImportText, weekStats, groupSchedule, draftSummary, budgetHours },
+      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, groupSchedule, draftSummary, budgetHours, manualPromptStage, QuickStepForm, SmartTodoForm },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'plan-assistant: dictionaries');
         const t = ctx.locale.bind(NS);

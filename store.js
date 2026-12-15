@@ -87,6 +87,12 @@ export const GENERATION_TRANSITIONS = {
 }
 /** Statuses a generation can still be written to. */
 const GENERATION_ACTIVE = ['parsing', 'researching', 'asking', 'drafting', 'preview']
+/**
+ * A manual-mode record waits on a human who pastes prompts between the panel
+ * and a conversation, so it keeps its researching state for a day instead of
+ * the ten minutes an unattended background conversation gets.
+ */
+const MANUAL_GENERATION_STALE_MS = 24 * 60 * 60 * 1000
 
 /** Resolve the DSH data root the same way the host and sibling plugins do. */
 function dshHome() {
@@ -332,6 +338,50 @@ export function sanitizeParsed(raw) {
   }
 }
 
+/** The kinds of generator activity the host records from the background conversation. */
+export const GENERATION_ACTIVITY_KINDS = ['think', 'tool', 'say', 'turn-end']
+/** Activity entries kept per generation: the trail the Research step shows. */
+export const MAX_GENERATION_ACTIVITY = 12
+
+/**
+ * Accept one activity entry or reject it. A `tool` entry is a call (running,
+ * with its `name` and optional argument `hint`) until a later result marks
+ * the same `callId` `done`, or `error` when the tool failed; `think` is a
+ * model call in progress, `say` a line the agent said, `turn-end` the turn
+ * closing while the record still researches.
+ */
+export function sanitizeActivityEntry(raw) {
+  if (raw === null || typeof raw !== 'object' || !GENERATION_ACTIVITY_KINDS.includes(raw.kind)) return undefined
+  const base = { at: finite(raw.at) !== undefined ? raw.at : Date.now(), kind: raw.kind }
+  if (raw.kind === 'tool') {
+    const callId = clip(raw.callId, 80)
+    const hint = clip(raw.hint, 80)
+    return {
+      ...base,
+      name: typeof raw.name === 'string' ? raw.name.slice(0, 60) : '',
+      ...(callId !== undefined ? { callId } : {}),
+      ...(hint !== undefined ? { hint } : {}),
+      ...(raw.done === true ? { done: true } : {}),
+      ...(raw.error === true ? { error: true } : {}),
+    }
+  }
+  if (raw.kind === 'say') {
+    const text = clip(raw.text, 120)
+    return text === undefined ? undefined : { ...base, text }
+  }
+  if (raw.kind === 'turn-end') {
+    const reason = clip(raw.reason, 40)
+    return { ...base, ...(reason !== undefined ? { reason } : {}) }
+  }
+  return base
+}
+
+/** Accept a stored activity list, newest last, bounded. */
+function sanitizeActivity(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(-MAX_GENERATION_ACTIVITY).map(sanitizeActivityEntry).filter((entry) => entry !== undefined)
+}
+
 /** Accept one stored generation record or reject it. */
 export function sanitizeGeneration(raw) {
   if (raw === null || typeof raw !== 'object') return null
@@ -380,6 +430,10 @@ export function sanitizeGeneration(raw) {
     parsed: sanitizeParsed(raw.parsed),
     facts,
     questions,
+    ...(Array.isArray(raw.activity) ? { activity: sanitizeActivity(raw.activity) } : {}),
+    ...(finite(raw.lastActivityAt) !== undefined ? { lastActivityAt: raw.lastActivityAt } : {}),
+    ...(finite(raw.answeredAt) !== undefined ? { answeredAt: raw.answeredAt } : {}),
+    ...(finite(raw.streamChars) !== undefined && raw.streamChars >= 0 ? { streamChars: Math.floor(raw.streamChars) } : {}),
     ...(raw.draft !== undefined && raw.draft !== null ? { draft: sanitizeDraft(raw.draft) } : {}),
     ...(Array.isArray(raw.schedule) ? { schedule: raw.schedule.slice(0, 200).map((block) => (
       block !== null && typeof block === 'object' && typeof block.id === 'string' && finite(block.start) !== undefined && finite(block.due) !== undefined
@@ -392,8 +446,35 @@ export function sanitizeGeneration(raw) {
     ...(raw.edits !== undefined && raw.edits !== null && typeof raw.edits === 'object' ? { edits: sanitizeEdits(raw.edits) } : {}),
     ...(typeof raw.planId === 'string' ? { planId: raw.planId } : {}),
     ...(typeof raw.error === 'string' ? { error: raw.error.slice(0, 300) } : {}),
+    // Why the background conversation could not be started, for a manual record.
+    ...(typeof raw.launchError === 'string' ? { launchError: raw.launchError.slice(0, 300) } : {}),
     confirmedByUser: raw.confirmedByUser === true,
   }
+}
+
+/**
+ * The answered questions of one record as the answer prompt lists them:
+ * `[{ id, text, label, defaulted? }]`, in question order. A record whose
+ * questions carry no answer yet yields an empty list.
+ */
+export function generationAnswers(record) {
+  if (record === null || typeof record !== 'object' || !Array.isArray(record.questions)) return []
+  const answered = []
+  for (const question of record.questions) {
+    if (question === null || typeof question !== 'object' || typeof question.answer !== 'string') continue
+    const option = Array.isArray(question.options) ? question.options.find((one) => one !== null && typeof one === 'object' && one.id === question.answer) : undefined
+    if (option === undefined) continue
+    const recommended = question.options.find((one) => one !== null && typeof one === 'object' && one.recommended === true)
+    answered.push({
+      id: question.id,
+      text: question.text,
+      label: option.label,
+      // Stored answers cannot tell a default from a deliberate pick of the
+      // recommended option; the prompt words both the same way.
+      ...(recommended !== undefined && recommended.id === option.id ? { defaulted: true } : {}),
+    })
+  }
+  return answered
 }
 
 /** Accept a stored generation list, dropping malformed records. */
@@ -1440,6 +1521,56 @@ export function createStore(dataFile, legacyFile) {
     return record
   }
 
+  /**
+   * Append one activity entry to the generation running in `sessionId`; the
+   * host writes these as the background conversation commits events. A tool
+   * result completes its call's entry instead of adding one. Returns whether
+   * anything changed. Activity is liveness, not progress: it leaves
+   * `updatedAt` alone, so `expireStaleGenerations` still measures the agent's
+   * own gen_* reports.
+   */
+  function recordGenerationActivity(sessionId, entry) {
+    if (typeof sessionId !== 'string' || sessionId === '') return false
+    const record = generations.find((one) => one.sessionId === sessionId && GENERATION_ACTIVE.includes(one.status))
+    if (record === undefined) return false
+    if (!Array.isArray(record.activity)) record.activity = []
+    const clean = sanitizeActivityEntry({ ...(entry !== null && typeof entry === 'object' ? entry : {}), at: Date.now() })
+    if (clean === undefined) return false
+    if (clean.kind === 'tool' && clean.done === true && clean.callId !== undefined) {
+      const pending = record.activity.find((one) => one.kind === 'tool' && one.callId === clean.callId && one.done !== true)
+      if (pending === undefined) return false
+      pending.done = true
+      if (clean.error === true) pending.error = true
+    } else {
+      record.activity.push(clean)
+      if (record.activity.length > MAX_GENERATION_ACTIVITY) record.activity.splice(0, record.activity.length - MAX_GENERATION_ACTIVITY)
+      // A new model call starts a new stream: its length counts from zero.
+      if (clean.kind === 'think') record.streamChars = 0
+    }
+    record.lastActivityAt = clean.at
+    rev += 1
+    persist()
+    return true
+  }
+
+  /**
+   * Note that the generator's current model call has streamed `chars`
+   * characters so far (the host throttles these writes). Liveness for the
+   * long silent stretch while the agent composes the whole draft: the count
+   * is shown, and the stamp keeps the panel from calling the wait stuck.
+   * Returns whether a live generation in `sessionId` took it.
+   */
+  function recordGenerationStream(sessionId, chars) {
+    if (typeof sessionId !== 'string' || sessionId === '') return false
+    const record = generations.find((one) => one.sessionId === sessionId && GENERATION_ACTIVE.includes(one.status))
+    if (record === undefined) return false
+    record.streamChars = typeof chars === 'number' && Number.isFinite(chars) && chars >= 0 ? Math.floor(chars) : 0
+    record.lastActivityAt = Date.now()
+    rev += 1
+    persist()
+    return true
+  }
+
   /** Park the agent's questions and wait for the panel; exactly one recommended option each. */
   function setGenerationQuestions(id, questions) {
     const record = requireActiveGeneration(id, 'gen_ask')
@@ -1483,6 +1614,7 @@ export function createStore(dataFile, legacyFile) {
         answered.push({ id: question.id, text: question.text, label: recommended.label, defaulted: true })
       }
     }
+    record.answeredAt = Date.now()
     transitionGeneration(id, 'researching')
     return answered
   }
@@ -1575,16 +1707,17 @@ export function createStore(dataFile, legacyFile) {
     return record
   }
 
-  /** Drop generation records that stopped progressing this long ago. */
+  /** Drop generation records that stopped progressing this long ago (manual records: a day). */
   function expireStaleGenerations(maxAgeMs) {
-    const cutoff = Date.now() - maxAgeMs
+    const now = Date.now()
     let changed = false
     for (const record of generations) {
       if (record.status !== 'researching' && record.status !== 'drafting') continue
-      if (record.updatedAt < cutoff) {
+      const limit = record.mode === 'manual' ? Math.max(maxAgeMs, MANUAL_GENERATION_STALE_MS) : maxAgeMs
+      if (record.updatedAt < now - limit) {
         record.status = 'failed'
-        record.error = 'no progress for ' + Math.round(maxAgeMs / 60000) + ' minutes'
-        record.updatedAt = Date.now()
+        record.error = 'no progress for ' + Math.round(limit / 60000) + ' minutes'
+        record.updatedAt = now
         changed = true
       }
     }
@@ -1617,6 +1750,8 @@ export function createStore(dataFile, legacyFile) {
     transitionGeneration,
     updateGenerationParsed,
     addGenerationFact,
+    recordGenerationActivity,
+    recordGenerationStream,
     setGenerationQuestions,
     setGenerationDraft,
     answerGeneration,

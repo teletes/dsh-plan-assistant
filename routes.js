@@ -14,6 +14,7 @@
  *   the request signal on client disconnect, which this route observes to
  *   release its listener and timer.
  */
+import { generationAnswers } from './store.js'
 import { buildGeneratorPrompt, buildAnswerPrompt, buildCancelPrompt, buildSkipResearchPrompt, parseGoalInput } from './prompt.js'
 
 /** A generation with no progress for this long is marked failed on the next route call. */
@@ -189,20 +190,33 @@ export function itemsRoute(store, deps = {}) {
           if (record.status !== 'parsing') return fail(400, 'invalid-input')
           const language = body.language === 'en' ? 'en' : 'zh'
           const prompt = buildGeneratorPrompt({ goal: record.goal, generationId: record.id, parsed: record.parsed, language })
+          // The panel may place the conversation (cwd or workspaceId); without
+          // one the Host picks its default directory for a new conversation.
+          const location = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? { cwd: body.cwd }
+            : typeof body.workspaceId === 'string' && body.workspaceId !== '' ? { workspaceId: body.workspaceId } : {}
           let launched = false
+          let launchError
           if (launch !== undefined) {
             try {
-              const handle = await launch(prompt, { title: record.parsed.title !== '' ? record.parsed.title : record.goal, generationId: record.id })
+              const handle = await launch(prompt, { title: record.parsed.title !== '' ? record.parsed.title : record.goal, generationId: record.id, ...location })
               if (handle !== null && typeof handle === 'object' && typeof handle.sessionId === 'string') {
                 record.sessionId = handle.sessionId
                 record.mode = 'session'
                 launched = true
               }
-            } catch (_error) {
-              // No conversation could be started: the panel offers the prompt to copy.
+            } catch (error) {
+              // No conversation could be started: keep the reason on the record
+              // so the panel can say why it fell back to manual mode.
+              launchError = error instanceof Error ? error.message : String(error)
             }
           }
-          if (!launched) record.mode = 'manual'
+          if (!launched) {
+            record.mode = 'manual'
+            // Only a real launch failure carries a reason; a composition with
+            // no launcher simply has none.
+            if (launchError !== undefined) record.launchError = launchError.slice(0, 300)
+            else delete record.launchError
+          }
           store.transitionGeneration(record.id, 'researching')
           const current = store.findGeneration(record.id)
           return Response.json({ ...state(), generation: current, prompt: launched ? undefined : prompt })
@@ -219,18 +233,26 @@ export function itemsRoute(store, deps = {}) {
         case 'generation.answer': {
           const answered = store.answerGeneration(body.id, body.answers)
           const record = store.findGeneration(body.id)
+          const language = body.language === 'en' ? 'en' : 'zh'
+          // Session mode hands the answers to the conversation; manual mode
+          // returns the same prompt for the user to paste into it.
+          const prompt = buildAnswerPrompt(answered, language)
+          let sent = false
           if (send !== undefined && record !== undefined && record.sessionId !== undefined) {
-            try { await send(record.sessionId, buildAnswerPrompt(answered, body.language === 'en' ? 'en' : 'zh')) } catch (_error) { /* the agent may already be gone */ }
+            try { await send(record.sessionId, prompt); sent = true } catch (_error) { /* the agent may already be gone */ }
           }
-          return ok()
+          return Response.json(sent ? state() : { ...state(), prompt })
         }
         case 'generation.skipResearch': {
           const record = store.findGeneration(body.id)
           if (record === undefined) return fail(404, 'not-found')
+          const language = body.language === 'en' ? 'en' : 'zh'
+          const prompt = buildSkipResearchPrompt(language)
+          let sent = false
           if (send !== undefined && record.sessionId !== undefined) {
-            try { await send(record.sessionId, buildSkipResearchPrompt(body.language === 'en' ? 'en' : 'zh')) } catch (_error) { /* best effort */ }
+            try { await send(record.sessionId, prompt); sent = true } catch (_error) { /* best effort */ }
           }
-          return ok()
+          return Response.json(sent ? state() : { ...state(), prompt })
         }
         case 'generation.confirm': {
           store.commitGeneration(body.id, body.edits)
@@ -241,10 +263,23 @@ export function itemsRoute(store, deps = {}) {
           return ok()
         }
         case 'generation.prompt': {
-          // Manual mode: the prompt the user pastes into a conversation of their own.
+          // Manual mode: the prompt the user pastes into a conversation of
+          // their own. `stage` picks the follow-up for where the record is —
+          // 'answers' once the questions are answered, 'skip' to tell a
+          // running conversation to stop researching — else the opening
+          // generator prompt.
           const record = store.findGeneration(body.id)
           if (record === undefined) return fail(404, 'not-found')
-          const prompt = buildGeneratorPrompt({ goal: record.goal, generationId: record.id, parsed: record.parsed, language: body.language === 'en' ? 'en' : 'zh' })
+          const language = body.language === 'en' ? 'en' : 'zh'
+          const started = record.facts.length > 0 || record.questions.length > 0
+          let prompt
+          if (body.stage === 'answers' && generationAnswers(record).length > 0) {
+            prompt = buildAnswerPrompt(generationAnswers(record), language)
+          } else if (body.stage === 'skip' && started) {
+            prompt = buildSkipResearchPrompt(language)
+          } else {
+            prompt = buildGeneratorPrompt({ goal: record.goal, generationId: record.id, parsed: record.parsed, language })
+          }
           return Response.json({ prompt })
         }
         case 'generation.cancel': {

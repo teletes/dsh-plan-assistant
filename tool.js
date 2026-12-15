@@ -421,6 +421,9 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           type: 'object',
           additionalProperties: false,
           properties: {
+            // Optional caller-chosen id; the store keeps it and the panel's
+            // answers map by it. Omitted, the store numbers the questions.
+            id: { type: 'string' },
             text: { type: 'string', required: true },
             why: { type: 'string' },
             options: {

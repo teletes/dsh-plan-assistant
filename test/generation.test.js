@@ -133,6 +133,11 @@ test('questions normalize to exactly one recommended option and answers hand con
   assert.equal(answered[0].label, 'dshmarket')
   assert.equal(answered[1].defaulted, true)
   assert.equal(store.findGeneration(record.id).status, 'researching')
+  // The answer time anchors the drafting step's clock and survives a reload.
+  const answeredAt = store.findGeneration(record.id).answeredAt
+  assert.equal(typeof answeredAt, 'number')
+  const reloaded = createStore(path.join(dir, 'plans.json'), path.join(dir, 'no-legacy.json'))
+  assert.equal(reloaded.findGeneration(record.id).answeredAt, answeredAt)
   assert.throws(() => store.answerGeneration(record.id, {}), /not asking/)
   fs.rmSync(dir, { recursive: true, force: true })
 })
@@ -203,6 +208,52 @@ test('cancel, fail, and stale expiry end a generation and persistence round-trip
   for (let i = 0; i < 25; i++) store.createGeneration('goal ' + i, {})
   assert.equal(store.listGenerations().length, 20)
   assert.equal(store.listGenerations()[0].goal, 'goal 24')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('the activity trail follows the background session, stays bounded, and is not progress', () => {
+  const { dir, store } = fresh()
+  const record = store.createGeneration('trail', {}, { sessionId: 'sess-1' })
+  store.transitionGeneration(record.id, 'researching')
+  const updatedAt = store.findGeneration(record.id).updatedAt
+  assert.equal(store.recordGenerationActivity('other', { kind: 'think' }), false)
+  assert.equal(store.recordGenerationActivity('', { kind: 'think' }), false)
+  assert.equal(store.recordGenerationActivity('sess-1', { kind: 'bogus' }), false)
+  assert.equal(store.recordGenerationActivity('sess-1', { kind: 'tool', name: 'plan', callId: 'c1', hint: 'list' }), true)
+  assert.equal(store.recordGenerationActivity('sess-1', { kind: 'tool', callId: 'c1', done: true }), true)
+  // A result completes its call once; an unknown or finished call changes nothing.
+  assert.equal(store.recordGenerationActivity('sess-1', { kind: 'tool', callId: 'c1', done: true }), false)
+  assert.equal(store.recordGenerationActivity('sess-1', { kind: 'tool', callId: 'missing', done: true }), false)
+  const current = store.findGeneration(record.id)
+  assert.equal(current.activity.length, 1)
+  assert.deepEqual(current.activity[0], { at: current.activity[0].at, kind: 'tool', name: 'plan', callId: 'c1', hint: 'list', done: true })
+  // The liveness stamp follows the latest event, here the completing result.
+  assert.ok(current.lastActivityAt >= current.activity[0].at)
+  // Activity is liveness, not progress: stale expiry measures gen_* reports only.
+  assert.equal(current.updatedAt, updatedAt)
+  for (let i = 0; i < 15; i++) store.recordGenerationActivity('sess-1', { kind: 'think' })
+  const bounded = store.findGeneration(record.id)
+  assert.equal(bounded.activity.length, 12)
+  assert.equal(bounded.lastActivityAt, bounded.activity[11].at)
+  // Reload from disk keeps the bounded trail; a finished record takes no more.
+  const reloaded = createStore(path.join(dir, 'plans.json'), path.join(dir, 'no-legacy.json'))
+  assert.deepEqual(reloaded.findGeneration(record.id).activity, bounded.activity)
+  store.cancelGeneration(record.id)
+  assert.equal(store.recordGenerationActivity('sess-1', { kind: 'think' }), false)
+  // The live stream: a count lands on the record, a new model call resets it,
+  // and the count survives a reload; other sessions and ended records refuse.
+  const live = store.createGeneration('stream', {}, { sessionId: 'sess-2' })
+  store.transitionGeneration(live.id, 'researching')
+  assert.equal(store.recordGenerationStream('other', 10), false)
+  assert.equal(store.recordGenerationStream('sess-2', 120), true)
+  assert.equal(store.findGeneration(live.id).streamChars, 120)
+  store.recordGenerationActivity('sess-2', { kind: 'think' })
+  assert.equal(store.findGeneration(live.id).streamChars, 0)
+  store.recordGenerationStream('sess-2', 30)
+  const streamed = createStore(path.join(dir, 'plans.json'), path.join(dir, 'no-legacy.json'))
+  assert.equal(streamed.findGeneration(live.id).streamChars, 30)
+  store.cancelGeneration(live.id)
+  assert.equal(store.recordGenerationStream('sess-2', 40), false)
   fs.rmSync(dir, { recursive: true, force: true })
 })
 

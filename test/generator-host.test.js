@@ -11,6 +11,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildGeneratorPrompt, buildAnswerPrompt, buildCancelPrompt, buildSkipResearchPrompt, parseGoalInput } from '../prompt.js'
+import { activityOfEvent, toolActivityHint, streamFrameChars, createStreamCounter } from '../activity.js'
 import { planToolDefinition } from '../tool.js'
 import { itemsRoute } from '../routes.js'
 import { createStore } from '../store.js'
@@ -78,6 +79,66 @@ test('the generator prompt names the record, the protocol, and the write ban', (
   assert.ok(buildSkipResearchPrompt('en').includes('gen_draft'))
 })
 
+test('session events fold into activity entries and unrelated events fold to nothing', () => {
+  const t0 = 1700000000000
+  const step = activityOfEvent({ type: 'step/start', seq: 1, time: t0, data: { turn: 1, step: 1 } })
+  assert.deepEqual(step, { kind: 'think' })
+  const call = activityOfEvent({ type: 'tool/call', seq: 2, time: t0, data: { turn: 1, step: 1, callId: 'c1', name: 'read_file', arguments: JSON.stringify({ path: 'D:\\work\\docs\\guide\\README.md' }) } })
+  assert.deepEqual(call, { kind: 'tool', name: 'read_file', callId: 'c1', hint: 'guide/README.md' })
+  const plan = activityOfEvent({ type: 'tool/call', seq: 3, time: t0, data: { callId: 'c2', name: 'plan', arguments: '{"action":"list","unused":1}' } })
+  assert.equal(plan.hint, 'list')
+  assert.equal(toolActivityHint('not json'), '')
+  assert.equal(toolActivityHint('{"count":3}'), '')
+  const result = activityOfEvent({ type: 'tool/result', seq: 4, time: t0, data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c1', isError: true, content: [] } } })
+  assert.deepEqual(result, { kind: 'tool', name: '', callId: 'c1', done: true, error: true })
+  const say = activityOfEvent({ type: 'assistant/message', seq: 5, time: t0, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'tool-call' }, { type: 'text', text: ' 先看\n现有计划。 ' }] }, stream: [] } })
+  assert.deepEqual(say, { kind: 'say', text: '先看 现有计划。' })
+  assert.equal(activityOfEvent({ type: 'assistant/message', seq: 6, time: t0, data: { message: { content: [{ type: 'text', text: '   ' }] } } }), null)
+  assert.deepEqual(activityOfEvent({ type: 'turn/end', seq: 7, time: t0, data: { turn: 1, reason: 'completed' } }), { kind: 'turn-end', reason: 'completed' })
+  for (const type of ['request/header', 'user/message', 'system/message', 'tool/ptc-dispatch', 'session/title']) {
+    assert.equal(activityOfEvent({ type, seq: 8, time: t0, data: {} }), null, type)
+  }
+  assert.equal(activityOfEvent(null), null)
+  assert.equal(activityOfEvent({ type: 'tool/call', seq: 9, time: t0, data: { name: '' } }), null)
+})
+
+test('live stream frames count the answer being composed and reach the store at a bounded rate', () => {
+  assert.equal(streamFrameChars({ type: 'start', attemptId: 'a', revision: 1, turn: 1, step: 1 }), 0)
+  assert.equal(streamFrameChars({ type: 'chunk', chunk: { type: 'text-delta', index: 0, text: 'abc' } }), 3)
+  assert.equal(streamFrameChars({ type: 'chunk', chunk: { type: 'tool-call-delta', index: 0, id: 'c', argumentsDelta: '{"steps":[' } }), 10)
+  assert.equal(streamFrameChars({ type: 'chunk', chunk: { type: 'usage', usage: {} } }), 0)
+  assert.equal(streamFrameChars(null), 0)
+  // A fake store records every write with its character count.
+  const writes = []
+  let time = 1000
+  const store = { recordGenerationStream: (sessionId, chars) => { if (sessionId !== 'sess-1') return false; writes.push([time, chars]); return true } }
+  const onStream = createStreamCounter(store, () => time, 1000)
+  onStream('other', { type: 'start' })
+  onStream('sess-1', { type: 'start' })
+  assert.deepEqual(writes, [[1000, 0]])
+  // Frames within the interval add up without a write; the interval flushes.
+  for (let i = 0; i < 5; i++) onStream('sess-1', { type: 'chunk', chunk: { type: 'tool-call-delta', argumentsDelta: '12345' } })
+  assert.equal(writes.length, 1)
+  time = 2500
+  onStream('sess-1', { type: 'chunk', chunk: { type: 'tool-call-delta', argumentsDelta: '12345' } })
+  assert.deepEqual(writes[1], [2500, 30])
+  // A large jump is written at once; the end frame flushes the final count.
+  time = 2600
+  onStream('sess-1', { type: 'chunk', chunk: { type: 'text-delta', text: 'x'.repeat(500) } })
+  assert.deepEqual(writes[2], [2600, 530])
+  onStream('sess-1', { type: 'end', index: 9 })
+  assert.deepEqual(writes[3], [2600, 530])
+  // A refused write (the generation ended) stops the tracking.
+  const ended = createStreamCounter({ recordGenerationStream: () => false }, () => time, 1000)
+  ended('sess-1', { type: 'start' })
+  ended('sess-1', { type: 'chunk', chunk: { type: 'text-delta', text: 'abc' } })
+  time = 5000
+  ended('sess-1', { type: 'end' })
+  // Chunks of an untracked session are ignored.
+  onStream('unknown', { type: 'chunk', chunk: { type: 'text-delta', text: 'abc' } })
+  assert.equal(writes.length, 4)
+})
+
 test('the gen_* actions drive one generation from start to a confirmed commit', async () => {
   const { dir, store, tool } = fresh()
   const record = store.createGeneration('一周上线', { budgetMinPerDay: 360 })
@@ -98,16 +159,27 @@ test('the gen_* actions drive one generation from start to a confirmed commit', 
   await assert.rejects(() => tool.execute({ action: 'gen_draft', generationId: record.id, draft: { steps: [] } }), /at least one step/)
   await assert.rejects(() => tool.execute({ action: 'gen_commit', generationId: record.id }), /STATE_CONFLICT|NOT_CONFIRMED/)
   store.answerGeneration(record.id, {})
-  const drafted = await tool.execute({
-    action: 'gen_draft',
-    generationId: record.id,
-    draft: {
-      title: 'Launch',
-      steps: [{ text: 'Prepare', estimateMin: 60, priority: 'q1' }, { text: 'Publish', estimateMin: 60, dependsOn: ['s1'] }],
-      risks: [{ text: 'registry', fallback: 'tgz' }],
-      dod: ['installed'],
-    },
-  })
+  // The draft is scheduled against the wall clock (today's capacity ends at
+  // 22:00), so pin the moment: at 10:00 both steps fit into today.
+  const realNow = Date.now
+  const pinned = new Date()
+  pinned.setHours(10, 0, 0, 0)
+  Date.now = () => pinned.getTime()
+  let drafted
+  try {
+    drafted = await tool.execute({
+      action: 'gen_draft',
+      generationId: record.id,
+      draft: {
+        title: 'Launch',
+        steps: [{ text: 'Prepare', estimateMin: 60, priority: 'q1' }, { text: 'Publish', estimateMin: 60, dependsOn: ['s1'] }],
+        risks: [{ text: 'registry', fallback: 'tgz' }],
+        dod: ['installed'],
+      },
+    })
+  } finally {
+    Date.now = realNow
+  }
   assert.equal(drafted.generation.steps, 2)
   assert.equal(drafted.generation.days, 1)
   assert.ok(drafted.message.includes('Do not add_plan or add'))
@@ -200,6 +272,62 @@ test('answers, skips, and cancels reach the conversation; confirm writes the pla
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test('a launch failure is recorded, and manual mode hands every follow-up prompt to the panel', async () => {
+  const { dir, store } = fresh()
+  const tool = planToolDefinition(store, {})
+  // The launcher throws the way the real controller does when misused: the
+  // record keeps the reason, turns manual, and still returns the opening prompt.
+  const failing = { launch: async () => { throw new TypeError("Cannot read properties of undefined (reading 'throwIfAborted')") } }
+  const created = await (await post(store, failing, { action: 'generation.create', goal: '一个月内完成英语基本听说' })).json()
+  const id = created.generation.id
+  const started = await (await post(store, failing, { action: 'generation.start', id, cwd: 'D:\\todo' })).json()
+  assert.equal(started.generation.status, 'researching')
+  assert.equal(started.generation.mode, 'manual')
+  assert.equal(started.generation.sessionId, undefined)
+  assert.equal(started.generation.launchError, "Cannot read properties of undefined (reading 'throwIfAborted')")
+  assert.ok(started.prompt.includes(id))
+  // The reason survives a reload, and the launcher saw the requested directory.
+  const reloaded = createStore(path.join(dir, 'plans.json'), path.join(dir, 'no-legacy.json'))
+  assert.equal(reloaded.findGeneration(id).launchError, "Cannot read properties of undefined (reading 'throwIfAborted')")
+  const located = []
+  const locatedDeps = { launch: async (_prompt, meta) => { located.push(meta); return undefined }, send: async () => {} }
+  const second = await (await post(store, locatedDeps, { action: 'generation.create', goal: '另一个目标' })).json()
+  const secondStarted = await (await post(store, locatedDeps, { action: 'generation.start', id: second.generation.id, workspaceId: 'ws-1' })).json()
+  assert.equal(secondStarted.generation.mode, 'manual')
+  assert.equal(secondStarted.generation.launchError, undefined)
+  assert.deepEqual(located[0], { title: '另一个目标', generationId: second.generation.id, workspaceId: 'ws-1' })
+  // The panel's own pasted prompt runs the protocol over the same store...
+  await tool.execute({ action: 'gen_start', generationId: id })
+  await tool.execute({ action: 'gen_fact', generationId: id, fact: 'f', kind: 'ok' })
+  await tool.execute({ action: 'gen_ask', generationId: id, questions: [{ id: 'level', text: 'Q?', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B', recommended: true }] }] })
+  // ...the panel answers, and manual mode answers with the follow-up prompt instead of sending it.
+  const answered = await (await post(store, {}, { action: 'generation.answer', id, answers: { level: 'a' } })).json()
+  assert.equal(answered.generations[0].status, 'researching')
+  assert.ok(answered.prompt.includes('Q? → A'))
+  // The same prompt is available again later, by stage; skip has its own.
+  const again = await (await post(store, {}, { action: 'generation.prompt', id, stage: 'answers' })).json()
+  assert.equal(again.prompt, answered.prompt)
+  const skipped = await (await post(store, {}, { action: 'generation.skipResearch', id })).json()
+  assert.ok(skipped.prompt.includes('跳过'))
+  const skipPrompt = await (await post(store, {}, { action: 'generation.prompt', id, stage: 'skip' })).json()
+  assert.equal(skipPrompt.prompt, skipped.prompt)
+  const opening = await (await post(store, {}, { action: 'generation.prompt', id })).json()
+  assert.ok(opening.prompt.includes(id) && !opening.prompt.includes('Q? → A'))
+  // A record that never heard from a conversation has no skip prompt to give.
+  const freshPrompt = await (await post(store, {}, { action: 'generation.prompt', id: second.generation.id, stage: 'skip' })).json()
+  assert.ok(freshPrompt.prompt.includes(second.generation.id))
+  // A manual record waits a day for its human; a session record still times out in ten minutes.
+  const tenMinutes = 10 * 60 * 1000
+  store.findGeneration(id).updatedAt = Date.now() - tenMinutes - 1000
+  assert.equal(store.expireStaleGenerations(tenMinutes), false)
+  assert.equal(store.findGeneration(id).status, 'researching')
+  store.findGeneration(second.generation.id).mode = 'session'
+  store.findGeneration(second.generation.id).updatedAt = Date.now() - tenMinutes - 1000
+  assert.equal(store.expireStaleGenerations(tenMinutes), true)
+  assert.equal(store.findGeneration(second.generation.id).status, 'failed')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
 test('the Host wiring launches a conversation and writes a plan end to end (real dsh runtime)', async (t) => {
   // Runs the real index.js under the installed DSH runtime with a fake session
   // controller: the route's launch/send calls, the registered tool, and the
@@ -235,4 +363,7 @@ test('the Host wiring launches a conversation and writes a plan end to end (real
   assert.equal(result.todos, 2)
   assert.equal(result.status, 'committed')
   assert.equal(result.done, true)
+  // The committed conversation events reached the record as a trail of three.
+  assert.equal(result.activityOk, true, 'trail: ' + JSON.stringify(result.trail))
+  assert.deepEqual(result.trail, ['think', 'tool:done', 'say'])
 })

@@ -529,6 +529,13 @@ test('the tool definition compiles under the real dsh-tools DSL', async (t) => {
     'const tool = defineTool(planToolDefinition(store))',
     "if (typeof tool.execute !== 'function') throw new Error('defineTool returned no executable tool')",
     "console.log('COMPILE_OK')",
+    // The compiled schema must accept a caller-chosen question id on gen_ask:
+    // a generator that sends one (as a live run did) must not be refused.
+    "const record = store.createGeneration('probe goal', {})",
+    "store.transitionGeneration(record.id, 'researching')",
+    "const asked = await tool.execute({ action: 'gen_ask', generationId: record.id, questions: [{ id: 'level', text: 'Q?', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B', recommended: true }] }] })",
+    "if (store.findGeneration(record.id).questions[0].id !== 'level') throw new Error('gen_ask dropped the question id')",
+    "console.log('ASK_OK')",
     '',
   ].join('\n'))
   try {
@@ -548,6 +555,7 @@ test('the tool definition compiles under the real dsh-tools DSL', async (t) => {
       })
     })
     assert.match(stdout, /COMPILE_OK/)
+    assert.match(stdout, /ASK_OK/)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
