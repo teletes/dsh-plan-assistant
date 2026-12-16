@@ -1,0 +1,439 @@
+/**
+ * Host half of the quick-capture window (direction B of the design).
+ *
+ * The DSH Host cannot open windows or grab OS-level hotkeys, so this module
+ * does the two things it can: serve the standalone quick page from the
+ * Host's own loopback origin, and launch the companion Electron program.
+ * The companion owns the hotkey and the window; the page it shows talks to
+ * the plan store through the existing `/api/plan-assistant/*` routes with
+ * the cookie its auth navigation minted (`ctx.connection.authenticatedUrl`,
+ * accepted only at `GET /`).
+ *
+ * Two mounts, so a problem in one never takes the other down:
+ * - `mountQuickPage` needs only `webServer`: the page, its assets, and the
+ *   status route. `mountQuickCompanion` needs `connection` as well and
+ *   reports on the same status object. `mountQuick` does both.
+ *
+ * The companion is launched with `node:child_process` (see
+ * `launchCompanion` for why not `ctx.subprocess`). Control channel: the Host
+ * listens on a named pipe (a Unix socket elsewhere) and the companion
+ * connects back; commands are ndjson Host → companion, events ndjson
+ * companion → Host on stdout (see companion/main.js for why stdin is not
+ * used).
+ *
+ * The module is pure about its collaborators — a fake webServer /
+ * connection / spawn drives it in test/quick-host.test.js exactly as the
+ * Host does.
+ */
+import { readFileSync, existsSync, appendFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { createServer } from 'node:net'
+import { spawn as spawnProcess } from 'node:child_process'
+import os from 'node:os'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+
+/** The quick page, served from the same origin as the GUI. */
+export const QUICK_PAGE_PATH = '/plan-assistant/quick'
+/** Public JSON: the companion's state, for the panel and for debugging. */
+export const QUICK_STATUS_PATH = '/plan-assistant/quick/status'
+/** Static assets the page imports; read from disk per request. */
+export const QUICK_ASSETS = [
+  ['/plan-assistant/quick.css', 'quick/quick.css', 'text/css; charset=utf-8'],
+  ['/plan-assistant/quick.js', 'quick/quick.js', 'text/javascript; charset=utf-8'],
+  ['/plan-assistant/shared.js', 'shared.js', 'text/javascript; charset=utf-8'],
+]
+/** Default hotkey; a `hotkey` config row overrides it. */
+export const DEFAULT_HOTKEY = 'Alt+Space'
+/** Launch environment the companion reads: its control channel path and hotkey. */
+export const CHANNEL_ENV = 'PLAN_QUICK_CHANNEL'
+export const HOTKEY_ENV = 'PLAN_QUICK_HOTKEY'
+/** Activation failures also land here, for a Host whose logs are not reachable. */
+export const DEBUG_LOG = path.join(os.tmpdir(), 'plan-assistant-quick.log')
+/** How much of the companion's stderr the Host keeps for a failure report. */
+const STDERR_TAIL_BYTES = 8 * 1024
+
+/** Environment names the companion never inherits: Harness facts and credential-shaped names. */
+const SCRUBBED_ENV = /^(?:DSH_.*|.*(?:API_?KEY|TOKEN|SECRET|PASSW(?:OR)?D|CREDENTIAL|PRIVATE_?KEY|_AUTH$|AUTH_).*)$/i
+
+/**
+ * The companion's environment: the parent environment without ambient
+ * credentials or `DSH_*` facts (the same rule the Harness subprocess seam
+ * applies, kept local so this module loads in plain Node for the tests),
+ * without `ELECTRON_RUN_AS_NODE` — the Host itself runs with that flag and
+ * the companion must be a real Electron app — plus the control channel and
+ * the hotkey.
+ */
+export function companionEnvironment(channel, hotkey, parent = process.env) {
+  const env = {}
+  for (const [name, value] of Object.entries(parent)) {
+    if (SCRUBBED_ENV.test(name) || value === undefined) continue
+    env[name] = value
+  }
+  Reflect.deleteProperty(env, 'ELECTRON_RUN_AS_NODE')
+  env[CHANNEL_ENV] = channel
+  env[HOTKEY_ENV] = hotkey
+  return env
+}
+
+/**
+ * Launch the companion with `node:child_process` the way the official
+ * open-in-app plugin launches desktop applications, not through
+ * `ctx.subprocess`: on Windows Desktop that service starts targets through
+ * its restricted-token Job runner, which an Electron process cannot come up
+ * under, while this plugin already owns the companion's lifetime — it quits
+ * when the control channel closes, and `terminate()` kills it otherwise.
+ * @param command - `{ argv, cwd }` from {@link companionCommand}.
+ * @param env - the companion's environment.
+ * @param spawn - the spawn function (tests inject a fake).
+ * @returns `{ child, done, stderrTail }`.
+ */
+export function launchCompanion(command, env, spawn = spawnProcess) {
+  const child = spawn(command.argv[0], command.argv.slice(1), {
+    cwd: command.cwd,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: false,
+  })
+  let stderr = ''
+  child.stderr?.setEncoding('utf8')
+  child.stderr?.on('data', (chunk) => { stderr = (stderr + chunk).slice(-STDERR_TAIL_BYTES) })
+  const done = new Promise((resolve, reject) => {
+    child.once('error', reject)
+    child.once('exit', (exitCode, signal) => resolve({ exitCode, signal }))
+  })
+  return { child, done, stderrTail: () => stderr }
+}
+
+/**
+ * A fresh control-channel endpoint for one companion: a named pipe on
+ * Windows (local-only by construction, no TCP port), a Unix socket elsewhere.
+ */
+export function channelEndpoint(platform = process.platform) {
+  const id = randomUUID()
+  return platform === 'win32' ? '\\\\.\\pipe\\plan-assistant-quick-' + id : path.join(os.tmpdir(), 'plan-assistant-quick-' + id + '.sock')
+}
+
+/**
+ * Fill in the plugin's quick-capture config.
+ * @param config - the Loader row's config (any shape).
+ */
+export function quickConfig(config) {
+  const source = config !== null && typeof config === 'object' ? config : {}
+  return {
+    hotkey: typeof source.hotkey === 'string' && source.hotkey.trim() !== '' ? source.hotkey.trim() : DEFAULT_HOTKEY,
+    companion: source.companion !== false,
+    companionExecutable: typeof source.companionExecutable === 'string' && source.companionExecutable.trim() !== '' ? source.companionExecutable.trim() : null,
+  }
+}
+
+/**
+ * The status both halves report on and the status route serves:
+ * `page` (the page routes) and `phase` (the companion), plus the hotkey and
+ * the last message.
+ */
+export function createQuickStatus(config) {
+  return { page: 'pending', phase: 'starting', hotkey: quickConfig(config).hotkey, message: null, detail: null, generation: 0, events: [], pageState: null }
+}
+
+/** Append one lifecycle event to the status timeline (bounded). */
+function record(status, event, extra) {
+  status.events.push({ t: new Date().toISOString(), e: event, ...extra })
+  if (status.events.length > 30) status.events.splice(0, status.events.length - 30)
+}
+
+/**
+ * The command that launches the companion from a package directory: the
+ * Electron binary the companion's own node_modules provides, with the app
+ * directory as its argument. Null when Electron has not been installed there.
+ * @param packageDir - the plugin's package directory.
+ * @param platform - `process.platform`, injectable for tests.
+ */
+export function companionCommand(packageDir, platform = process.platform) {
+  const companionDir = path.join(packageDir, 'companion')
+  const binary = path.join(companionDir, 'node_modules', 'electron', 'dist', platform === 'win32' ? 'electron.exe' : 'electron')
+  if (!existsSync(binary)) return null
+  return { argv: [binary, companionDir], cwd: companionDir }
+}
+
+/** One static file from the package, read per request so edits show up on reload. */
+function fileResource(packageDir, file, type, logger) {
+  return async () => {
+    try {
+      const body = readFileSync(path.join(packageDir, file))
+      return new Response(body, { headers: { 'content-type': type, 'cache-control': 'no-store' } })
+    } catch (error) {
+      logger.warn('plan-assistant quick page: cannot read ' + file + ': ' + error.message)
+      return new Response('missing ' + file, { status: 500 })
+    }
+  }
+}
+
+/** Parse one control line; a non-JSON line is ignored. */
+function parseLine(line) {
+  try {
+    const message = JSON.parse(line)
+    return message !== null && typeof message === 'object' ? message : null
+  } catch (_error) {
+    return null
+  }
+}
+
+/** Record a mount failure where a developer can find it without Host logs. */
+function reportFailure(status, half, error, logger) {
+  const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
+  status.detail = half + ': ' + text.slice(0, 600)
+  status.message = half + ' failed: ' + (error instanceof Error ? error.message : String(error))
+  if (half === 'page') status.page = 'failed'
+  else status.phase = 'failed'
+  try {
+    appendFileSync(DEBUG_LOG, new Date().toISOString() + ' [' + half + '] ' + text + '\n')
+  } catch (_error) { /* the temp dir is unavailable; the status route still tells */ }
+  logger.error('plan-assistant quick capture: ' + status.message)
+}
+
+/**
+ * The page half: the quick page, its assets and the status route, on a
+ * scope that provides `webServer`. Returns the disposer.
+ * @param scope - an injected Cordis scope (`scope.effect` registers effects).
+ * @param options - `{ packageDir, status, logger }`.
+ */
+export function mountQuickPage(scope, options) {
+  const { packageDir, status, logger = console } = options
+  try {
+    scope.effect(() => {
+      const disposers = [
+        scope.webServer.register({ kind: 'exact', path: QUICK_PAGE_PATH, resource: fileResource(packageDir, 'quick/page.html', 'text/html; charset=utf-8', logger) }),
+        scope.webServer.register({
+          kind: 'exact',
+          path: QUICK_STATUS_PATH,
+          resource: () => Response.json(status, { headers: { 'cache-control': 'no-store' } }),
+        }),
+        ...QUICK_ASSETS.map(([route, file, type]) => scope.webServer.register({ kind: 'exact', path: route, resource: fileResource(packageDir, file, type, logger) })),
+      ]
+      status.page = 'ready'
+      return () => { for (const dispose of disposers) dispose() }
+    }, 'plan-assistant: quick page routes')
+  } catch (error) {
+    reportFailure(status, 'page', error, logger)
+  }
+  return () => {}
+}
+
+/**
+ * The companion half: spawn the Electron program on a scope that provides
+ * `webServer`, `connection` and `subprocess`, hand it the auth URL, and
+ * track its reports. Skipped (and reported) when `config.companion` is false
+ * or Electron is not installed.
+ * @param scope - an injected Cordis scope (`scope.effect` registers effects).
+ * @param options - `{ packageDir, config, status, logger, command?, endpoint? }`;
+ *   `command` overrides the resolved companion launch command and `endpoint`
+ *   the control-channel path (tests).
+ * @returns `{ status, send }` — the live status, and a function queuing one
+ *   command for the companion.
+ */
+export function mountQuickCompanion(scope, options) {
+  const { packageDir, status, logger = console } = options
+  // Effects register on the owner (the plugin's root context in the Host) so
+  // an injected-service restart does not tear the companion down; defaults to
+  // the scope itself for tests and the smoke harness.
+  const owner = options.owner ?? scope
+  const config = quickConfig(options.config)
+  const generation = ++status.generation
+  const settle = (phase, patch = {}) => Object.assign(status, { phase, ...patch })
+  const idle = { status, send: () => false }
+  if (!config.companion) {
+    settle('disabled')
+    record(status, 'disabled')
+    return idle
+  }
+  try {
+    const command = options.command !== undefined ? options.command : companionCommand(packageDir)
+    if (command === null) {
+      settle('missing', { message: 'companion Electron is not installed: run `npm install` inside companion/' })
+      record(status, 'missing')
+      logger.warn('plan-assistant quick capture: companion Electron is not installed (run npm install inside companion/)')
+      return idle
+    }
+    let origin
+    try {
+      origin = (scope.webServer ?? owner.webServer).getOrigin()
+    } catch (error) {
+      settle('missing', { message: 'web server origin unavailable: ' + error.message })
+      record(status, 'missing', { message: status.message })
+      return idle
+    }
+    // The injected scope goes inactive whenever cordis restarts this fiber
+    // (a re-provided service does that), and reading a service through an
+    // inactive scope throws; the plugin's root context stays alive, so the
+    // auth service is resolved through it at the moment it is used.
+    const connectionOf = () => {
+      const root = owner ?? scope
+      const service = typeof root.get === 'function' ? root.get('connection') : undefined
+      if (service !== undefined && service !== null && typeof service.authenticatedUrl === 'function') return service
+      try {
+        const scoped = scope.connection
+        return typeof scoped?.authenticatedUrl === 'function' ? scoped : undefined
+      } catch (_error) {
+        return undefined
+      }
+    }
+    if (connectionOf() === undefined) {
+      settle('missing', { message: 'the connection service cannot mint an authenticated URL' })
+      record(status, 'missing', { message: status.message })
+      return idle
+    }
+    // The control channel: this process listens, the companion connects back
+    // (an Electron main process cannot read a piped stdin on Windows).
+    const endpoint = options.endpoint ?? channelEndpoint()
+    const pending = []
+    let socket = null
+    const server = createServer((connection) => {
+      socket = connection
+      connection.setEncoding('utf8')
+      connection.on('error', () => { socket = null })
+      connection.on('close', () => { if (socket === connection) socket = null })
+      for (const message of pending.splice(0)) write(connection, message)
+      deliverAuth(connection)
+    })
+    server.on('error', (error) => {
+      settle('failed', { message: 'control channel failed: ' + error.message })
+      reportFailure(status, 'companion', error, logger)
+    })
+    /**
+     * The auth URL mints against the connection's browser-auth state, which
+     * the Connection service finishes loading asynchronously after it becomes
+     * injectable; a call that lands before that throws, so the auth message
+     * is retried briefly instead of failing the mount.
+     */
+    let authTimer = null
+    let authAttempts = 0
+    const AUTH_ATTEMPT_LIMIT = 120
+    const deliverAuth = (connection) => {
+      let url
+      try {
+        const service = connectionOf()
+        if (service === undefined) throw new Error('the connection service is not available yet')
+        url = service.authenticatedUrl(origin + '/')
+      } catch (error) {
+        authAttempts += 1
+        status.message = 'waiting for the connection auth: ' + (error instanceof Error ? error.message : String(error))
+        if (authAttempts % 10 === 1) record(status, 'auth-retry', { attempt: authAttempts, message: status.message })
+        if (authAttempts >= AUTH_ATTEMPT_LIMIT) {
+          settle('failed', { message: 'gave up waiting for the connection auth after ' + authAttempts + ' attempts: ' + status.message })
+          record(status, 'auth-gave-up')
+          return
+        }
+        if (authTimer === null) authTimer = setTimeout(() => { authTimer = null; if (socket !== null) deliverAuth(socket) }, 500)
+        return
+      }
+      write(connection, { type: 'auth', url, page: origin + QUICK_PAGE_PATH })
+      record(status, 'auth-sent', { attempts: authAttempts })
+    }
+    /** Queue one command until the companion has connected; false once the channel is gone. */
+    const send = (message) => {
+      if (socket !== null) return write(socket, message)
+      pending.push(message)
+      return true
+    }
+    server.listen(endpoint)
+    const launch = launchCompanion(command, companionEnvironment(endpoint, config.hotkey), options.spawn)
+    const child = launch.child
+    const handle = {
+      stdout: child.stdout,
+      done: launch.done,
+      terminate: () => { if (child.exitCode === null && child.signalCode === null) child.kill() },
+    }
+    const lines = createInterface({ input: handle.stdout, crlfDelay: Infinity })
+    lines.on('line', (line) => {
+      const message = parseLine(line)
+      if (message === null) return
+      if (status.generation !== generation) return
+      switch (message.type) {
+        case 'ready':
+          settle('ready', { hotkey: typeof message.hotkey === 'string' ? message.hotkey : status.hotkey, message: null })
+          record(status, 'ready', { hotkey: status.hotkey })
+          return
+        case 'hotkey-taken':
+          settle('hotkey-taken', { hotkey: typeof message.hotkey === 'string' ? message.hotkey : status.hotkey, message: 'another application owns this hotkey' })
+          record(status, 'hotkey-taken', { hotkey: status.hotkey })
+          logger.warn('plan-assistant quick capture: hotkey ' + status.hotkey + ' is taken by another application')
+          return
+        case 'log':
+          record(status, 'log', { level: message.level, msg: String(message.msg).slice(0, 200) })
+          if (message.level === 'error') logger.error('plan-assistant companion: ' + message.msg)
+          else logger.warn('plan-assistant companion: ' + message.msg)
+          return
+        case 'shown':
+        case 'hidden':
+          record(status, message.type)
+          return
+        // The page's own view of the API: whether its last read succeeded
+        // and, if not, the HTTP status it got — the first thing to look at
+        // when the window says it is not connected.
+        case 'page': {
+          const online = message.online === true
+          const error = typeof message.error === 'string' && message.error !== '' ? message.error.slice(0, 120) : null
+          const previous = status.pageState
+          status.pageState = { online, error, at: Date.now() }
+          // The page reports after every read — once a second while the
+          // generator streams — so only a change earns a timeline entry.
+          if (previous !== null && previous.online === online && previous.error === error) return
+          record(status, online ? 'page-online' : 'page-offline', online ? {} : { error })
+          if (!online) logger.warn('plan-assistant quick page: cannot reach the API' + (error !== null ? ' (' + error + ')' : ''))
+          return
+        }
+        default:
+      }
+    })
+    record(status, 'launch', { pid: child.pid ?? null })
+    handle.done.then((outcome) => {
+      if (status.generation !== generation) return
+      settle('exited', { message: 'companion exited (' + (outcome.exitCode === null ? outcome.signal : outcome.exitCode) + ')' + (launch.stderrTail() === '' ? '' : ': ' + launch.stderrTail().trim().slice(-600)) })
+      record(status, 'exit', { code: outcome.exitCode, signal: outcome.signal })
+    }, (error) => {
+      if (status.generation !== generation) return
+      settle('exited', { message: 'companion failed to start: ' + (error instanceof Error ? error.message : String(error)) })
+      record(status, 'exit-error', { message: status.message })
+    })
+    // The companion registers the hotkey from its launch environment; the auth
+    // URL (carrying the process launch token the window exchanges for its
+    // cookie) is delivered once the companion connects and the connection's
+    // auth state is ready.
+    owner.effect(() => () => {
+      if (authTimer !== null) clearTimeout(authTimer)
+      lines.close()
+      socket?.destroy()
+      server.close()
+      record(status, 'dispose', { generation })
+      handle.terminate()
+    }, 'plan-assistant: quick capture companion')
+    return { status, send }
+  } catch (error) {
+    reportFailure(status, 'companion', error, logger)
+    record(status, 'mount-error', { message: status.message })
+    return idle
+  }
+}
+
+/**
+ * Both halves on one scope that provides `webServer`, `connection` and
+ * `subprocess` (tests and the smoke harness; the plugin splits them).
+ */
+export function mountQuick(scope, options) {
+  const status = options.status ?? createQuickStatus(options.config)
+  mountQuickPage(scope, { ...options, status })
+  const companion = mountQuickCompanion(scope, { ...options, status })
+  return { status, send: companion.send }
+}
+
+/** Write one ndjson command; a closed channel reports false. */
+function write(connection, message) {
+  if (connection.destroyed || !connection.writable) return false
+  try {
+    connection.write(JSON.stringify(message) + '\n')
+    return true
+  } catch (_error) {
+    return false
+  }
+}

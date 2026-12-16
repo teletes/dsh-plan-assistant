@@ -31,15 +31,29 @@
  * and contributes whatever the running profile provides.
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { fileURLToPath } from 'node:url'
 import { createStore } from './store.js'
 import { planToolDefinition } from './tool.js'
 import { itemsRoute, eventsRoute } from './routes.js'
 import { activityOfEvent, createStreamCounter } from './activity.js'
+import { mountQuickPage, mountQuickCompanion, createQuickStatus } from './quick-host.js'
 
 /** Registered route below the shared `/api` channel: the panel's data. */
 const ITEMS_PATH = '/api/plan-assistant/items'
 /** Registered route below the shared `/api` channel: the revision stream. */
 const EVENTS_PATH = '/api/plan-assistant/events'
+/** This package's directory: the quick page assets and the companion live beside it. */
+const PACKAGE_DIR = fileURLToPath(new URL('.', import.meta.url))
+
+/** The plugin's own logger when the composition provides one; the console otherwise. */
+function quickLogger(scope) {
+  if (typeof scope.logger !== 'function') return console
+  try {
+    return scope.logger('plan-assistant')
+  } catch (_error) {
+    return console
+  }
+}
 
 /**
  * The `plan` agent tool: the pure definition compiled by the real DSL.
@@ -111,12 +125,35 @@ async function sendToSession(deps, sessionId, text) {
  * Register the agent tool, the panel's authenticated routes over one store,
  * and the optional schedule bridge that the remind action uses.
  * @param ctx - Host plugin context.
+ * @param config - the Loader row's config: `{ hotkey?, companion?, companionExecutable? }`
+ *   for the quick-capture window (see ./quick-host.js).
  */
-export function apply(ctx) {
+export function apply(ctx, config) {
   const store = createStore()
   const deps = { schedule: undefined, sessionController: undefined }
+  const quickStatus = createQuickStatus(config)
   ctx.inject(['tools'], (scope) => {
     scope.effect(() => scope.tools.register(definePlanTool(store, deps)), 'plan-assistant: plan tool')
+  })
+  // The quick-capture window: the standalone page on the web server, and the
+  // companion Electron program that owns the global hotkey and the floating
+  // window (./quick-host.js). Optional like every other injection: the page
+  // routes need only the web server, the companion needs the auth service as
+  // well, and a failure in either half is reported on the status route
+  // instead of taking the other half down.
+  ctx.inject(['webServer'], (scope) => {
+    const logger = quickLogger(scope)
+    scope.effect(() => mountQuickPage(scope, { packageDir: PACKAGE_DIR, status: quickStatus, logger }), 'plan-assistant: quick page routes')
+  })
+  // The companion is launched once the auth service is available, but it is
+  // owned by the plugin's own effect scope: a later re-provision of that
+  // service restarts this injected fiber, and must not kill a running window.
+  let companionMounted = false
+  ctx.inject(['webServer', 'connection'], (scope) => {
+    if (companionMounted) return
+    companionMounted = true
+    const logger = quickLogger(scope)
+    ctx.effect(() => mountQuickCompanion(scope, { packageDir: PACKAGE_DIR, config, status: quickStatus, logger, owner: ctx }), 'plan-assistant: quick capture companion')
   })
   ctx.inject(['connection'], (scope) => {
     scope.effect(() => scope.connection.fetch.register({

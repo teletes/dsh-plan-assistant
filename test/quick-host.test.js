@@ -1,0 +1,289 @@
+/**
+ * Quick-capture Host half tests: the page routes, the companion launch
+ * (environment scrubbed, ELECTRON_RUN_AS_NODE removed, channel and hotkey
+ * passed), the control-channel commands the companion receives over the
+ * named pipe, the auth retry, and the status transitions the status route
+ * reports. A fake webServer / connection / spawn stands in for the Host; the
+ * pipe server and the launch helper are real.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { PassThrough } from 'node:stream'
+import { createConnection } from 'node:net'
+import { EventEmitter } from 'node:events'
+import { fileURLToPath } from 'node:url'
+import {
+  mountQuick, companionCommand, quickConfig, channelEndpoint, companionEnvironment,
+  QUICK_PAGE_PATH, QUICK_STATUS_PATH, QUICK_ASSETS, CHANNEL_ENV, HOTKEY_ENV,
+} from '../quick-host.js'
+
+const bundleDir = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
+
+/** A fake child process: a stdout pipe, an optional stderr pipe, exit tracking. */
+function fakeChild() {
+  const child = new EventEmitter()
+  child.stdout = new PassThrough()
+  child.stderr = new PassThrough()
+  child.exitCode = null
+  child.signalCode = null
+  child.killed = false
+  child.kill = () => { child.killed = true; child.exitCode = 0; child.emit('exit', 0, null); return true }
+  return child
+}
+
+/** A fake scope whose effects dispose together and whose services record calls. */
+function fakeScope(options = {}) {
+  const effects = []
+  const routes = new Map()
+  const launches = []
+  const warnings = []
+  const child = fakeChild()
+  const scope = {
+    effect(fn, label) { const dispose = fn(); effects.push({ dispose, label }) },
+    webServer: {
+      register(route) {
+        assert.ok(!routes.has(route.path), 'duplicate route ' + route.path)
+        routes.set(route.path, route)
+        return () => routes.delete(route.path)
+      },
+      getOrigin: () => options.origin ?? 'http://127.0.0.1:58909',
+    },
+    connection: { authenticatedUrl: (url) => url + (url.includes('?') ? '&' : '?') + 'token=TOKEN' },
+    logger: { warn: (message) => warnings.push(message), error: (message) => warnings.push(message) },
+  }
+  const spawn = (program, args, spawnOptions) => { launches.push({ program, args, spawnOptions }); return child }
+  return { scope, effects, routes, launches, warnings, child, spawn, dispose: () => { for (const effect of effects) effect.dispose() } }
+}
+
+/** Let pending pipe traffic and readline deliveries settle. */
+async function settle() {
+  await new Promise((resolve) => setTimeout(resolve, 60))
+}
+
+/** Connect to the companion channel as the companion would; resolves with the ndjson lines received. */
+function connectAndRead(endpoint) {
+  return new Promise((resolve, reject) => {
+    const client = createConnection(endpoint)
+    const lines = []
+    let buffer = ''
+    client.setEncoding('utf8')
+    client.on('data', (chunk) => {
+      buffer += chunk
+      let index
+      while ((index = buffer.indexOf('\n')) >= 0) { lines.push(buffer.slice(0, index)); buffer = buffer.slice(index + 1) }
+      if (lines.length > 0) { client.destroy(); resolve(lines) }
+    })
+    client.on('error', reject)
+  })
+}
+
+/** A package directory whose companion Electron is (optionally) installed. */
+function fakePackage(withElectron) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-quick-'))
+  if (withElectron) {
+    const dist = path.join(dir, 'companion', 'node_modules', 'electron', 'dist')
+    fs.mkdirSync(dist, { recursive: true })
+    fs.writeFileSync(path.join(dist, 'electron.exe'), '')
+  }
+  return dir
+}
+
+test('quickConfig fills defaults and keeps explicit values', () => {
+  assert.deepEqual(quickConfig(undefined), { hotkey: 'Alt+Space', companion: true, companionExecutable: null })
+  assert.deepEqual(quickConfig({ hotkey: '  Ctrl+Alt+Q ', companion: false, companionExecutable: 'C:\\tools\\q.exe' }),
+    { hotkey: 'Ctrl+Alt+Q', companion: false, companionExecutable: 'C:\\tools\\q.exe' })
+  assert.equal(quickConfig({ hotkey: '   ' }).hotkey, 'Alt+Space')
+})
+
+test('channelEndpoint is a fresh named pipe on Windows and a socket file elsewhere', () => {
+  const pipe = channelEndpoint('win32')
+  assert.match(pipe, /^\\\\\.\\pipe\\plan-assistant-quick-[0-9a-f-]{36}$/)
+  assert.notEqual(pipe, channelEndpoint('win32'))
+  assert.match(channelEndpoint('linux'), /plan-assistant-quick-[0-9a-f-]{36}\.sock$/)
+})
+
+test('companionEnvironment scrubs the parent env and drops the Node-mode flag', () => {
+  const previous = { ...process.env }
+  process.env.ELECTRON_RUN_AS_NODE = '1'
+  process.env.DSH_PLAN_TEST_FACT = 'x'
+  process.env.SOMETHING_API_KEY = 'secret'
+  try {
+    const env = companionEnvironment('\\\\.\\pipe\\plan-assistant-quick-test', 'Alt+Space')
+    assert.equal('ELECTRON_RUN_AS_NODE' in env, false)
+    assert.equal('DSH_PLAN_TEST_FACT' in env, false)
+    assert.equal('SOMETHING_API_KEY' in env, false)
+    assert.equal(env[CHANNEL_ENV], '\\\\.\\pipe\\plan-assistant-quick-test')
+    assert.equal(env[HOTKEY_ENV], 'Alt+Space')
+    assert.equal(typeof env.PATH === 'string' || Array.isArray(env.Path) || typeof env.Path === 'string', true)
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in previous)) delete process.env[key]
+    for (const [key, value] of Object.entries(previous)) process.env[key] = value
+  }
+})
+
+test('companionCommand points at the companion Electron when installed', () => {
+  const dir = fakePackage(true)
+  const command = companionCommand(dir, 'win32')
+  assert.deepEqual(command, { argv: [path.join(dir, 'companion', 'node_modules', 'electron', 'dist', 'electron.exe'), path.join(dir, 'companion')], cwd: path.join(dir, 'companion') })
+  const empty = fakePackage(false)
+  assert.equal(companionCommand(empty, 'win32'), null)
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.rmSync(empty, { recursive: true, force: true })
+})
+
+test('the page, its assets and the status route are served from the package', async () => {
+  const world = fakeScope()
+  const { status } = mountQuick(world.scope, { packageDir: bundleDir, config: { companion: false }, logger: world.scope.logger, spawn: world.spawn })
+  assert.deepEqual([...world.routes.keys()].sort(), [QUICK_PAGE_PATH, QUICK_STATUS_PATH, ...QUICK_ASSETS.map(([route]) => route)].sort())
+  const page = await world.routes.get(QUICK_PAGE_PATH).resource(new Request('http://127.0.0.1:58909' + QUICK_PAGE_PATH))
+  assert.equal(page.status, 200)
+  assert.match(page.headers.get('content-type'), /text\/html/)
+  assert.match(await page.text(), /quick\.js/)
+  for (const [route, , type] of QUICK_ASSETS) {
+    const response = await world.routes.get(route).resource(new Request('http://127.0.0.1:58909' + route))
+    assert.equal(response.status, 200, route)
+    assert.equal(response.headers.get('content-type'), type)
+    assert.ok((await response.text()).length > 0, route + ' has a body')
+  }
+  const served = await world.routes.get(QUICK_STATUS_PATH).resource(new Request('http://127.0.0.1:58909' + QUICK_STATUS_PATH))
+  assert.equal((await served.json()).phase, 'disabled')
+  assert.equal(status.phase, 'disabled')
+  assert.equal(status.page, 'ready')
+  assert.equal(world.launches.length, 0, 'a disabled companion never launches')
+  world.dispose()
+  assert.equal(world.routes.size, 0, 'disposing removes every route')
+})
+
+test('the companion launches with argv, cwd, a clean environment, and receives auth over the pipe', async () => {
+  const world = fakeScope()
+  const dir = fakePackage(true)
+  const endpoint = channelEndpoint()
+  const { status } = mountQuick(world.scope, { packageDir: dir, config: { hotkey: 'Ctrl+Alt+Q' }, logger: world.scope.logger, command: { argv: ['C:\\fake\\electron.exe', 'C:\\fake'], cwd: 'C:\\fake' }, endpoint, spawn: world.spawn })
+  assert.equal(world.launches.length, 1)
+  const launch = world.launches[0]
+  assert.equal(launch.program, 'C:\\fake\\electron.exe')
+  assert.deepEqual(launch.args, ['C:\\fake'])
+  assert.equal(launch.spawnOptions.cwd, 'C:\\fake')
+  assert.equal(launch.spawnOptions.windowsHide, false, 'a GUI companion must be allowed to show its window')
+  assert.deepEqual(launch.spawnOptions.stdio, ['ignore', 'pipe', 'pipe'])
+  assert.equal('ELECTRON_RUN_AS_NODE' in launch.spawnOptions.env, false, 'the Host runs under ELECTRON_RUN_AS_NODE=1; the companion must not')
+  assert.equal(launch.spawnOptions.env[CHANNEL_ENV], endpoint)
+  assert.equal(launch.spawnOptions.env[HOTKEY_ENV], 'Ctrl+Alt+Q')
+
+  const lines = await connectAndRead(endpoint)
+  assert.equal(lines.length, 1)
+  assert.deepEqual(JSON.parse(lines[0]), { type: 'auth', url: 'http://127.0.0.1:58909/?token=TOKEN', page: 'http://127.0.0.1:58909' + QUICK_PAGE_PATH })
+  assert.equal(status.phase, 'starting')
+
+  world.child.stdout.write(JSON.stringify({ type: 'ready', hotkey: 'Ctrl+Alt+Q' }) + '\n')
+  await settle()
+  assert.equal(status.phase, 'ready')
+  assert.equal(status.hotkey, 'Ctrl+Alt+Q')
+
+  world.child.stdout.write(JSON.stringify({ type: 'hotkey-taken', hotkey: 'Ctrl+Alt+Q' }) + '\n')
+  world.child.stdout.write(JSON.stringify({ type: 'log', level: 'error', msg: 'renderer gone' }) + '\n')
+  world.child.stdout.write('not json\n')
+  await settle()
+  assert.equal(status.phase, 'hotkey-taken')
+  assert.ok(world.warnings.some((message) => /renderer gone/.test(message)))
+
+  // The page's own view of the API lands on the status route with the HTTP status.
+  world.child.stdout.write(JSON.stringify({ type: 'page', online: false, error: 'http-401' }) + '\n')
+  await settle()
+  assert.equal(status.pageState.online, false)
+  assert.equal(status.pageState.error, 'http-401')
+  assert.ok(status.events.some((event) => event.e === 'page-offline' && event.error === 'http-401'))
+  assert.ok(world.warnings.some((message) => /cannot reach the API \(http-401\)/.test(message)))
+  world.child.stdout.write(JSON.stringify({ type: 'page', online: true, error: null }) + '\n')
+  await settle()
+  assert.deepEqual(status.pageState.online, true)
+  assert.equal(status.pageState.error, null)
+  const before = status.events.length
+  world.child.stdout.write(JSON.stringify({ type: 'page', online: true, error: null }) + '\n')
+  await settle()
+  assert.equal(status.events.length, before, 'an unchanged report adds no timeline entry')
+
+  world.dispose()
+  assert.equal(world.child.killed, true, 'disposing the plugin terminates the companion')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('the auth URL is retried until the connection can mint it', async () => {
+  let attempts = 0
+  const world = fakeScope()
+  world.scope.connection.authenticatedUrl = (url) => {
+    attempts += 1
+    if (attempts < 3) throw new Error('browser auth not loaded yet')
+    return url + '?token=LATE'
+  }
+  const endpoint = channelEndpoint()
+  mountQuick(world.scope, { packageDir: bundleDir, config: {}, logger: world.scope.logger, command: { argv: ['x'], cwd: bundleDir }, endpoint, spawn: world.spawn })
+  const lines = await connectAndRead(endpoint)
+  assert.equal(lines.length, 1)
+  assert.deepEqual(JSON.parse(lines[0]), { type: 'auth', url: 'http://127.0.0.1:58909/?token=LATE', page: 'http://127.0.0.1:58909' + QUICK_PAGE_PATH })
+  assert.equal(attempts, 3)
+  world.dispose()
+})
+
+test('the auth URL is resolved through the owner when the injected scope has gone inactive', async () => {
+  // cordis restarts an inject fiber when a service is re-provided; reading a
+  // service through the old scope then throws "inactive context".
+  const world = fakeScope()
+  const live = { authenticatedUrl: (url) => url + '?token=ROOT' }
+  const owner = { effect: world.scope.effect, get: (name) => (name === 'connection' ? live : undefined) }
+  Object.defineProperty(world.scope, 'connection', { get() { throw new Error('cannot get required service "connection" in inactive context') }, configurable: true })
+  const endpoint = channelEndpoint()
+  mountQuick(world.scope, { packageDir: bundleDir, config: {}, logger: world.scope.logger, command: { argv: ['x'], cwd: bundleDir }, endpoint, spawn: world.spawn, owner })
+  const lines = await connectAndRead(endpoint)
+  assert.equal(lines.length, 1)
+  assert.deepEqual(JSON.parse(lines[0]), { type: 'auth', url: 'http://127.0.0.1:58909/?token=ROOT', page: 'http://127.0.0.1:58909' + QUICK_PAGE_PATH })
+  world.dispose()
+})
+
+test('a connection without authenticatedUrl reports missing instead of launching', () => {
+  const world = fakeScope()
+  world.scope.connection = {}
+  const { status } = mountQuick(world.scope, { packageDir: bundleDir, config: {}, logger: world.scope.logger, command: { argv: ['x'], cwd: bundleDir }, endpoint: channelEndpoint(), spawn: world.spawn })
+  assert.equal(status.phase, 'missing')
+  assert.match(status.message, /authenticated URL/)
+  assert.equal(world.launches.length, 0)
+  assert.equal(status.page, 'ready', 'the page routes stay up')
+  world.dispose()
+})
+
+test('a missing companion install reports it instead of launching', () => {
+  const world = fakeScope()
+  const dir = fakePackage(false)
+  const { status } = mountQuick(world.scope, { packageDir: dir, config: {}, logger: world.scope.logger, spawn: world.spawn })
+  assert.equal(status.phase, 'missing')
+  assert.match(status.message, /npm install/)
+  assert.equal(world.launches.length, 0)
+  assert.equal(world.routes.size, 5, 'the page routes still serve')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('a companion exit or spawn failure lands in the status, with the stderr tail on exit', async () => {
+  const exited = fakeScope()
+  mountQuick(exited.scope, { packageDir: bundleDir, config: {}, logger: exited.scope.logger, command: { argv: ['x'], cwd: bundleDir }, endpoint: channelEndpoint(), spawn: exited.spawn })
+  await settle()
+  exited.child.stderr.write('Electron crashed: something\n')
+  exited.child.emit('exit', 1, null)
+  await settle()
+  const served = await exited.routes.get(QUICK_STATUS_PATH).resource(new Request('http://127.0.0.1:58909' + QUICK_STATUS_PATH))
+  const status = await served.json()
+  assert.equal(status.phase, 'exited')
+  assert.match(status.message, /companion exited \(1\)/)
+  assert.match(status.message, /Electron crashed/)
+  exited.dispose()
+  const failed = fakeScope()
+  mountQuick(failed.scope, { packageDir: bundleDir, config: {}, logger: failed.scope.logger, command: { argv: ['x'], cwd: bundleDir }, endpoint: channelEndpoint(), spawn: failed.spawn })
+  await settle()
+  failed.child.emit('error', new Error('spawn ENOENT'))
+  await settle()
+  const servedFailed = await failed.routes.get(QUICK_STATUS_PATH).resource(new Request('http://127.0.0.1:58909' + QUICK_STATUS_PATH))
+  assert.match((await servedFailed.json()).message, /ENOENT/)
+  failed.dispose()
+})

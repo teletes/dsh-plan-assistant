@@ -1,0 +1,386 @@
+'use strict'
+/**
+ * plan-assistant companion — the Electron half of the quick-capture window.
+ *
+ * The DSH Host plugin cannot create windows or register OS-level hotkeys
+ * (the Host runs as a separate Node process), so it spawns this program
+ * with child_process and talks to it over ndjson:
+ *
+ *   Host → companion   over a named pipe / Unix socket whose path arrives in
+ *                      PLAN_QUICK_CHANNEL, one JSON object per line:
+ *                      {"type":"auth","url":"http://127.0.0.1:PORT/?token=…","page":"http://127.0.0.1:PORT/plan-assistant/quick"}
+ *                      {"type":"hotkey","accelerator":"Alt+Space"}
+ *                      {"type":"show"} · {"type":"hide"} · {"type":"toggle"} · {"type":"open-panel"} · {"type":"quit"}
+ *   companion → Host   one JSON object per line on stdout:
+ *                      {"type":"ready","hotkey":"Alt+Space"}
+ *                      {"type":"hotkey-taken","hotkey":"Alt+Space"}
+ *                      {"type":"shown"} · {"type":"hidden"}
+ *                      {"type":"log","level":"info|warn|error","msg":"…"}
+ *                      {"type":"page","online":true,"error":null}
+ *   launch environment  PLAN_QUICK_CHANNEL (the pipe path), PLAN_QUICK_HOTKEY
+ *
+ * This program holds no business logic: the window shows the page the Host
+ * serves on the loopback origin (the auth URL mints the cookie that lets the
+ * page call /api), and the page itself decides what to render. The only
+ * page-facing bridge is `window.planQuick` (see preload.js): hide, pin,
+ * open the main DSH window, report the content height, and theme changes.
+ *
+ * Lifetime: the control connection closing (the Host exited or disposed the
+ * plugin) quits the app; the hotkey is unregistered on will-quit so a crashed
+ * Host never leaves a dangling Alt+Space grab behind.
+ */
+const { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell } = require('electron')
+const path = require('node:path')
+const net = require('node:net')
+
+/** Window geometry: the width is fixed (wide enough for the quadrant board);
+ * the height always equals the page's content, clamped to the display. */
+const WIDTH = 640
+const MIN_HEIGHT = 160
+const MAX_HEIGHT = 760
+/** The default hotkey; the Host may replace it with a `hotkey` message. */
+const DEFAULT_HOTKEY = 'Alt+Space'
+/** Protocol the DSH desktop shell registers; `dsh://open` focuses its main window. */
+const DSH_OPEN_URL = 'dsh://open'
+
+const state = {
+  win: null,
+  hotkey: DEFAULT_HOTKEY,
+  pinned: false,
+  authUrl: null,
+  pageUrl: null,
+  allowedOrigin: null,
+  loading: null,
+}
+
+/** Write one control message to the Host; a closed pipe is never fatal. */
+function out(message) {
+  try {
+    process.stdout.write(JSON.stringify(message) + '\n')
+  } catch (_error) {
+    // The Host is gone; stdin's end event quits the app shortly.
+  }
+}
+
+/** Place the window at the centre of the display the cursor is on and show it. */
+function show() {
+  const win = state.win
+  if (win === null || win.isDestroyed()) return
+  const cursor = screen.getCursorScreenPoint()
+  const area = screen.getDisplayNearestPoint(cursor).workArea
+  const [width, height] = win.getSize()
+  const x = Math.round(area.x + Math.max(0, (area.width - width) / 2))
+  const y = Math.round(area.y + Math.max(0, (area.height - height) / 2))
+  win.setPosition(x, y, false)
+  win.show()
+  // The input should be ready to type into: focus is the point of the hotkey.
+  win.focus()
+  out({ type: 'shown' })
+}
+
+/** Hide the window; hidden windows keep their page, so the next show is instant. */
+function hide() {
+  const win = state.win
+  if (win === null || win.isDestroyed()) return
+  if (!win.isVisible()) return
+  win.hide()
+  out({ type: 'hidden' })
+}
+
+function toggle() {
+  const win = state.win
+  if (win === null || win.isDestroyed()) return
+  if (win.isVisible() && !win.isMinimized()) hide()
+  else show()
+}
+
+/**
+ * Make the window exactly as tall as the page's content, keeping the top
+ * edge still and the window on screen; taller content grows the window up
+ * to the display's limit, beyond which the page scrolls inside the list.
+ */
+function fitHeight(requested) {
+  const win = state.win
+  if (win === null || win.isDestroyed()) return
+  const height = Math.trunc(Number(requested))
+  if (!Number.isFinite(height)) return
+  const [x, y] = win.getPosition()
+  const [width, current] = win.getSize()
+  const area = screen.getDisplayMatching({ x, y, width, height: MIN_HEIGHT }).workArea
+  const ceiling = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, area.height - 40))
+  const next = Math.min(ceiling, Math.max(MIN_HEIGHT, height))
+  if (process.env.PLAN_QUICK_DEBUG_FIT) out({ type: 'log', level: 'warn', msg: 'fitHeight ' + height + ' current ' + current + ' ceiling ' + ceiling + ' -> ' + next })
+  if (current === next) return
+  win.setSize(width, next, false)
+  // setSize keeps the top-left corner on most platforms; pin it explicitly.
+  win.setPosition(x, y, false)
+}
+
+/** (Re)register the global hotkey; reports which outcome the OS gave. */
+function setHotkey(accelerator) {
+  const next = typeof accelerator === 'string' && accelerator.trim() !== '' ? accelerator.trim() : DEFAULT_HOTKEY
+  globalShortcut.unregisterAll()
+  state.hotkey = next
+  let registered = false
+  try {
+    registered = globalShortcut.register(next, toggle)
+  } catch (error) {
+    out({ type: 'log', level: 'error', msg: 'invalid accelerator ' + next + ': ' + (error && error.message) })
+  }
+  if (registered) out({ type: 'ready', hotkey: next })
+  else out({ type: 'hotkey-taken', hotkey: next })
+  return registered
+}
+
+/**
+ * Authenticate the window's cookie jar, then load the quick page. The auth
+ * URL is the Host origin's root carrying the process launch token; the Host
+ * answers it with the signed cookie and a redirect to the clean root. The
+ * full GUI briefly loads in the hidden window — harmless, and the only
+ * supported way to mint the cookie.
+ */
+async function loadPage() {
+  const win = state.win
+  if (win === null || win.isDestroyed() || state.authUrl === null || state.pageUrl === null) return
+  const run = async () => {
+    try {
+      await win.loadURL(state.authUrl)
+    } catch (error) {
+      out({ type: 'log', level: 'warn', msg: 'auth navigation failed: ' + (error && error.code ? error.code : String(error)) })
+    }
+    try {
+      await win.loadURL(state.pageUrl)
+    } catch (error) {
+      out({ type: 'log', level: 'error', msg: 'page navigation failed: ' + (error && error.code ? error.code : String(error)) })
+    }
+  }
+  state.loading = run()
+  await state.loading
+  state.loading = null
+}
+
+function openPanel() {
+  hide()
+  shell.openExternal(DSH_OPEN_URL).catch(() => {})
+}
+
+/** One ndjson line from the Host. Unknown types are ignored on purpose. */
+async function handle(message) {
+  if (message === null || typeof message !== 'object') return
+  switch (message.type) {
+    case 'auth': {
+      if (typeof message.url !== 'string' || typeof message.page !== 'string') return
+      state.authUrl = message.url
+      state.pageUrl = message.page
+      try {
+        state.allowedOrigin = new URL(message.url).origin
+      } catch (_error) {
+        state.allowedOrigin = null
+      }
+      await loadPage()
+      return
+    }
+    case 'hotkey':
+      setHotkey(message.accelerator)
+      return
+    case 'show':
+      await (state.loading || null)
+      show()
+      return
+    case 'hide':
+      hide()
+      return
+    case 'toggle':
+      await (state.loading || null)
+      toggle()
+      return
+    case 'open-panel':
+      openPanel()
+      return
+    case 'quit':
+      app.quit()
+      return
+    default:
+  }
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: WIDTH,
+    height: MIN_HEIGHT,
+    useContentSize: true,
+    show: false,
+    frame: false,
+    // The height follows the content and the width is fixed, so there is
+    // nothing for the user to drag — but the window stays `resizable`:
+    // on Windows a non-resizable window ignores setSize() when it would
+    // shrink, so the window could grow with the content and never come
+    // back down. User resizes are cancelled in `will-resize` below instead.
+    resizable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1f22' : '#ffffff',
+    title: '计划助手 · 快速记录',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+      devTools: true,
+    },
+  })
+  state.win = win
+  // Above every ordinary window (the level the shell's own dialogs use), on
+  // every workspace, without stealing the taskbar.
+  win.setAlwaysOnTop(true, 'screen-saver')
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  win.setSkipTaskbar(true)
+  // Clicking anywhere else dismisses the panel — the Spotlight/Raycast
+  // behaviour — unless the page pinned it.
+  win.on('blur', () => {
+    if (!state.pinned) hide()
+  })
+  // The height is the content's, set by fitHeight; a drag on the edge
+  // changes nothing.
+  win.on('will-resize', (event) => event.preventDefault())
+  win.on('closed', () => {
+    state.win = null
+  })
+  // The window is a view onto one loopback origin: nothing else may navigate
+  // it, and nothing may open a second window from it.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url).catch(() => {})
+    return { action: 'deny' }
+  })
+  const allowNavigation = (url) => {
+    if (state.allowedOrigin === null) return url === 'about:blank'
+    return url === state.allowedOrigin || url.startsWith(state.allowedOrigin + '/')
+  }
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!allowNavigation(url)) event.preventDefault()
+  })
+  win.webContents.on('will-redirect', (event, url) => {
+    if (!allowNavigation(url)) event.preventDefault()
+  })
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault())
+  win.webContents.on('render-process-gone', (_event, details) => {
+    out({ type: 'log', level: 'error', msg: 'renderer gone: ' + details.reason })
+  })
+  // Page → window commands (see preload.js).
+  ipcMain.handle('plan-quick:info', () => ({
+    hotkey: state.hotkey,
+    dark: nativeTheme.shouldUseDarkColors,
+    pinned: state.pinned,
+    electron: process.versions.electron,
+  }))
+  ipcMain.on('plan-quick:hide', () => hide())
+  ipcMain.on('plan-quick:pinned', (_event, value) => {
+    state.pinned = value === true
+  })
+  ipcMain.on('plan-quick:open-panel', () => openPanel())
+  ipcMain.on('plan-quick:height', (_event, height) => fitHeight(height))
+  // The page's view of the API, for the Host's status route: the first
+  // thing to check when the window says it is not connected.
+  ipcMain.on('plan-quick:report', (_event, value) => {
+    const report = value !== null && typeof value === 'object' ? value : {}
+    out({ type: 'page', online: report.online === true, error: typeof report.error === 'string' ? report.error.slice(0, 120) : null })
+  })
+  // Page console warnings and errors travel the same way as the companion's
+  // own logs; a throwing render otherwise leaves no trace anywhere. URLs
+  // drop their query: the auth URL carries the launch token, and the status
+  // route these lines reach is public.
+  const safeUrl = (value) => String(value).split('?')[0].split('#')[0]
+  win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level < 2) return
+    out({ type: 'log', level: level >= 3 ? 'error' : 'warn', msg: 'page console: ' + message + ' (' + safeUrl(sourceId).slice(-60) + ':' + line + ')' })
+  })
+  win.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
+    // -3 is ERR_ABORTED: every redirect and every superseded navigation.
+    if (code === -3 || !isMainFrame) return
+    out({ type: 'log', level: 'error', msg: 'page failed to load (' + code + ' ' + description + '): ' + safeUrl(url).slice(0, 160) })
+  })
+  const onTheme = () => {
+    if (!win.isDestroyed()) win.webContents.send('plan-quick:theme', nativeTheme.shouldUseDarkColors)
+  }
+  nativeTheme.on('updated', onTheme)
+  win.on('closed', () => nativeTheme.removeListener('updated', onTheme))
+  win.loadURL('about:blank').catch(() => {})
+  return win
+}
+
+/**
+ * Connect to the Host's control channel. On Windows the Electron main
+ * process cannot read a piped stdin (process.stdin ends the moment it is
+ * attached), so the Host listens on a named pipe — a Unix socket elsewhere —
+ * and hands the path over in PLAN_QUICK_CHANNEL; this process connects back
+ * and reads one ndjson command per line. The connection closing means the
+ * Host is gone, which quits the app along with its hotkey.
+ */
+function connectControlChannel() {
+  const channel = process.env.PLAN_QUICK_CHANNEL
+  if (typeof channel !== 'string' || channel === '') {
+    out({ type: 'log', level: 'error', msg: 'PLAN_QUICK_CHANNEL is missing: start this program through the plan-assistant Host' })
+    app.quit()
+    return
+  }
+  const client = net.connect(channel)
+  client.setEncoding('utf8')
+  let buffer = ''
+  // readline delivers partial lines only on close; frame explicitly so a
+  // command split across writes still runs.
+  client.on('data', (chunk) => {
+    buffer += chunk
+    let index
+    while ((index = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, index).trim()
+      buffer = buffer.slice(index + 1)
+      if (line === '') continue
+      let message
+      try {
+        message = JSON.parse(line)
+      } catch (_error) {
+        out({ type: 'log', level: 'warn', msg: 'ignoring a non-JSON control line' })
+        continue
+      }
+      handle(message).catch((error) => {
+        out({ type: 'log', level: 'error', msg: 'control message failed: ' + (error && error.message ? error.message : String(error)) })
+      })
+    }
+  })
+  client.on('error', (error) => {
+    out({ type: 'log', level: 'error', msg: 'control channel failed: ' + (error && error.code ? error.code : String(error)) })
+    app.quit()
+  })
+  client.on('end', () => app.quit())
+  client.on('close', () => app.quit())
+}
+
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  // Another companion already owns the hotkey; launching the exe again is a
+  // convenient manual toggle for debugging, so the survivor handles it.
+  app.quit()
+} else {
+  app.on('second-instance', () => toggle())
+  app.whenReady().then(() => {
+    if (typeof process.versions.electron !== 'string') {
+      out({ type: 'log', level: 'error', msg: 'running as plain Node: ELECTRON_RUN_AS_NODE must be removed from the environment' })
+      app.quit()
+      return
+    }
+    createWindow()
+    // The Host names the hotkey in the launch environment so the grab is right
+    // from the first moment; a later `hotkey` message re-registers it.
+    const configured = typeof process.env.PLAN_QUICK_HOTKEY === 'string' && process.env.PLAN_QUICK_HOTKEY.trim() !== ''
+      ? process.env.PLAN_QUICK_HOTKEY.trim() : DEFAULT_HOTKEY
+    setHotkey(configured)
+    connectControlChannel()
+  })
+  app.on('will-quit', () => globalShortcut.unregisterAll())
+  // Keep running without any visible window: the hotkey is the entry point.
+  app.on('window-all-closed', () => {})
+}
