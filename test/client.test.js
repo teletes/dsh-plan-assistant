@@ -720,6 +720,29 @@ test('the Today layout toggle and quadrant board are wired', () => {
   assert.match(source, /quadBuckets/)
 })
 
+test('the overdue triage folds to one row behind its heading toggle', () => {
+  const { dict } = captureLocale()
+  for (const key of ['overdue.more', 'overdue.expand', 'overdue.collapse']) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+  assert.match(dict.en['overdue.more'], /\{count\}/)
+  assert.match(dict.zh['overdue.more'], /\{count\}/)
+  // Folded by default; the heading is a real toggle with its expanded state and the list it controls.
+  assert.match(source, /const \[overdueOpen, setOverdueOpen\] = React\.useState\(false\)/)
+  assert.match(source, /className: 'dsh-plan-group dsh-plan-group-overdue dsh-plan-overdue-toggle'/)
+  assert.match(source, /'aria-expanded': overdueOpen/)
+  assert.match(source, /'aria-controls': 'plan-overdue-list'/)
+  assert.match(source, /id: 'plan-overdue-list'/)
+  // Collapsed: only the first overdue row renders and the heading counts the hidden ones; opened: all of them.
+  assert.match(source, /\(overdueOpen \? overdueTodos : overdueTodos\.slice\(0, 1\)\)\.map\(\(item\) => renderTodoRow\(item, true\)\)/)
+  assert.match(source, /!overdueOpen && overdueTodos\.length > 1\s*\?\s*h\('span', \{ className: 'dsh-plan-overdue-more' \}, t\('overdue\.more', \{ count: overdueTodos\.length - 1 \}\)\)/)
+  // Keyboard navigation and select-all address only the rows on screen.
+  assert.match(source, /\.\.\.\(overdueOpen \? overdueTodos : overdueTodos\.slice\(0, 1\)\), \.\.\.dayOpen/)
+  // The chevron turns when open, like the done fold's.
+  assert.match(source, /\.dsh-plan-overdue-toggle\[aria-expanded='true'\] svg \{ transform: rotate\(90deg\); \}/)
+})
+
 test('the quadrant palette is warm-ladder with a green q4 and gray unsorted', () => {
   // The four quadrant colors live as panel variables, light-dark aware.
   assert.match(source, /--plan-q1: light-dark\(#d5484f, #ff8585\)/)

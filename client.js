@@ -11,7 +11,8 @@
  * panel offers four tabs:
  *
  * - Today: a day agenda with date navigation — pinned group, overdue triage
- *   (one click postpones to tomorrow), then the day's time-blocked items on a
+ *   (folded to its first row behind a toggle; one click postpones to
+ *   tomorrow), then the day's time-blocked items on a
  *   timeline or an Eisenhower quadrant board, with in-progress and next-up
  *   highlights.
  * - Calendar: a month grid with drag rescheduling and an undated tray.
@@ -101,6 +102,9 @@ window.__ModuleLoader__.load({
       'remove': 'Delete: {title}',
       'list.label': 'Todo list',
       'group.overdue': 'Overdue',
+      'overdue.more': '+{count} more',
+      'overdue.expand': 'Show all overdue todos',
+      'overdue.collapse': 'Show only the first overdue todo',
       'group.today': 'Today',
       'postpone': 'Postpone to tomorrow',
       'empty.all': 'No todos yet. Add your first one above.',
@@ -424,6 +428,9 @@ window.__ModuleLoader__.load({
       'remove': '删除：{title}',
       'list.label': '待办列表',
       'group.overdue': '逾期',
+      'overdue.more': '还有 {count} 项',
+      'overdue.expand': '展开全部逾期任务',
+      'overdue.collapse': '只显示第一条逾期任务',
       'group.today': '今天',
       'postpone': '推迟到明天',
       'empty.all': '还没有待办，在上方添加第一条吧。',
@@ -2867,6 +2874,40 @@ window.__ModuleLoader__.load({
 }
 .dsh-plan-overdue .dsh-plan-row + .dsh-plan-row {
   border-top: var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
+}
+/* The heading doubles as the fold's toggle: the count, how many rows are
+   hidden while folded, and the chevron at the far end. */
+.dsh-plan-overdue-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+@media (hover: hover) {
+  .dsh-plan-overdue-toggle:hover {
+    background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
+  }
+}
+.dsh-plan-overdue-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.dsh-plan-overdue-toggle svg {
+  flex: none;
+  margin-left: auto;
+  transition: transform 0.15s ease;
+}
+.dsh-plan-overdue-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.dsh-plan-overdue-more {
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
 }
 .dsh-plan-postpone {
   flex: none;
@@ -6093,6 +6134,9 @@ window.__ModuleLoader__.load({
       const [undoState, setUndoState] = React.useState(null);
       // The Today tab folds its done items behind one toggle; false = folded.
       const [doneOpen, setDoneOpen] = React.useState(false);
+      // The overdue triage folds the same way, to a single row: it is a
+      // reminder, not the day's agenda, so it stays out of the way until opened.
+      const [overdueOpen, setOverdueOpen] = React.useState(false);
       // The multi-select set of todo ids the batch bar acts on.
       const [selection, setSelection] = React.useState(() => new Set());
       // The keyboard-focused row's id (a todo or a plan card); null = none.
@@ -6773,10 +6817,10 @@ window.__ModuleLoader__.load({
         });
       };
 
-      /** The current tab's keyboard/selection-addressable todo list. */
+      /** The current tab's keyboard/selection-addressable todo list: what is on screen, folded groups included only when open. */
       const visibleTodoList = () => (
         tab === 'today'
-          ? [...dayPinned, ...overdueTodos, ...dayOpen, ...(doneOpen ? dayDone : [])]
+          ? [...dayPinned, ...(overdueOpen ? overdueTodos : overdueTodos.slice(0, 1)), ...dayOpen, ...(doneOpen ? dayDone : [])]
           : tab === 'all' ? sorted : []
       );
 
@@ -8315,11 +8359,25 @@ window.__ModuleLoader__.load({
             )),
           ),
         ) : null,
-        viewingToday && overdueTodos.length > 0 ? h('section', { className: 'dsh-plan-overdue' },
-          h('div', { className: 'dsh-plan-group dsh-plan-group-overdue' },
-            t('group.overdue'), ' · ', String(overdueTodos.length)),
-          h('ul', { className: 'dsh-plan-list', 'aria-label': t('group.overdue') },
-            overdueTodos.map((item) => renderTodoRow(item, true))),
+        viewingToday && overdueTodos.length > 0 ? h('section', { className: 'dsh-plan-overdue', 'data-testid': 'plan-overdue' },
+          // The heading is the fold: collapsed shows the first overdue row and
+          // how many more there are; opened shows them all.
+          h('button', {
+            type: 'button',
+            className: 'dsh-plan-group dsh-plan-group-overdue dsh-plan-overdue-toggle',
+            'aria-expanded': overdueOpen,
+            'aria-controls': 'plan-overdue-list',
+            title: t(overdueOpen ? 'overdue.collapse' : 'overdue.expand'),
+            'data-testid': 'plan-overdue-toggle',
+            onClick: () => { setOverdueOpen(!overdueOpen); },
+          },
+            t('group.overdue'), ' · ', String(overdueTodos.length),
+            !overdueOpen && overdueTodos.length > 1
+              ? h('span', { className: 'dsh-plan-overdue-more' }, t('overdue.more', { count: overdueTodos.length - 1 }))
+              : null,
+            h(ChevronGlyph)),
+          h('ul', { className: 'dsh-plan-list', id: 'plan-overdue-list', 'aria-label': t('group.overdue') },
+            (overdueOpen ? overdueTodos : overdueTodos.slice(0, 1)).map((item) => renderTodoRow(item, true))),
         ) : null,
         ...(todayLayout === 'quadrant' ? [quadrantArea] : [
           dayOpen.length > 0 ? h('div', { className: 'dsh-plan-group' },
