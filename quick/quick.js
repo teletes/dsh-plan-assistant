@@ -50,15 +50,15 @@ const STRINGS = {
     'key.add': '添加', 'key.esc': '收起', 'key.open': '呼出', 'notes.chip': '内容',
     'gen.title': '正在生成「{title}」', 'gen.ready': '草稿已就绪，回面板预览后写入', 'gen.manual': '当前宿主不能从弹窗发起对话，回面板复制提示词继续',
     'gen.elapsed': '已进行 {time}', 'gen.cancel': '取消', 'gen.review': '查看进度', 'gen.answer': '去回答', 'gen.open': '去预览',
-    'gen.hint': '草稿会先给你预览，确认后才写入', 'gen.asking': '{count} 个问题等你回答', 'gen.preview.title': '{steps} 步 · {days} 天', 'gen.preview.over': '会超过截止日',
+    'gen.hint': '草稿会先给你预览，确认后才写入', 'gen.asking': '{count} 个问题等你回答', 'gen.asking.round': '第 {round} 轮决策：{count} 个问题等你回答', 'gen.preview.title': '{steps} 步 · {days} 天', 'gen.preview.over': '会超过截止日',
     'gen.waiting.asking': '等你回答 {count} 个问题', 'gen.waiting.preview': '草稿已就绪，等你预览确认',
     'gen.stages': ['理解', '调研', '决策', '拆解', '预览', '写入'],
-    'gen.rail.deadline': '截止 {date}', 'gen.rail.budget': '每天 {hours} 小时', 'gen.rail.facts': '{count} 条事实', 'gen.rail.questions': '{count} 个问题', 'gen.rail.steps': '{count} 步',
+    'gen.rail.deadline': '截止 {date}', 'gen.rail.budget': '每天 {hours} 小时', 'gen.rail.facts': '{count} 条事实', 'gen.rail.questions': '{count} 个问题', 'gen.rail.steps': '{count} 步', 'gen.rail.round': '第 {round} 轮',
     'gen.activity.starting': '正在启动生成器…', 'gen.activity.manual': '等待你发起的对话里的生成器汇报…', 'gen.activity.think': '思考中', 'gen.activity.trail': '最近动静',
     'gen.manual.launchFailed': '后台对话启动失败（{reason}），回面板复制提示词继续。',
     'gen.activity.tool': '调用工具 {name}', 'gen.activity.turnEnd': '生成器结束了这一轮但没有提问，请查看对话。', 'gen.activity.chars': '已输出约 {count} 字',
     'gen.activity.running': '进行中', 'gen.activity.done': '已完成', 'gen.activity.failed': '失败',
-    'gen.drafting.generating': '正在生成草稿', 'gen.drafting.starting': '等待生成器接收你的回答…',
+    'gen.drafting.generating': '正在生成草稿', 'gen.drafting.starting': '等待生成器开始起草…',
     'gen.slow': '已有 {time} 没有新动静，可以继续等待，或回面板跳过。',
     'error.action': '刚才的操作没有成功，请重试。', 'add.error.text': '先写点什么再回车。',
     'layout.timeline': '时间轴', 'layout.quadrant': '四象限', 'layout.label': '布局',
@@ -84,15 +84,16 @@ const STRINGS = {
     'gen.manual': 'This host cannot start the generator from the window; continue from the panel',
     'gen.elapsed': '{time} elapsed', 'gen.cancel': 'Cancel', 'gen.review': 'Review', 'gen.answer': 'Answer', 'gen.open': 'Review draft',
     'gen.hint': 'The draft is previewed first; nothing is written before you confirm', 'gen.asking': '{count} question(s) waiting for your answer',
+    'gen.asking.round': 'Decision round {round}: {count} question(s) waiting for your answer',
     'gen.preview.title': '{steps} steps · {days} day(s)', 'gen.preview.over': 'Overruns the deadline',
     'gen.waiting.asking': 'Waiting for your answer to {count} question(s)', 'gen.waiting.preview': 'Draft ready — waiting for your review',
     'gen.stages': ['Understand', 'Research', 'Decide', 'Draft', 'Preview', 'Write'],
-    'gen.rail.deadline': 'Deadline {date}', 'gen.rail.budget': '{hours}h a day', 'gen.rail.facts': '{count} fact(s)', 'gen.rail.questions': '{count} question(s)', 'gen.rail.steps': '{count} steps',
+    'gen.rail.deadline': 'Deadline {date}', 'gen.rail.budget': '{hours}h a day', 'gen.rail.facts': '{count} fact(s)', 'gen.rail.questions': '{count} question(s)', 'gen.rail.steps': '{count} steps', 'gen.rail.round': 'round {round}',
     'gen.activity.starting': 'Starting the generator…', 'gen.activity.manual': 'Waiting for the generator in your conversation to report…', 'gen.activity.think': 'Thinking',
     'gen.activity.trail': 'Recent activity', 'gen.manual.launchFailed': 'The background conversation could not be started ({reason}); continue from the panel.',
     'gen.activity.tool': 'Tool {name}', 'gen.activity.turnEnd': 'The generator ended its turn without asking; check the conversation.', 'gen.activity.chars': 'about {count} characters',
     'gen.activity.running': 'Running', 'gen.activity.done': 'Done', 'gen.activity.failed': 'Failed',
-    'gen.drafting.generating': 'Composing the draft', 'gen.drafting.starting': 'Waiting for the generator to pick up your answers…',
+    'gen.drafting.generating': 'Composing the draft', 'gen.drafting.starting': 'Waiting for the generator to start the draft…',
     'gen.slow': 'No activity for {time}. You can keep waiting, or skip from the panel.',
     'error.action': 'That did not succeed. Try again.', 'add.error.text': 'Write something first.',
     'layout.timeline': 'Timeline', 'layout.quadrant': 'Quadrants', 'layout.label': 'Layout',
@@ -613,29 +614,40 @@ function activeGeneration() {
   return state.generations.find((entry) => GEN_ACTIVE.includes(entry.status))
 }
 
-/** Whether the user's answers are in, so research is really the drafting that follows. */
-function generationAnswered(record) {
-  return Array.isArray(record.questions) && record.questions.some((question) => question !== null && typeof question === 'object' && question.answer !== undefined)
+/** The research round a record is on: the first before any question, one more after each answered decision round. */
+function researchRoundOf(record) {
+  const asked = record !== null && typeof record === 'object' && Number.isSafeInteger(record.askRound) && record.askRound > 0 ? record.askRound : 0
+  return asked + 1
 }
 
-/** The rail segment a record is on: answered research already counts as drafting. */
+/** The rail segment a record is on: research stays on its segment across every round until the record turns `drafting`. */
 function stageOf(record) {
-  if (record.status === 'researching' && generationAnswered(record)) return GEN_STAGE_OF.drafting
   const index = GEN_STAGE_OF[record.status]
   return index !== undefined && index >= 0 ? index : 0
 }
 
-/** The count under the current rail label: what that stage has produced so far. */
+/** The count under the current rail label: what that stage has produced so far, and which round it is on from the second round on. */
 function stageHint(record, stage) {
   const count = (items) => (Array.isArray(items) && items.length > 0 ? items.length : 0)
+  const round = researchRoundOf(record)
   if (stage === GEN_STAGE_OF.parsing && record.parsed !== undefined && record.parsed !== null) {
     const parts = []
     if (record.parsed.deadline !== undefined) parts.push(t('gen.rail.deadline', { date: shortDate(record.parsed.deadline) }))
     if (record.parsed.budgetMinPerDay !== undefined) parts.push(t('gen.rail.budget', { hours: budgetHours(record.parsed.budgetMinPerDay) }))
     return parts.length > 0 ? parts.join(' · ') : null
   }
-  if (stage === GEN_STAGE_OF.researching && count(record.facts) > 0) return t('gen.rail.facts', { count: record.facts.length })
-  if (stage === GEN_STAGE_OF.asking && count(record.questions) > 0) return t('gen.rail.questions', { count: record.questions.length })
+  if (stage === GEN_STAGE_OF.researching) {
+    const parts = []
+    if (count(record.facts) > 0) parts.push(t('gen.rail.facts', { count: record.facts.length }))
+    if (round > 1) parts.push(t('gen.rail.round', { round }))
+    return parts.length > 0 ? parts.join(' · ') : null
+  }
+  if (stage === GEN_STAGE_OF.asking) {
+    const parts = []
+    if (count(record.questions) > 0) parts.push(t('gen.rail.questions', { count: record.questions.length }))
+    if (round > 1) parts.push(t('gen.rail.round', { round: round - 1 }))
+    return parts.length > 0 ? parts.join(' · ') : null
+  }
   if (stage >= GEN_STAGE_OF.drafting && record.draft !== undefined && record.draft !== null) return t('gen.rail.steps', { count: count(record.draft.steps) })
   return null
 }
@@ -674,10 +686,13 @@ function activityGlyph(entry) {
 function renderGenLive(record) {
   const now = Date.now()
   const start = record.createdAt
-  const drafting = record.status === 'drafting' || (record.status === 'researching' && generationAnswered(record))
-  // Once drafting, the clock counts from the answers; `lastActivityAt`
-  // before that is the research's own life.
-  const since = drafting && typeof record.answeredAt === 'number' ? record.answeredAt : start
+  // Drafting begins when the generator declares the research complete; a
+  // record that began drafting before `draftingAt` existed falls back to its
+  // answer time, and research keeps counting from the record's start.
+  const drafting = record.status === 'drafting'
+  const since = drafting
+    ? (typeof record.draftingAt === 'number' ? record.draftingAt : typeof record.answeredAt === 'number' ? record.answeredAt : start)
+    : start
   const elapsed = Math.max(0, Math.floor((now - since) / 1000))
   const lastAt = typeof record.lastActivityAt === 'number' ? Math.max(record.lastActivityAt, since) : since
   const idle = Math.max(0, elapsed - Math.floor((lastAt - since) / 1000))
@@ -724,7 +739,10 @@ function generationNote(record) {
       ? t('gen.manual.launchFailed', { reason: record.launchError })
       : t('gen.manual')
   }
-  if (record.status === 'asking') return t('gen.asking', { count: Array.isArray(record.questions) ? record.questions.length : 0 })
+  if (record.status === 'asking') {
+    const count = Array.isArray(record.questions) ? record.questions.length : 0
+    return researchRoundOf(record) > 1 ? t('gen.asking.round', { round: researchRoundOf(record) - 1, count }) : t('gen.asking', { count })
+  }
   if (record.status === 'preview' && record.draft !== undefined && record.draft !== null) {
     const days = record.summary !== undefined && record.summary !== null ? record.summary.days : (Array.isArray(record.schedule) ? new Set(record.schedule.map((block) => startOfDay(block.start))).size : 0)
     const text = t('gen.preview.title', { steps: record.draft.steps.length, days })

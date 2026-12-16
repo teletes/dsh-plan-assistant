@@ -74,7 +74,12 @@ const GENERATIONS_MAX = 20
 const UNTIL_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 /** Generation lifecycle, in the wizard's stage order. */
 export const GENERATION_STATUSES = ['parsing', 'researching', 'asking', 'drafting', 'preview', 'committed', 'failed', 'cancelled']
-/** Allowed generation transitions; anything else is a STATE_CONFLICT. */
+/**
+ * Allowed generation transitions; anything else is a STATE_CONFLICT.
+ * Research and decision loop — researching → asking → researching, as often
+ * as MAX_ASK_ROUNDS allows — until the agent declares the research complete
+ * (gen_ready → drafting) or submits the draft (gen_draft → preview).
+ */
 export const GENERATION_TRANSITIONS = {
   parsing: ['researching', 'failed', 'cancelled'],
   researching: ['asking', 'drafting', 'preview', 'failed', 'cancelled'],
@@ -93,6 +98,16 @@ const GENERATION_ACTIVE = ['parsing', 'researching', 'asking', 'drafting', 'prev
  * the ten minutes an unattended background conversation gets.
  */
 const MANUAL_GENERATION_STALE_MS = 24 * 60 * 60 * 1000
+/**
+ * Decision rounds one generation may run. Research and decision loop — the
+ * agent researches, asks, researches again with the answers — until nothing
+ * more changes the plan; the cap keeps a generator that never feels informed
+ * from trapping the user in an endless questionnaire, and the last round
+ * always ends in a draft.
+ */
+export const MAX_ASK_ROUNDS = 3
+/** Picks of finished decision rounds kept on a record: the most any capped run can produce. */
+const MAX_DECISIONS = MAX_ASK_ROUNDS * 5
 
 /** Resolve the DSH data root the same way the host and sibling plugins do. */
 function dshHome() {
@@ -382,6 +397,23 @@ function sanitizeActivity(raw) {
   return raw.slice(-MAX_GENERATION_ACTIVITY).map(sanitizeActivityEntry).filter((entry) => entry !== undefined)
 }
 
+/** Accept the picks of finished decision rounds — `[{ text, label }]` — bounded. */
+function sanitizeDecisions(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(-MAX_DECISIONS).map((pick) => (
+    pick !== null && typeof pick === 'object' && typeof pick.text === 'string' && typeof pick.label === 'string'
+      ? { text: pick.text.slice(0, 200), label: pick.label.slice(0, 120) }
+      : null
+  )).filter((pick) => pick !== null)
+}
+
+/** The decision round a record is on: 0 before its first question, one more per gen_ask. */
+export function askRoundOf(record) {
+  return record !== null && typeof record === 'object' && Number.isSafeInteger(record.askRound) && record.askRound > 0
+    ? Math.min(record.askRound, MAX_ASK_ROUNDS)
+    : 0
+}
+
 /** Accept one stored generation record or reject it. */
 export function sanitizeGeneration(raw) {
   if (raw === null || typeof raw !== 'object') return null
@@ -430,9 +462,14 @@ export function sanitizeGeneration(raw) {
     parsed: sanitizeParsed(raw.parsed),
     facts,
     questions,
+    // The research/decision loop: which decision round the record is on and
+    // the picks of the rounds already finished (the next research builds on them).
+    askRound: askRoundOf(raw),
+    decisions: sanitizeDecisions(raw.decisions),
     ...(Array.isArray(raw.activity) ? { activity: sanitizeActivity(raw.activity) } : {}),
     ...(finite(raw.lastActivityAt) !== undefined ? { lastActivityAt: raw.lastActivityAt } : {}),
     ...(finite(raw.answeredAt) !== undefined ? { answeredAt: raw.answeredAt } : {}),
+    ...(finite(raw.draftingAt) !== undefined ? { draftingAt: raw.draftingAt } : {}),
     ...(finite(raw.streamChars) !== undefined && raw.streamChars >= 0 ? { streamChars: Math.floor(raw.streamChars) } : {}),
     ...(raw.draft !== undefined && raw.draft !== null ? { draft: sanitizeDraft(raw.draft) } : {}),
     ...(Array.isArray(raw.schedule) ? { schedule: raw.schedule.slice(0, 200).map((block) => (
@@ -1464,6 +1501,8 @@ export function createStore(dataFile, legacyFile) {
       parsed: sanitizeParsed(parsed),
       facts: [],
       questions: [],
+      askRound: 0,
+      decisions: [],
       confirmedByUser: false,
     }
     generations.push(record)
@@ -1571,14 +1610,45 @@ export function createStore(dataFile, legacyFile) {
     return true
   }
 
-  /** Park the agent's questions and wait for the panel; exactly one recommended option each. */
+  /**
+   * Park the agent's questions and wait for the panel; exactly one recommended
+   * option each. A later round folds the picks of the round it replaces into
+   * `decisions`, so the next research and the draft can show what was already
+   * decided; the cap on rounds refuses a fourth questionnaire.
+   */
   function setGenerationQuestions(id, questions) {
     const record = requireActiveGeneration(id, 'gen_ask')
+    // Checked before anything is touched: a refused ask must leave the record exactly as it was.
+    if (record.status !== 'researching') {
+      throw new Error('STATE_CONFLICT: generation ' + id + ' is ' + record.status + ' and cannot move to asking')
+    }
+    const round = askRoundOf(record)
+    if (round >= MAX_ASK_ROUNDS) {
+      throw new Error('ASK_LIMIT: generation ' + id + ' has used its ' + MAX_ASK_ROUNDS
+        + ' decision round(s); nothing more can be asked — call gen_ready, then gen_draft with what is known')
+    }
     const clean = sanitizeGeneration({ id: 'probe', goal: 'probe', status: 'asking', questions }).questions
     if (clean.length === 0) throw new Error('gen_ask needs 1-5 questions with 2-4 options each')
+    const finished = generationAnswers(record).map((pick) => ({ text: pick.text, label: pick.label }))
+    record.decisions = [...(Array.isArray(record.decisions) ? record.decisions : []), ...finished].slice(-MAX_DECISIONS)
     record.questions = clean
-    transitionGeneration(id, 'asking')
-    return record
+    record.askRound = round + 1
+    return transitionGeneration(id, 'asking')
+  }
+
+  /**
+   * The agent's research is complete and nothing more needs asking: the
+   * record moves to the drafting step and its clock starts here. Only a
+   * researching record can begin drafting; one already drafting stays.
+   */
+  function startGenerationDrafting(id) {
+    const record = requireActiveGeneration(id, 'gen_ready')
+    if (record.status === 'drafting') return record
+    if (record.status !== 'researching') {
+      throw new Error('STATE_CONFLICT: generation ' + id + ' is ' + record.status + '; only a researching generation can begin drafting')
+    }
+    record.draftingAt = Date.now()
+    return transitionGeneration(id, 'drafting')
   }
 
   /** Store the agent's draft and schedule it; the wizard shows the preview. */
@@ -1594,7 +1664,7 @@ export function createStore(dataFile, legacyFile) {
     return record
   }
 
-  /** Record the user's answers and hand control back to the agent. */
+  /** Record the user's answers and hand control back to the agent, which researches again with them. */
   function answerGeneration(id, answers) {
     const record = findGeneration(id)
     if (record === undefined) throw new Error('no generation with id ' + JSON.stringify(id))
@@ -1753,6 +1823,7 @@ export function createStore(dataFile, legacyFile) {
     recordGenerationActivity,
     recordGenerationStream,
     setGenerationQuestions,
+    startGenerationDrafting,
     setGenerationDraft,
     answerGeneration,
     commitGeneration,

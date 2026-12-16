@@ -13,7 +13,7 @@
  * one; the `remind` action bridges to it so a due-time reminder is delivered
  * into the conversation that asked for it.
  */
-import { MAX_TEXT } from './store.js'
+import { MAX_TEXT, MAX_ASK_ROUNDS } from './store.js'
 
 /** Default and largest page the list/today actions render. */
 const DEFAULT_PAGE = 50
@@ -235,7 +235,9 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       + 'skip discards one round to the trash while keeping the series alive; a rule change takes effect from the newest round onward. '
       + 'remind arms a due-time reminder through the Host schedule service, delivered into this conversation. '
       + 'To import from a file (markdown, JSON, …), read it and pass its lines as add items. '
-      + 'Plan generator (only inside a generation the panel started, identified by generationId): gen_start begins, gen_fact reports one research fact, gen_ask asks 2-5 questions and ends the turn, gen_draft submits the whole draft for the panel preview, gen_commit writes an already user-confirmed draft, gen_fail reports a failure. '
+      + 'Plan generator (only inside a generation the panel started, identified by generationId): gen_start begins, gen_fact reports one research fact, gen_ask asks 1-5 questions and ends the turn, gen_ready declares the research complete and moves the panel to drafting. '
+      + 'Research and decision loop — after each answered round the agent researches again with the answers, then either asks again (at most ' + MAX_ASK_ROUNDS + ' decision rounds) or calls gen_ready — so a plan is drafted only once nothing more would change it. '
+      + 'gen_draft submits the whole draft for the panel preview, gen_commit writes an already user-confirmed draft, gen_fail reports a failure. '
       + 'For your own step-by-step work plan, use todo_write instead.',
     parameters: {
       action: {
@@ -244,7 +246,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
         enum: ['list', 'today', 'add', 'add_plan', 'list_plans', 'edit', 'edit_plan', 'complete', 'reopen', 'remove',
           'postpone', 'skip', 'reschedule', 'plan_deadline', 'complete_plan', 'reopen_plan', 'remove_plan', 'clear_completed',
           'trash', 'restore', 'empty_trash', 'remind',
-          'gen_start', 'gen_fact', 'gen_ask', 'gen_draft', 'gen_commit', 'gen_fail'],
+          'gen_start', 'gen_fact', 'gen_ask', 'gen_ready', 'gen_draft', 'gen_commit', 'gen_fail'],
         description: 'list: one page of todos (offset/limit; filters status active|done|overdue, planId, priority, tag, from/to due-time range). '
           + 'today: the day\'s slice — pinned first, then overdue, then due today (same paging). '
           + 'add: append one todo (text, due?, start?, notes?, planId?, priority?, tags?, repeat?) or many with items[]. '
@@ -263,7 +265,9 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           + 'trash: list recoverable deletions. restore: bring id/ids back from the trash. empty_trash: purge permanently. '
           + 'remind: schedule a reminder minutes (default 30) before a todo\'s due/start time or a plan\'s deadline. '
           + 'gen_start: begin the generation (generationId) and return its parsed fields; gen_fact: report one fact (fact, kind ok|warn|info); '
-          + 'gen_ask: ask 1-5 questions (questions[]) and end the turn; gen_draft: submit the draft (draft) for the panel preview; '
+          + 'gen_ask: ask 1-5 questions (questions[]) and end the turn — the next research round starts once they are answered (at most ' + MAX_ASK_ROUNDS + ' rounds); '
+          + 'gen_ready: the research is complete and nothing more needs asking — the panel moves to its drafting step; call it right before gen_draft; '
+          + 'gen_draft: submit the draft (draft) for the panel preview; '
           + 'gen_commit: write a draft the user already confirmed in the panel; gen_fail: report why the generation failed (reason).',
       },
       text: {
@@ -549,6 +553,8 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
               status: { type: 'string' },
               steps: { type: 'number' },
               questions: { type: 'number' },
+              facts: { type: 'number' },
+              round: { type: 'number' },
               days: { type: 'number' },
               planId: { type: 'string' },
             },
@@ -952,27 +958,39 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           if (record.status === 'parsing') store.transitionGeneration(record.id, 'researching')
           return {
             action: 'gen_start',
-            generation: { id: record.id, status: 'researching' },
+            generation: { id: record.id, status: 'researching', facts: record.facts.length, round: record.askRound },
             message: 'Generation ' + record.id + ' is researching. Parsed fields: ' + JSON.stringify(record.parsed)
-              + '. Look at plan list, plan list_plans and plan today (and the relevant files) now; report facts with gen_fact,'
-              + ' ask with gen_ask, and finish with gen_draft. Never add_plan or add inside a generation.',
+              + '. Look at plan list, plan list_plans and plan today (and the relevant files) now; report facts with gen_fact.'
+              + ' After this research round decide once: information complete → gen_ready, then gen_draft; something still changes the plan → gen_ask'
+              + ' (at most ' + MAX_ASK_ROUNDS + ' decision rounds). Never add_plan or add inside a generation.',
           }
         }
         case 'gen_fact': {
           const record = store.addGenerationFact(args.generationId, args.fact, args.kind)
           return {
             action: 'gen_fact',
-            generation: { id: record.id, status: record.status, steps: record.facts.length },
+            generation: { id: record.id, status: record.status, facts: record.facts.length, round: record.askRound },
             message: 'Fact recorded (' + record.facts.length + ' so far): ' + String(args.fact).slice(0, 120),
           }
         }
         case 'gen_ask': {
           const record = store.setGenerationQuestions(args.generationId, args.questions)
+          const last = record.askRound >= MAX_ASK_ROUNDS
           return {
             action: 'gen_ask',
-            generation: { id: record.id, status: record.status, questions: record.questions.length },
-            message: 'Asked ' + record.questions.length + ' question(s); the user answers in the plan panel. End your turn now —'
-              + ' you will receive the answers as the next message, then continue with gen_fact or gen_draft.',
+            generation: { id: record.id, status: record.status, questions: record.questions.length, facts: record.facts.length, round: record.askRound },
+            message: 'Asked ' + record.questions.length + ' question(s) — decision round ' + record.askRound + ' of ' + MAX_ASK_ROUNDS
+              + (last ? ', the last one allowed' : '') + '; the user answers in the plan panel. End your turn now — you will receive the answers as the next message,'
+              + ' then research again with them (gen_fact) before deciding once more: gen_ready + gen_draft when nothing else changes the plan, otherwise another gen_ask.',
+          }
+        }
+        case 'gen_ready': {
+          const record = store.startGenerationDrafting(args.generationId)
+          return {
+            action: 'gen_ready',
+            generation: { id: record.id, status: record.status, facts: record.facts.length, round: record.askRound },
+            message: 'Research complete (' + record.facts.length + ' fact(s), ' + record.askRound + ' decision round(s)); the panel is on its drafting step.'
+              + ' Compose the whole plan now and call gen_draft — do not ask again.',
           }
         }
         case 'gen_draft': {

@@ -14,7 +14,7 @@
  *   the request signal on client disconnect, which this route observes to
  *   release its listener and timer.
  */
-import { generationAnswers } from './store.js'
+import { generationAnswers, askRoundOf, MAX_ASK_ROUNDS } from './store.js'
 import { buildGeneratorPrompt, buildAnswerPrompt, buildCancelPrompt, buildSkipResearchPrompt, parseGoalInput } from './prompt.js'
 
 /** A generation with no progress for this long is marked failed on the next route call. */
@@ -235,8 +235,10 @@ export function itemsRoute(store, deps = {}) {
           const record = store.findGeneration(body.id)
           const language = body.language === 'en' ? 'en' : 'zh'
           // Session mode hands the answers to the conversation; manual mode
-          // returns the same prompt for the user to paste into it.
-          const prompt = buildAnswerPrompt(answered, language)
+          // returns the same prompt for the user to paste into it. The agent
+          // researches again with them, then decides between asking once more
+          // and drafting, so the prompt names the round and the cap.
+          const prompt = buildAnswerPrompt(answered, language, { round: askRoundOf(record), maxRounds: MAX_ASK_ROUNDS })
           let sent = false
           if (send !== undefined && record !== undefined && record.sessionId !== undefined) {
             try { await send(record.sessionId, prompt); sent = true } catch (_error) { /* the agent may already be gone */ }
@@ -247,7 +249,7 @@ export function itemsRoute(store, deps = {}) {
           const record = store.findGeneration(body.id)
           if (record === undefined) return fail(404, 'not-found')
           const language = body.language === 'en' ? 'en' : 'zh'
-          const prompt = buildSkipResearchPrompt(language)
+          const prompt = buildSkipResearchPrompt(language, { maxRounds: MAX_ASK_ROUNDS })
           let sent = false
           if (send !== undefined && record.sessionId !== undefined) {
             try { await send(record.sessionId, prompt); sent = true } catch (_error) { /* best effort */ }
@@ -274,9 +276,9 @@ export function itemsRoute(store, deps = {}) {
           const started = record.facts.length > 0 || record.questions.length > 0
           let prompt
           if (body.stage === 'answers' && generationAnswers(record).length > 0) {
-            prompt = buildAnswerPrompt(generationAnswers(record), language)
+            prompt = buildAnswerPrompt(generationAnswers(record), language, { round: askRoundOf(record), maxRounds: MAX_ASK_ROUNDS })
           } else if (body.stage === 'skip' && started) {
-            prompt = buildSkipResearchPrompt(language)
+            prompt = buildSkipResearchPrompt(language, { maxRounds: MAX_ASK_ROUNDS })
           } else {
             prompt = buildGeneratorPrompt({ goal: record.goal, generationId: record.id, parsed: record.parsed, language })
           }

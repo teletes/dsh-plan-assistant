@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createStore, scheduleDraft, applyDraftEdits, sanitizeDraft, GENERATION_TRANSITIONS } from '../store.js'
+import { createStore, scheduleDraft, applyDraftEdits, sanitizeDraft, GENERATION_TRANSITIONS, MAX_ASK_ROUNDS, generationAnswers } from '../store.js'
 
 /** A fresh store in its own temp directory. */
 function fresh() {
@@ -114,6 +114,8 @@ test('questions normalize to exactly one recommended option and answers hand con
   const { dir, store } = fresh()
   const record = store.createGeneration('goal', {})
   store.transitionGeneration(record.id, 'researching')
+  // A malformed questionnaire is refused while researching; once the record is asking, a second ask in the same round is a conflict instead.
+  assert.throws(() => store.setGenerationQuestions(record.id, [{ text: 'q', options: [{ label: 'a' }] }]), /1-5 questions/)
   store.setGenerationQuestions(record.id, [
     { text: 'Market?', options: [{ id: 'a', label: 'dshmarket' }, { id: 'b', label: 'npm only', recommended: true }] },
     { text: 'Time?', options: [{ id: 'c', label: 'full-time' }, { id: 'd', label: 'part-time' }, { id: 'e', label: 'weekend', recommended: true }, { id: 'f', label: 'x' }, { id: 'g', label: 'y' }] },
@@ -128,7 +130,8 @@ test('questions normalize to exactly one recommended option and answers hand con
   // The flagged third option survives the cap; the fifth option is dropped.
   assert.deepEqual(asking.questions[1].options.map((option) => option.id), ['c', 'd', 'e', 'f'])
   assert.deepEqual(asking.questions[1].options.map((option) => option.recommended), [false, false, true, false])
-  assert.throws(() => store.setGenerationQuestions(record.id, [{ text: 'q', options: [{ label: 'a' }] }]), /1-5 questions/)
+  assert.throws(() => store.setGenerationQuestions(record.id, [{ text: 'q', options: [{ label: 'a' }, { label: 'b' }] }]), /STATE_CONFLICT.*cannot move to asking/)
+  assert.equal(store.findGeneration(record.id).questions.length, 2)
   const answered = store.answerGeneration(record.id, { [asking.questions[0].id]: 'a' })
   assert.equal(answered[0].label, 'dshmarket')
   assert.equal(answered[1].defaulted, true)
@@ -139,6 +142,77 @@ test('questions normalize to exactly one recommended option and answers hand con
   const reloaded = createStore(path.join(dir, 'plans.json'), path.join(dir, 'no-legacy.json'))
   assert.equal(reloaded.findGeneration(record.id).answeredAt, answeredAt)
   assert.throws(() => store.answerGeneration(record.id, {}), /not asking/)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('research and decision loop over rounds, fold finished picks, and stop at the round cap', () => {
+  const { dir, store } = fresh()
+  const record = store.createGeneration('goal', {})
+  store.transitionGeneration(record.id, 'researching')
+  assert.equal(record.askRound, 0)
+  assert.deepEqual(record.decisions, [])
+  // Round 1: the questions park the record and count the round.
+  store.setGenerationQuestions(record.id, [{ id: 'q1', text: 'Market?', options: [{ id: 'a', label: 'dshmarket' }, { id: 'b', label: 'npm', recommended: true }] }])
+  let current = store.findGeneration(record.id)
+  assert.equal(current.status, 'asking')
+  assert.equal(current.askRound, 1)
+  store.answerGeneration(record.id, { q1: 'a' })
+  current = store.findGeneration(record.id)
+  // The answers hand control back for another research round; the answered
+  // round stays on the record as its questions until a new round replaces them.
+  assert.equal(current.status, 'researching')
+  assert.equal(current.askRound, 1)
+  assert.deepEqual(current.decisions, [])
+  assert.deepEqual(generationAnswers(current).map((pick) => pick.label), ['dshmarket'])
+  store.addGenerationFact(current.id, 'registry account verified', 'ok')
+  // Round 2 replaces the questions and folds round 1's pick into the decisions.
+  store.setGenerationQuestions(current.id, [{ id: 'q2', text: 'Time?', options: [{ id: 'c', label: 'full-time', recommended: true }, { id: 'd', label: 'nights' }] }])
+  current = store.findGeneration(record.id)
+  assert.equal(current.askRound, 2)
+  assert.deepEqual(current.decisions, [{ text: 'Market?', label: 'dshmarket' }])
+  assert.deepEqual(current.questions.map((question) => question.id), ['q2'])
+  assert.equal(generationAnswers(current).length, 0)
+  store.answerGeneration(record.id, {})
+  assert.deepEqual(generationAnswers(store.findGeneration(record.id)).map((pick) => pick.label), ['full-time'])
+  // Round 3 is the last allowed; a fourth is refused before anything changes.
+  store.setGenerationQuestions(record.id, [{ id: 'q3', text: 'Depth?', options: [{ id: 'e', label: 'deep', recommended: true }, { id: 'f', label: 'wide' }] }])
+  current = store.findGeneration(record.id)
+  assert.equal(current.askRound, MAX_ASK_ROUNDS)
+  assert.deepEqual(current.decisions.map((pick) => pick.label), ['dshmarket', 'full-time'])
+  store.answerGeneration(current.id, { q3: 'f' })
+  assert.throws(() => store.setGenerationQuestions(current.id, [{ text: 'More?', options: [{ label: 'a' }, { label: 'b' }] }]), /ASK_LIMIT/)
+  assert.equal(store.findGeneration(current.id).status, 'researching')
+  assert.equal(store.findGeneration(current.id).questions[0].id, 'q3')
+  // The cap and the decisions survive a reload.
+  const reloaded = createStore(path.join(dir, 'plans.json'), path.join(dir, 'no-legacy.json'))
+  const persisted = reloaded.findGeneration(current.id)
+  assert.equal(persisted.askRound, MAX_ASK_ROUNDS)
+  assert.deepEqual(persisted.decisions.map((pick) => pick.label), ['dshmarket', 'full-time'])
+  assert.throws(() => reloaded.setGenerationQuestions(current.id, [{ text: 'More?', options: [{ label: 'a' }, { label: 'b' }] }]), /ASK_LIMIT/)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('gen_ready moves a researching record to drafting, starts its clock, and refuses elsewhere', () => {
+  const { dir, store } = fresh()
+  const record = store.createGeneration('goal', {})
+  store.transitionGeneration(record.id, 'researching')
+  const before = Date.now()
+  const drafting = store.startGenerationDrafting(record.id)
+  assert.equal(drafting.status, 'drafting')
+  assert.ok(drafting.draftingAt >= before)
+  // A second gen_ready on a drafting record changes nothing, clock included.
+  assert.equal(store.startGenerationDrafting(record.id).draftingAt, drafting.draftingAt)
+  const reloaded = createStore(path.join(dir, 'plans.json'), path.join(dir, 'no-legacy.json'))
+  assert.equal(reloaded.findGeneration(record.id).draftingAt, drafting.draftingAt)
+  // Drafting still takes the draft; a preview, an asking, and an ended record cannot begin drafting.
+  store.setGenerationDraft(record.id, { title: 'T', steps: [{ text: 'one', estimateMin: 60 }] })
+  assert.throws(() => store.startGenerationDrafting(record.id), /STATE_CONFLICT.*only a researching/)
+  const other = store.createGeneration('other', {})
+  store.transitionGeneration(other.id, 'researching')
+  store.setGenerationQuestions(other.id, [{ text: 'Q?', options: [{ label: 'a' }, { label: 'b' }] }])
+  assert.throws(() => store.startGenerationDrafting(other.id), /STATE_CONFLICT.*only a researching/)
+  store.cancelGeneration(other.id)
+  assert.throws(() => store.startGenerationDrafting(other.id), /STATE_CONFLICT.*gen_ready is not allowed/)
   fs.rmSync(dir, { recursive: true, force: true })
 })
 

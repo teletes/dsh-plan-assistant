@@ -62,21 +62,38 @@ test('parseGoalInput extracts the deadline, daily budget, and scope', () => {
   assert.deepEqual(parseGoalInput('   '), { title: '', deadline: undefined, budgetMinPerDay: undefined, scope: undefined })
 })
 
-test('the generator prompt names the record, the protocol, and the write ban', () => {
+test('the generator prompt names the record, the protocol, the research/decision loop, and the write ban', () => {
   const zh = buildGeneratorPrompt({ goal: '一周上线', generationId: 'g1', parsed: { title: '上线', budgetMinPerDay: 360 } })
-  for (const action of ['gen_start', 'gen_fact', 'gen_ask', 'gen_draft', 'gen_commit']) assert.ok(zh.includes(action), action)
+  for (const action of ['gen_start', 'gen_fact', 'gen_ask', 'gen_ready', 'gen_draft', 'gen_commit']) assert.ok(zh.includes(action), action)
   assert.ok(zh.includes('一周上线'))
   assert.ok(zh.includes('g1'))
   assert.ok(zh.includes('budget=360 min/day'))
   assert.ok(zh.includes('不要调用 add_plan 或 add'))
+  // The loop: decide after every research round, research again with the answers, stop asking at the cap.
+  assert.ok(zh.includes('每轮调研结束后判断一次'))
+  assert.ok(zh.includes('回到第 2 步带着这些答案再调研一轮'))
+  assert.ok(zh.includes('决策最多 3 轮'))
+  assert.ok(zh.includes('ASK_LIMIT'))
   const en = buildGeneratorPrompt({ goal: 'launch', generationId: 'g2', parsed: {}, language: 'en' })
   assert.ok(en.includes('Never call add_plan or add'))
+  assert.ok(en.includes('gen_ready'))
+  assert.ok(en.includes('Decide after every research round'))
   assert.throws(() => buildGeneratorPrompt({ goal: '', generationId: 'g' }), /goal is required/)
   assert.throws(() => buildGeneratorPrompt({ goal: 'x', generationId: '' }), /generationId is required/)
   assert.ok(buildAnswerPrompt([{ text: 'Market?', label: 'dshmarket' }, { text: 'Time?', label: 'full-time', defaulted: true }]).includes('Market? → dshmarket'))
   assert.ok(buildAnswerPrompt([{ text: 'Q', label: 'A', defaulted: true }], 'en').includes('recommended default'))
+  // Without a progress the answer prompt is unchanged; with one it names the round and sends the agent back to research.
+  const bare = buildAnswerPrompt([{ text: 'Q', label: 'A' }])
+  assert.ok(!bare.includes('轮决策'))
+  assert.ok(bare.includes('再调研一轮') && bare.includes('gen_ready'))
+  const round2 = buildAnswerPrompt([{ text: 'Q', label: 'A' }], 'zh', { round: 2, maxRounds: 3 })
+  assert.ok(round2.includes('（第 2 轮决策，最多 3 轮）'))
+  assert.ok(round2.includes('最后一轮回答后必须起草'))
+  assert.ok(buildAnswerPrompt([{ text: 'Q', label: 'A' }], 'en', { round: 3, maxRounds: 3 }).includes('(decision round 3 of 3)'))
   assert.ok(buildCancelPrompt().includes('取消'))
-  assert.ok(buildSkipResearchPrompt('en').includes('gen_draft'))
+  const skip = buildSkipResearchPrompt('en', { maxRounds: 3 })
+  assert.ok(skip.includes('gen_draft') && skip.includes('gen_ready') && skip.includes('at most 3 decision rounds'))
+  assert.ok(buildSkipResearchPrompt().includes('gen_ask'))
 })
 
 test('session events fold into activity entries and unrelated events fold to nothing', () => {
@@ -154,11 +171,21 @@ test('the gen_* actions drive one generation from start to a confirmed commit', 
     questions: [{ text: 'Market?', options: [{ label: 'dshmarket' }, { label: 'npm only', recommended: true }] }],
   })
   assert.equal(asked.generation.questions, 1)
+  assert.equal(asked.generation.round, 1)
   assert.ok(asked.message.includes('End your turn'))
+  assert.ok(asked.message.includes('decision round 1 of 3'))
   // The agent cannot commit before the user approves, nor draft a malformed plan.
   await assert.rejects(() => tool.execute({ action: 'gen_draft', generationId: record.id, draft: { steps: [] } }), /at least one step/)
   await assert.rejects(() => tool.execute({ action: 'gen_commit', generationId: record.id }), /STATE_CONFLICT|NOT_CONFIRMED/)
+  // gen_ready while the questions wait is a conflict: the agent's turn should have ended.
+  await assert.rejects(() => tool.execute({ action: 'gen_ready', generationId: record.id }), /STATE_CONFLICT.*only a researching/)
   store.answerGeneration(record.id, {})
+  // The research is complete: gen_ready moves the panel to its drafting step before the long gen_draft call.
+  const ready = await tool.execute({ action: 'gen_ready', generationId: record.id })
+  assert.equal(ready.generation.status, 'drafting')
+  assert.equal(ready.generation.round, 1)
+  assert.ok(ready.message.includes('do not ask again'))
+  assert.equal(store.findGeneration(record.id).status, 'drafting')
   // The draft is scheduled against the wall clock (today's capacity ends at
   // 22:00), so pin the moment: at 10:00 both steps fit into today.
   const realNow = Date.now
@@ -197,6 +224,61 @@ test('the gen_* actions drive one generation from start to a confirmed commit', 
   store.cancelGeneration(other.id)
   await assert.rejects(() => tool.execute({ action: 'gen_start', generationId: other.id }), /STATE_CONFLICT/)
   await assert.rejects(() => tool.execute({ action: 'gen_fact', generationId: 'missing', fact: 'x' }), /no generation/)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('the gen_* actions loop research and decision until the agent declares the research complete', async () => {
+  const { dir, store, tool } = fresh()
+  const record = store.createGeneration('两周备考', {})
+  await tool.execute({ action: 'gen_start', generationId: record.id })
+  assert.ok((await tool.execute({ action: 'gen_fact', generationId: record.id, fact: '86 tests pass', kind: 'ok' })).message.includes('1 so far'))
+  // Round 1.
+  const first = await tool.execute({
+    action: 'gen_ask', generationId: record.id,
+    questions: [{ id: 'level', text: 'Level?', options: [{ id: 'a', label: 'B1' }, { id: 'b', label: 'B2', recommended: true }] }],
+  })
+  assert.equal(first.generation.round, 1)
+  assert.equal(store.findGeneration(record.id).status, 'asking')
+  // A second gen_ask in the same round is a conflict that leaves the record untouched.
+  await assert.rejects(() => tool.execute({ action: 'gen_ask', generationId: record.id, questions: [{ text: 'Again?', options: [{ label: 'a' }, { label: 'b' }] }] }), /STATE_CONFLICT.*cannot move to asking/)
+  assert.equal(store.findGeneration(record.id).askRound, 1)
+  assert.equal(store.findGeneration(record.id).questions[0].id, 'level')
+  // The answers return the record to research for the next round.
+  store.answerGeneration(record.id, { level: 'a' })
+  assert.equal(store.findGeneration(record.id).status, 'researching')
+  await tool.execute({ action: 'gen_fact', generationId: record.id, fact: 'B1 vocabulary list found', kind: 'ok' })
+  // Round 2 replaces the questions, folds round 1's pick, and tells the agent what comes next.
+  const second = await tool.execute({
+    action: 'gen_ask', generationId: record.id,
+    questions: [{ id: 'hours', text: 'Hours?', options: [{ id: 'h1', label: '1h', recommended: true }, { id: 'h2', label: '2h' }] }],
+  })
+  assert.equal(second.generation.round, 2)
+  assert.ok(second.message.includes('research again with them'))
+  assert.deepEqual(store.findGeneration(record.id).decisions, [{ text: 'Level?', label: 'B1' }])
+  store.answerGeneration(record.id, { hours: 'h2' })
+  // Round 3 is the last; a fourth gen_ask is refused with ASK_LIMIT and the record stays researchable.
+  await tool.execute({
+    action: 'gen_ask', generationId: record.id,
+    questions: [{ id: 'mode', text: 'Mode?', options: [{ id: 'm1', label: 'Mock', recommended: true }, { id: 'm2', label: 'Real' }] }],
+  })
+  assert.equal(store.findGeneration(record.id).askRound, 3)
+  store.answerGeneration(record.id, { mode: 'm1' })
+  await assert.rejects(() => tool.execute({ action: 'gen_ask', generationId: record.id, questions: [{ text: 'More?', options: [{ label: 'a' }, { label: 'b' }] }] }), /ASK_LIMIT/)
+  assert.equal(store.findGeneration(record.id).status, 'researching')
+  assert.deepEqual(store.findGeneration(record.id).decisions.map((pick) => pick.label), ['B1', '2h'])
+  // The only way on is gen_ready, then gen_draft from the drafting step.
+  await tool.execute({ action: 'gen_ready', generationId: record.id })
+  const realNow = Date.now
+  const pinned = new Date()
+  pinned.setHours(10, 0, 0, 0)
+  Date.now = () => pinned.getTime()
+  let drafted
+  try {
+    drafted = await tool.execute({ action: 'gen_draft', generationId: record.id, draft: { title: '备考', steps: [{ text: 'Read', estimateMin: 60 }, { text: 'Listen', estimateMin: 60 }] } })
+  } finally {
+    Date.now = realNow
+  }
+  assert.equal(drafted.generation.status, 'preview')
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
@@ -252,6 +334,8 @@ test('answers, skips, and cancels reach the conversation; confirm writes the pla
   store.setGenerationQuestions(id, [{ text: 'Market?', options: [{ label: 'a' }, { label: 'b', recommended: true }] }])
   assert.equal((await post(store, deps, { action: 'generation.answer', id, answers: { [store.findGeneration(id).questions[0].id]: store.findGeneration(id).questions[0].options[0].id } })).status, 200)
   assert.ok(sent.some((text) => text.includes('Market? → a')))
+  // The follow-up sends the agent back to research with the round and the cap named.
+  assert.ok(sent.some((text) => text.includes('（第 1 轮决策，最多 3 轮）') && text.includes('gen_ready')))
   assert.equal(store.findGeneration(id).status, 'researching')
   assert.equal((await post(store, deps, { action: 'generation.skipResearch', id })).status, 200)
   store.setGenerationDraft(id, { title: 'Launch', steps: [{ id: 's1', text: 'one', estimateMin: 60 }, { id: 's2', text: 'two', estimateMin: 60 }] })
@@ -358,11 +442,15 @@ test('the Host wiring launches a conversation and writes a plan end to end (real
   })
   const result = JSON.parse(stdout.trim().split('\n').pop())
   assert.equal(result.ok, true)
-  assert.equal(result.prompts, 2)
+  // Opening prompt, then one follow-up per answered decision round.
+  assert.equal(result.prompts, 3)
   assert.equal(result.plan, 'Smoke')
   assert.equal(result.todos, 2)
   assert.equal(result.status, 'committed')
   assert.equal(result.done, true)
+  // The loop ran through the real wiring: two decision rounds, the first folded into the decisions, gen_ready before the draft.
+  assert.equal(result.loopOk, true, 'loop: ' + JSON.stringify({ rounds: result.rounds }))
+  assert.deepEqual(result.rounds, [1, 2])
   // The committed conversation events reached the record as a trail of three.
   assert.equal(result.activityOk, true, 'trail: ' + JSON.stringify(result.trail))
   assert.deepEqual(result.trail, ['think', 'tool:done', 'say'])

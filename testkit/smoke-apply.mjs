@@ -84,16 +84,29 @@ const activityOk = trail.length === 3 && trail[0].kind === 'think'
   && trail[1].kind === 'tool' && trail[1].name === 'plan' && trail[1].hint === 'list' && trail[1].done === true && trail[1].error === undefined
   && trail[2].kind === 'say' && trail[2].text === '先看看 现有计划。' && trailRecord.lastActivityAt >= t0
   && trailRecord.streamChars === 450
-// The registered tool compiles and answers a gen_* action over the same store.
+// The registered tool compiles and answers a gen_* action over the same store,
+// then walks the research/decision loop through the real wiring: ask, answer
+// (the route sends the follow-up into the conversation), ask again with the
+// round folded, answer, gen_ready, gen_draft.
 const toolResult = await registered.tool.execute({ action: 'gen_fact', generationId: id, fact: 'smoke fact', kind: 'ok' })
 const committed = await (async () => {
-  const store = mod // the store is private to apply(); drive the rest through the tool + route
-  await registered.tool.execute({ action: 'gen_ask', generationId: id, questions: [{ text: 'Q?', options: [{ label: 'a' }, { label: 'b', recommended: true }] }] })
-  const answered = await post({ action: 'generation.answer', id, answers: {} })
+  await registered.tool.execute({ action: 'gen_ask', generationId: id, questions: [{ id: 'q1', text: 'Q?', options: [{ id: 'a', label: 'a' }, { id: 'b', label: 'b', recommended: true }] }] })
+  const first = await post({ action: 'generation.answer', id, answers: { q1: 'a' } })
+  const round1 = first.generations[0]
+  await registered.tool.execute({ action: 'gen_ask', generationId: id, questions: [{ id: 'q2', text: 'Q2?', options: [{ id: 'a', label: 'a' }, { id: 'b', label: 'b', recommended: true }] }] })
+  const asked = await (await route.fetch(new Request('http://localhost/x'))).json()
+  const round2 = asked.generations[0]
+  await post({ action: 'generation.answer', id, answers: { q2: 'b' } })
+  const ready = await registered.tool.execute({ action: 'gen_ready', generationId: id })
+  const drafting = ready.generation.status
   await registered.tool.execute({ action: 'gen_draft', generationId: id, draft: { title: 'Smoke', steps: [{ text: 'one', estimateMin: 60 }, { text: 'two', estimateMin: 60 }] } })
-  return await post({ action: 'generation.confirm', id, edits: {} })
+  const confirmed = await post({ action: 'generation.confirm', id, edits: {} })
+  return { ...confirmed, rounds: [round1.askRound, round2.askRound], decisions: round2.decisions.map((pick) => pick.text + '→' + pick.label), drafting }
 })()
-const done = committed.plans.length === 1 && committed.todos.length === 2 && committed.generations[0].status === 'committed' && prompts.length === 2
-console.log(JSON.stringify({ ok, toolResult: toolResult.message, prompts: prompts.length, plan: committed.plans[0]?.title, todos: committed.todos.length, status: committed.generations[0]?.status, done, activityOk, trail: trail.map((entry) => entry.kind + (entry.done === true ? ':done' : '')) }))
+const loopOk = Array.isArray(committed.rounds) && committed.rounds[0] === 1 && committed.rounds[1] === 2
+  && committed.decisions.length === 1 && committed.decisions[0] === 'Q?→a' && committed.drafting === 'drafting'
+  && prompts.length === 3 && prompts[2].content[0].text.includes('第 2 轮决策')
+const done = committed.plans.length === 1 && committed.todos.length === 2 && committed.generations[0].status === 'committed'
+console.log(JSON.stringify({ ok, toolResult: toolResult.message, prompts: prompts.length, plan: committed.plans[0]?.title, todos: committed.todos.length, status: committed.generations[0]?.status, done, loopOk, rounds: committed.rounds, activityOk, trail: trail.map((entry) => entry.kind + (entry.done === true ? ':done' : '')) }))
 fs.rmSync(dir, { recursive: true, force: true })
-process.exit(done && ok && activityOk ? 0 : 1)
+process.exit(done && ok && loopOk && activityOk ? 0 : 1)

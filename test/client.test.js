@@ -8,6 +8,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+// The store's round cap: the client mirrors it in GEN_MAX_ROUNDS, and the test keeps the two equal.
+import { MAX_ASK_ROUNDS } from '../store.js'
 
 const source = fs.readFileSync(fileURLToPath(new URL('../client.js', import.meta.url)), 'utf8')
 
@@ -817,7 +819,7 @@ test('the research step shows the generator activity with an elapsed clock', () 
   assert.match(source, /useActivityClock\(record, record\.createdAt, 60\)/)
 })
 
-test('answered research is the drafting step, with the live stream count and the answer clock', () => {
+test('drafting is its own step once the research is complete, with the live stream count and the drafting clock', () => {
   const { dict } = captureLocale()
   for (const key of ['gen.drafting.title', 'gen.drafting.sub', 'gen.drafting.basedOn', 'gen.drafting.generating', 'gen.drafting.starting',
     'gen.drafting.expect', 'gen.drafting.slow', 'gen.activity.chars']) {
@@ -828,11 +830,43 @@ test('answered research is the drafting step, with the live stream count and the
   assert.match(dict.en['gen.activity.chars'], /\{count\}/)
   assert.match(source, /function DraftingStep\(/)
   assert.match(source, /'data-testid': 'plan-gen-drafting'/)
-  // The wizard prefers the drafting step once the questions are answered.
-  assert.match(source, /record\.status === 'researching' && generationAnswered\(record\)/)
+  // The wizard shows the drafting step only once the record is `drafting`
+  // (the generator's gen_ready); answered research is the next research round, not drafting.
+  assert.match(source, /else if \(record\.status === 'drafting'\) \{/)
+  assert.doesNotMatch(source, /generationAnswered/)
   assert.match(source, /function stageOf\(record\)/)
+  // The drafting clock counts from the moment drafting began, falling back to the answer time.
+  assert.match(source, /typeof record\.draftingAt === 'number' \? record\.draftingAt : typeof record\.answeredAt === 'number' \? record\.answeredAt : record\.createdAt/)
   // The preview (and the drafting that precedes it) sit on step 4, not 5.
   assert.match(source, /drafting: 3, preview: 3, committed: 4/)
+})
+
+test('the research and decision rounds are named in the wizard and match the store cap', () => {
+  const { dict } = captureLocale()
+  for (const key of ['gen.research.round', 'gen.research.decided', 'gen.decide.round', 'gen.decide.after', 'gen.rail.round']) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+  for (const key of ['gen.research.round', 'gen.decide.round', 'gen.rail.round']) {
+    assert.match(dict.en[key], /\{round\}/)
+    assert.match(dict.zh[key], /\{round\}/)
+  }
+  assert.match(dict.zh['gen.decide.after'], /\{max\}/)
+  // The research step names its round and the decisions it builds on; the decide step names its round and what follows.
+  assert.match(source, /'data-testid': 'plan-gen-research', 'data-round': String\(round\)/)
+  assert.match(source, /'data-testid': 'plan-gen-decided'/)
+  assert.match(source, /t\('gen\.decide\.after', \{ max: GEN_MAX_ROUNDS \}\)/)
+  assert.match(source, /t\('gen\.decide\.round', \{ round \}\)/)
+  const { researchRoundOf, generationPicks, GEN_MAX_ROUNDS } = loadHelpers()
+  assert.equal(GEN_MAX_ROUNDS, MAX_ASK_ROUNDS)
+  // Research round 1 before any question; one more after each answered round.
+  assert.equal(researchRoundOf({ status: 'researching' }), 1)
+  assert.equal(researchRoundOf({ status: 'researching', askRound: 1 }), 2)
+  assert.equal(researchRoundOf({ status: 'asking', askRound: 3 }), 4)
+  // The picks: finished rounds first, then the questions answered so far.
+  sameJson(generationPicks({ decisions: [{ text: 'A?', label: 'a' }], questions: [{ text: 'B?', answer: 'b', options: [{ id: 'b', label: 'b!' }] }] }), [{ text: 'A?', label: 'a' }, { text: 'B?', label: 'b!' }])
+  sameJson(generationPicks({ decisions: [], questions: [{ text: 'B?', options: [{ id: 'b', label: 'b!' }] }] }), [])
+  sameJson(generationPicks(undefined), [])
 })
 
 test('the Understand step styles its field chips under their own class names', () => {

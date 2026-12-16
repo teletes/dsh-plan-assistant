@@ -309,6 +309,7 @@ window.__ModuleLoader__.load({
       'gen.rail.facts': '{count} fact(s)',
       'gen.rail.questions': '{count} question(s)',
       'gen.rail.steps': '{count} steps',
+      'gen.rail.round': 'round {round}',
       'gen.wizard.title': 'Generate a plan',
       'gen.wizard.step': 'Step {n} of 5',
       'gen.wizard.notwritten': 'Nothing has been written yet',
@@ -326,11 +327,13 @@ window.__ModuleLoader__.load({
       'gen.field.scope': 'Scope',
       'gen.field.none': 'Not set',
       'gen.research.title': 'Researching the current state',
-      'gen.research.sub': 'Facts that change the plan appear here as they are found.',
+      'gen.research.sub': 'Facts that change the plan appear here as they are found. After each round the generator either starts drafting or asks you what is still missing.',
       'gen.research.empty': 'Waiting for the first fact…',
       'gen.research.skip': 'Skip remaining research',
-      'gen.research.expect': 'Research usually takes 1–3 minutes; facts appear here as the generator reports them.',
+      'gen.research.expect': 'Research usually takes 1–3 minutes; when the round ends the generator drafts if nothing more is missing, or asks another round of questions.',
       'gen.research.slow': 'No activity for {time}. You can keep waiting, or skip the rest of the research.',
+      'gen.research.round': 'Research round {round}',
+      'gen.research.decided': 'Decided so far:',
       'gen.activity.elapsed': '{time} elapsed',
       'gen.activity.starting': 'Starting the generator…',
       'gen.activity.manual': 'Waiting for the generator in your conversation to report…',
@@ -343,10 +346,10 @@ window.__ModuleLoader__.load({
       'gen.activity.trail': 'Recent activity',
       'gen.activity.chars': 'about {count} characters',
       'gen.drafting.title': 'Drafting the plan',
-      'gen.drafting.sub': 'The generator turns your answers into steps, time blocks, risks and the done definition. The draft comes to you for review first — nothing is written yet.',
+      'gen.drafting.sub': 'The research is complete: the generator turns the facts and your choices into steps, time blocks, risks and the done definition. The draft comes to you for review first — nothing is written yet.',
       'gen.drafting.basedOn': 'Based on your choices:',
       'gen.drafting.generating': 'Composing the draft',
-      'gen.drafting.starting': 'Waiting for the generator to pick up your answers…',
+      'gen.drafting.starting': 'Waiting for the generator to start the draft…',
       'gen.drafting.expect': 'Drafting usually takes 1–3 minutes, longer with many steps; the length counts up as it is written.',
       'gen.drafting.slow': 'No activity for {time}. The generator may still be thinking; you can minimize the wizard and come back.',
       'gen.manual.body': 'This host cannot open a conversation from the panel. Copy the prompt below into a new conversation; the wizard continues by itself.',
@@ -358,6 +361,8 @@ window.__ModuleLoader__.load({
       'gen.manual.notice.skip': 'Skip prompt copied — paste it into the generator conversation.',
       'gen.decide.title': '{count} question(s) shape the plan',
       'gen.decide.sub': 'Everything else uses the recommended defaults; you can skip all of them.',
+      'gen.decide.round': 'Decision round {round}',
+      'gen.decide.after': 'Once applied, the generator researches again with your answers and then drafts — or asks what is still missing (at most {max} decision rounds).',
       'gen.decide.skip': 'Skip, use recommendations',
       'gen.decide.submit': 'Apply and keep going',
       'gen.decide.recommended': 'Recommended',
@@ -627,6 +632,7 @@ window.__ModuleLoader__.load({
       'gen.rail.facts': '{count} 条事实',
       'gen.rail.questions': '{count} 个问题',
       'gen.rail.steps': '{count} 步',
+      'gen.rail.round': '第 {round} 轮',
       'gen.wizard.title': '生成计划',
       'gen.wizard.step': '第 {n} 步 · 共 5 步',
       'gen.wizard.notwritten': '尚未写入任何内容',
@@ -644,11 +650,13 @@ window.__ModuleLoader__.load({
       'gen.field.scope': '范围',
       'gen.field.none': '未设置',
       'gen.research.title': '正在调研现状',
-      'gen.research.sub': '会影响计划的事实会随调研逐条出现在这里。',
+      'gen.research.sub': '会影响计划的事实会随调研逐条出现在这里。每轮调研结束后，生成器要么开始起草，要么就还缺的信息向你提问。',
       'gen.research.empty': '等待第一条事实…',
       'gen.research.skip': '跳过剩余调研',
-      'gen.research.expect': '调研通常需要 1–3 分钟，事实会随生成器的汇报逐条出现。',
+      'gen.research.expect': '调研通常需要 1–3 分钟；本轮结束后，没有缺失的信息就直接起草，否则会再问你一轮。',
       'gen.research.slow': '已有 {time} 没有新动静，可以继续等待，或跳过剩余调研。',
+      'gen.research.round': '第 {round} 轮调研',
+      'gen.research.decided': '已决策：',
       'gen.activity.elapsed': '已进行 {time}',
       'gen.activity.starting': '正在启动生成器…',
       'gen.activity.manual': '等待你发起的对话里的生成器汇报…',
@@ -661,10 +669,10 @@ window.__ModuleLoader__.load({
       'gen.activity.trail': '最近动静',
       'gen.activity.chars': '已输出约 {count} 字',
       'gen.drafting.title': '正在拆解计划',
-      'gen.drafting.sub': '生成器正根据你的回答安排步骤与时间块，并写出风险与完成定义；草稿会先给你预览，不会直接写入。',
+      'gen.drafting.sub': '调研已完成：生成器正根据事实与你的选择安排步骤与时间块，并写出风险与完成定义；草稿会先给你预览，不会直接写入。',
       'gen.drafting.basedOn': '按你的选择：',
       'gen.drafting.generating': '正在生成草稿',
-      'gen.drafting.starting': '等待生成器接收你的回答…',
+      'gen.drafting.starting': '等待生成器开始起草…',
       'gen.drafting.expect': '拆解通常需要 1–3 分钟，步骤多时更久；字数会随着生成实时增长。',
       'gen.drafting.slow': '已有 {time} 没有新动静，生成器可能仍在思考；可以先收起向导，稍后再看。',
       'gen.manual.body': '当前宿主不支持从面板发起对话。把提示词复制到新对话里，向导会自动继续。',
@@ -676,8 +684,10 @@ window.__ModuleLoader__.load({
       'gen.manual.notice.skip': '跳过提示已复制，粘贴到生成器的对话里即可。',
       'gen.decide.title': '{count} 个问题会改变计划走向',
       'gen.decide.sub': '其余细节已按推荐处理，可以直接跳过。',
+      'gen.decide.round': '第 {round} 轮决策',
+      'gen.decide.after': '采用后生成器会带着你的回答再调研一轮，然后直接起草，或就仍缺的信息继续提问（决策最多 {max} 轮）。',
       'gen.decide.skip': '跳过，全部按推荐',
-      'gen.decide.submit': '采用所选，继续拆解',
+      'gen.decide.submit': '采用所选，继续调研',
       'gen.decide.recommended': '推荐',
       'gen.decide.facts': '调研',
       'gen.preview.title': '{steps} 步 · {days} 天',
@@ -5084,6 +5094,7 @@ window.__ModuleLoader__.load({
 .dsh-plan-h2 { margin: 6px 0 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
 .dsh-plan-sub { margin: 6px 0 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-secondary); }
 .dsh-plan-wiz-note { margin-top: 14px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-decide-after { margin-top: 2px; }
 .dsh-plan-wiz-actions { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
 .dsh-plan-wiz-actions-end { justify-content: flex-end; }
 .dsh-plan-written-icon { width: 48px; height: 48px; margin: 0 auto 14px; border-radius: 24px; background: var(--dsw-alias-brand-primary); display: grid; place-items: center; }
@@ -5227,12 +5238,14 @@ window.__ModuleLoader__.load({
 
     /** The wizard's five stages, in order; a record's status names its stage. */
     const GEN_STAGES = ['parsing', 'researching', 'asking', 'preview', 'committed']
-    /** Stage index per status; `drafting` and answered research share the preview's slot as its "working" state. */
+    /** Stage index per status; `drafting` takes the preview's slot as its "working" state. */
     const GEN_STAGE_OF = { parsing: 0, researching: 1, asking: 2, drafting: 3, preview: 3, committed: 4, failed: -1, cancelled: -1 }
     /** Statuses that still count as an unfinished generation. */
     const GEN_ACTIVE = ['parsing', 'researching', 'asking', 'drafting', 'preview']
     /** Daily budgets the Understand step offers, in minutes. */
     const GEN_BUDGETS = [120, 240, 360, 480, 600]
+    /** Decision rounds a generation may run; mirrors MAX_ASK_ROUNDS in store.js (the tests keep them equal). */
+    const GEN_MAX_ROUNDS = 3
 
     /** Sparkle glyph for the goal bar and the generate buttons. */
     function SparkGlyph(props) {
@@ -5330,18 +5343,35 @@ window.__ModuleLoader__.load({
       return { elapsed, idle, slow: idle >= slowAfter }
     }
 
-    /** Whether the user's answers are in, so research is really the drafting that follows. */
-    function generationAnswered(record) {
-      return Array.isArray(record.questions) && record.questions.some((question) => question !== null && typeof question === 'object' && question.answer !== undefined)
+    /**
+     * The research round a record is on: the first before any question, one
+     * more after each answered decision round.
+     */
+    function researchRoundOf(record) {
+      const asked = record !== null && typeof record === 'object' && Number.isSafeInteger(record.askRound) && record.askRound > 0 ? record.askRound : 0
+      return asked + 1
+    }
+
+    /** The choices the draft rests on: the finished decision rounds' picks plus the questions answered so far. */
+    function generationPicks(record) {
+      if (record === null || typeof record !== 'object') return []
+      const done = Array.isArray(record.decisions) ? record.decisions : []
+      const current = (Array.isArray(record.questions) ? record.questions : [])
+        .filter((question) => question !== null && typeof question === 'object' && question.answer !== undefined)
+        .map((question) => ({
+          text: question.text,
+          label: (question.options.find((option) => option !== null && typeof option === 'object' && option.id === question.answer) || question.options[0] || { label: '' }).label,
+        }))
+        .filter((pick) => typeof pick.label === 'string' && pick.label !== '')
+      return [...done, ...current]
     }
 
     /**
-     * The stage a record is on. Answered research is already the drafting
-     * step — the preview's working state — rather than the research step it
-     * returned to in the state machine.
+     * The stage a record is on. Research stays on the research step across
+     * every round — answered or not — until the generator declares the
+     * research complete and the record turns `drafting`.
      */
     function stageOf(record) {
-      if (record.status === 'researching' && generationAnswered(record)) return 3
       const index = GEN_STAGE_OF[record.status]
       return index !== undefined ? index : -1
     }
@@ -5502,8 +5532,12 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dsh-plan-stage-label' },
             t(stageKey(index)),
             vertical && index === 0 && record.parsed !== undefined ? h('small', null, stageHint(record, index, t)) : null,
-            vertical && index === 1 && record.facts !== undefined ? h('small', null, t('gen.rail.facts', { count: record.facts.length })) : null,
-            vertical && index === 2 && record.questions !== undefined ? h('small', null, t('gen.rail.questions', { count: record.questions.length })) : null,
+            vertical && index === 1 && record.facts !== undefined
+              ? h('small', null, t('gen.rail.facts', { count: record.facts.length }) + (researchRoundOf(record) > 1 ? ' · ' + t('gen.rail.round', { round: researchRoundOf(record) }) : ''))
+              : null,
+            vertical && index === 2 && record.questions !== undefined
+              ? h('small', null, t('gen.rail.questions', { count: record.questions.length }) + (researchRoundOf(record) > 1 ? ' · ' + t('gen.rail.round', { round: researchRoundOf(record) - 1 }) : ''))
+              : null,
             vertical && index === 3 && record.summary !== undefined ? h('small', null, t('gen.rail.steps', { count: record.draft !== undefined ? record.draft.steps.length : 0 })) : null,
           ),
         )
@@ -5527,7 +5561,8 @@ window.__ModuleLoader__.load({
       const manual = record.mode === 'manual' && record.sessionId === undefined
       const stage = manualPromptStage(record)
       const answered = stage === 'answers'
-      const researching = record.status === 'researching'
+      // Research of any round and the drafting that follows both show what the generator is doing.
+      const researching = record.status === 'researching' || record.status === 'drafting'
       const elapsed = useElapsed(record.createdAt, researching)
       const activity = Array.isArray(record.activity) ? record.activity : []
       const latest = activity.length > 0 ? activity[activity.length - 1] : undefined
@@ -5626,7 +5661,8 @@ window.__ModuleLoader__.load({
     /**
      * The Research step: the generator's live activity (what it is doing in
      * its conversation, with the time elapsed and a nudge to skip when it
-     * goes quiet), then the facts as the agent reports them.
+     * goes quiet), then the facts as the agent reports them. From the second
+     * round on it also names the round and the decisions the research builds on.
      */
     function ResearchStep(props) {
       const { t, record } = props
@@ -5636,10 +5672,16 @@ window.__ModuleLoader__.load({
       // the generator is simply working.
       const manual = record.mode === 'manual' && record.sessionId === undefined
       const clock = useActivityClock(record, record.createdAt, 60)
-      return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-research' },
+      const round = researchRoundOf(record)
+      const picks = generationPicks(record)
+      return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-research', 'data-round': String(round) },
         h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 2 })),
         h('h2', { className: 'dsh-plan-h2' }, t('gen.research.title')),
         h('p', { className: 'dsh-plan-sub' }, t('gen.research.sub')),
+        round > 1 || picks.length > 0 ? h('div', { className: 'dsh-plan-audit', 'data-testid': 'plan-gen-decided' },
+          h('span', { className: 'dsh-plan-audit-label' }, t('gen.research.round', { round }) + (picks.length > 0 ? ' · ' + t('gen.research.decided') : '')),
+          picks.map((pick, index) => h('span', { key: String(index) + ':' + pick.text, className: 'dsh-plan-fchip', title: pick.text }, pick.label)),
+        ) : null,
         h(LiveActivity, { t, record, clock, thinkLabel: t('gen.activity.think'), emptyLabel: manual ? t('gen.activity.manual') : t('gen.activity.starting') }),
         manual ? h(ManualNote, { t, record, stage: manualPromptStage(record), onCopyPrompt: props.onCopyPrompt }) : null,
         record.facts.length === 0
@@ -5660,19 +5702,19 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The Drafting step: the questions are answered and the agent composes the
-     * whole draft — one long tool call that commits nothing for minutes. The
-     * step names what it is doing (the stream's growing length), shows the
-     * choices the draft rests on, and keeps the clock from the answer time.
+     * The Drafting step: the research is complete (the generator called
+     * gen_ready) and the agent composes the whole draft — one long tool call
+     * that commits nothing for minutes. The step names what it is doing (the
+     * stream's growing length), shows the choices the draft rests on, and
+     * keeps the clock from the moment drafting began.
      */
     function DraftingStep(props) {
       const { t, record } = props
       const manual = record.mode === 'manual' && record.sessionId === undefined
-      const clock = useActivityClock(record, typeof record.answeredAt === 'number' ? record.answeredAt : record.createdAt, 120)
-      const picks = record.questions
-        .filter((question) => question.answer !== undefined)
-        .map((question) => ({ text: question.text, label: (question.options.find((option) => option.id === question.answer) || question.options[0] || { label: '' }).label }))
-        .filter((pick) => pick.label !== '')
+      // A record that began drafting before `draftingAt` existed falls back to its answer time.
+      const since = typeof record.draftingAt === 'number' ? record.draftingAt : typeof record.answeredAt === 'number' ? record.answeredAt : record.createdAt
+      const clock = useActivityClock(record, since, 120)
+      const picks = generationPicks(record)
       return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-drafting' },
         h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 4 })),
         h('h2', { className: 'dsh-plan-h2' }, t('gen.drafting.title')),
@@ -5712,7 +5754,11 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** The Decide step: the agent's questions as cards, recommended answers preselected. */
+    /**
+     * The Decide step: the agent's questions for this decision round as
+     * cards, recommended answers preselected. Applying them sends the
+     * generator back to research; the round and what follows are spelled out.
+     */
     function DecideStep(props) {
       const { t, record } = props
       const initial = {}
@@ -5722,6 +5768,8 @@ window.__ModuleLoader__.load({
       }
       const [answers, setAnswers] = React.useState(initial)
       const [sending, setSending] = React.useState(false)
+      const round = researchRoundOf(record) - 1
+      const picks = generationPicks(record)
       const submit = async () => {
         setSending(true)
         try {
@@ -5730,10 +5778,15 @@ window.__ModuleLoader__.load({
           setSending(false)
         }
       }
-      return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-decide' },
-        h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 3 })),
+      return h('div', { className: 'dsh-plan-wiz-step', 'data-testid': 'plan-gen-decide', 'data-round': String(round) },
+        h('div', { className: 'dsh-plan-eyebrow' }, t('gen.wizard.step', { n: 3 }) + (round > 1 ? ' · ' + t('gen.decide.round', { round }) : '')),
         h('h2', { className: 'dsh-plan-h2' }, t('gen.decide.title', { count: record.questions.length })),
         h('p', { className: 'dsh-plan-sub' }, t('gen.decide.sub')),
+        h('p', { className: 'dsh-plan-wiz-note dsh-plan-decide-after' }, t('gen.decide.after', { max: GEN_MAX_ROUNDS })),
+        picks.length > 0 ? h('div', { className: 'dsh-plan-audit' },
+          h('span', { className: 'dsh-plan-audit-label' }, t('gen.research.decided')),
+          picks.map((pick, index) => h('span', { key: String(index) + ':' + pick.text, className: 'dsh-plan-fchip', title: pick.text }, pick.label)),
+        ) : null,
         record.facts.length > 0 ? h('div', { className: 'dsh-plan-audit' },
           h('span', { className: 'dsh-plan-audit-label' }, t('gen.decide.facts')),
           record.facts.slice(-6).map((fact) => h('span', { key: fact.id, className: 'dsh-plan-fchip dsh-plan-fchip-' + fact.kind }, fact.text)),
@@ -5940,8 +5993,8 @@ window.__ModuleLoader__.load({
         body = h(DecideStep, { t, record, onAnswers: props.onAnswers })
       } else if (record.status === 'preview') {
         body = h(PreviewStep, { t, record, onConfirm: props.onConfirm, onBack: props.onBack })
-      } else if (record.status === 'drafting' || (record.status === 'researching' && generationAnswered(record))) {
-        // The answers are in: the agent composes the draft, not more research.
+      } else if (record.status === 'drafting') {
+        // The generator declared the research complete and is composing the draft.
         body = h(DraftingStep, { t, record, onCopyPrompt: props.onCopyPrompt })
       } else {
         body = h(ResearchStep, { t, record, onSkip: props.onSkip, onCopyPrompt: props.onCopyPrompt })
@@ -8987,7 +9040,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       // Pure helpers exposed for the bundled tests; the loader ignores them.
-      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, groupSchedule, draftSummary, budgetHours, manualPromptStage, QuickStepForm, SmartTodoForm },
+      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, groupSchedule, draftSummary, budgetHours, manualPromptStage, researchRoundOf, generationPicks, GEN_MAX_ROUNDS, QuickStepForm, SmartTodoForm },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'plan-assistant: dictionaries');
         const t = ctx.locale.bind(NS);
