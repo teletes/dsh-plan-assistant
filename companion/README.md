@@ -29,9 +29,44 @@ line on the companion's stdout (`ready`, `hotkey-taken`, `shown`, `hidden`,
 is why the channel is a socket and not stdin.
 
 Commands the Host may send: `auth { url, page }`, `hotkey { accelerator }`,
-`show`, `hide`, `toggle`, `open-panel`, `quit`. The `auth` URL is the Host
-origin's root carrying the process launch token; the window navigates to it
-once to obtain the signed cookie, then loads the quick page.
+`show`, `hide`, `toggle`, `open-panel`, `quit`, and the two reminder
+commands `notify { id, title, body, actions[] }` / `notify-close { id }`.
+The `auth` URL is the Host origin's root carrying the process launch token;
+the window navigates to it once to obtain the signed cookie, then loads the
+quick page.
+
+## Reminders (native notifications)
+
+Due-time reminders are scheduled by the Host (`../reminders.js`) and offered
+here as native toasts, so they show while the DSH window is closed. After
+`ready` the companion reports `{"type":"notify-capability","supported":…,"actions":…}`;
+every toast then reports `notify-shown`, `notify-click` (the companion
+already focused the DSH window through `dsh://open`), `notify-action` with
+the pressed `actionIndex` (0 = complete, 1 = snooze — the Host owns the
+meaning) or `notify-failed` with the OS's reason, which the Host records on
+its status route (`notify.error`) so the panel can explain and fall back to
+its own banner. `notify-close` recalls a toast whose todos were finished
+elsewhere; the id is the toast's Tag on Windows.
+
+Two platform facts shape this:
+
+- **Action buttons are macOS-only in Electron 33** (`Notification.actions`
+  is `@platform darwin` in its typings). On Windows the toast is the
+  attention-getter and the panel's banner carries the actions; the protocol
+  already carries `actions`, so a newer Electron shows them without a change.
+- **Windows must have notifications on** — globally (Settings → System →
+  Notifications) and for this app. With them off, every toast fails with
+  `WPN_E_NOTIFICATION_TYPE_DISABLED` (`0x803E0114`), which the Host treats
+  as "companion not toasting" and shows the banner alone. Electron's
+  documentation also notes that an unpackaged `electron.exe` may need a
+  Start Menu shortcut registering its Application User Model ID before
+  Windows shows its toasts; `testkit/toast-probe.cjs` tells which case
+  applies on a machine:
+
+  ```sh
+  # from the package root, with ELECTRON_RUN_AS_NODE unset
+  companion\node_modules\electron\dist\electron.exe testkit\toast-probe.cjs
+  ```
 
 ## Install
 

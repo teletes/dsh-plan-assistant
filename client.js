@@ -62,6 +62,8 @@ window.__ModuleLoader__.load({
     const API_PATH = 'api/plan-assistant/items';
     /** Document-relative change-feed route (server-sent events). */
     const EVENTS_PATH = 'api/plan-assistant/events';
+    /** Document-relative public status route of the quick-capture companion (quick-host.js QUICK_STATUS_PATH). */
+    const QUICK_STATUS_PATH = 'plan-assistant/quick/status';
     /** Sidebar entry id; the same id addresses the `main` panel. */
     const PANEL_ID = 'plan';
     /** Longest todo text or plan title kept, matching the input and Host caps. */
@@ -238,6 +240,24 @@ window.__ModuleLoader__.load({
       'notify.start': 'Starting: {title}',
       'notify.due': 'Due now: {title}',
       'notify.enable': 'Enable due alerts',
+      'remind.label': 'Reminder',
+      'remind.none': 'None',
+      'remind.at': 'At time',
+      'remind.before': '{minutes} min before',
+      'remind.before.hour': '1 hour before',
+      'remind.before.day': '1 day before',
+      'remind.badge': 'Reminder: {when}',
+      'remind.fired': 'Already reminded — opens the time editor',
+      'remind.snoozed': 'Reminds again at {time}',
+      'remind.snooze': 'Snooze {minutes} min',
+      'remind.digest': '{count} todos due',
+      'remind.upcoming': 'Upcoming reminders',
+      'remind.upcoming.none': 'No reminders in the next 24 hours.',
+      'remind.upcoming.hint': 'The Host sends each reminder when it falls due: a system notification while the companion is running, plus this banner whenever the panel is open.',
+      'remind.companion.ready': 'System notifications are ready.',
+      'remind.companion.missing': 'The companion is not running, so reminders appear only while the panel is open.',
+      'remind.companion.refused': 'Windows refused the notification (check Settings → System → Notifications); reminders appear only while the panel is open.',
+      'remind.browser.enable': 'Enable browser notifications',
       'weekday.short': '{day}',
       'week.prev': 'Previous week',
       'week.next': 'Next week',
@@ -283,6 +303,8 @@ window.__ModuleLoader__.load({
       'kbd.layout': 'Toggle timeline / quadrants',
       'quad.unsorted': 'Unsorted',
       'quad.unsorted.hint': 'Drag onto a quadrant below to set its priority',
+      'quad.unsorted.expand': 'Show all unsorted todos',
+      'quad.unsorted.collapse': 'Show only the first unsorted todo',
       'quad.count': '{count} item(s)',
       'quad.empty': 'Drop here, or use the row matrix icon',
       'quad.drop.hint': 'Drop to set this quadrant',
@@ -564,6 +586,24 @@ window.__ModuleLoader__.load({
       'notify.start': '开始了：{title}',
       'notify.due': '到期了：{title}',
       'notify.enable': '开启到期提醒',
+      'remind.label': '提醒',
+      'remind.none': '不提醒',
+      'remind.at': '到时',
+      'remind.before': '提前 {minutes} 分钟',
+      'remind.before.hour': '提前 1 小时',
+      'remind.before.day': '提前 1 天',
+      'remind.badge': '提醒：{when}',
+      'remind.fired': '已提醒过 · 点击打开时间编辑',
+      'remind.snoozed': '将于 {time} 再次提醒',
+      'remind.snooze': '稍后 {minutes} 分钟',
+      'remind.digest': '{count} 项待办到期',
+      'remind.upcoming': '即将提醒',
+      'remind.upcoming.none': '未来 24 小时没有提醒。',
+      'remind.upcoming.hint': '提醒由宿主在到点时发出：伴生进程运行中时为系统通知；面板打开时同时显示横幅。',
+      'remind.companion.ready': '系统通知已就绪。',
+      'remind.companion.missing': '伴生进程未运行，提醒只在面板打开时显示。',
+      'remind.companion.refused': '系统拒绝了通知（请在 Windows 设置 → 系统 → 通知 中开启）；提醒只在面板打开时显示。',
+      'remind.browser.enable': '开启浏览器通知',
       'weekday.short': '周{day}',
       'week.prev': '上一周',
       'week.next': '下一周',
@@ -609,6 +649,8 @@ window.__ModuleLoader__.load({
       'kbd.layout': '切换时间轴 / 四象限',
       'quad.unsorted': '未分类',
       'quad.unsorted.hint': '拖到下方象限即设置优先级',
+      'quad.unsorted.expand': '展开全部未分类任务',
+      'quad.unsorted.collapse': '只显示第一条未分类任务',
       'quad.count': '{count} 项',
       'quad.empty': '拖到这里，或点行内矩阵图标',
       'quad.drop.hint': '拖到该象限',
@@ -858,6 +900,71 @@ window.__ModuleLoader__.load({
     function startOfDay(ms) {
       const date = new Date(ms);
       return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    }
+
+    // ── Reminder arithmetic (mirrors the Host's reminders.js; see test parity) ──
+
+    /** The offsets the time editor's reminder control offers, in minutes (reminders.js REMIND_OFFSETS). */
+    const REMIND_OFFSETS = [0, 10, 30, 60, 1440];
+
+    /** The moment a todo's reminder fires: due (else start) minus the rule's offset; undefined without either. */
+    function remindTriggerOf(todo) {
+      if (todo === undefined || todo === null || todo.remind === undefined) return undefined;
+      const anchor = todo.due !== undefined ? todo.due : todo.start;
+      return anchor === undefined ? undefined : anchor - todo.remind.offsetMin * 60000;
+    }
+
+    /**
+     * When the panel next expects a reminder for one todo: a pending snooze,
+     * else the trigger while it has not been delivered; undefined once
+     * delivered, for a done todo, or one without a rule.
+     */
+    function nextReminderOf(todo, now) {
+      if (todo.done || todo.remind === undefined) return undefined;
+      if (todo.snoozeUntil !== undefined) return todo.snoozeUntil;
+      if (todo.remindedAt !== undefined) return undefined;
+      return remindTriggerOf(todo);
+    }
+
+    /** The segmented control's words for one offset: at time, N min, 1 hour, 1 day before. */
+    function remindOffsetLabel(offsetMin, t) {
+      if (offsetMin === 0) return t('remind.at');
+      if (offsetMin === 1440) return t('remind.before.day');
+      if (offsetMin === 60) return t('remind.before.hour');
+      return t('remind.before', { minutes: offsetMin });
+    }
+
+    /** The open todos with a reminder inside the coming day, soonest first. */
+    function upcomingReminders(todos, now, hours = 24) {
+      const list = [];
+      for (const todo of todos) {
+        const at = nextReminderOf(todo, now);
+        if (at !== undefined && at >= now && at < now + hours * 3600 * 1000) list.push({ todo, at });
+      }
+      return list.sort((left, right) => left.at - right.at);
+    }
+
+    /**
+     * The todos whose reminder the Host delivered since the last look: a
+     * `remindedAt` that grew from the value remembered for the todo, and is
+     * recent (a minute). `seen` (todo id → last stamp) is updated in place:
+     * a todo without a stamp is remembered as 0 so its first delivery still
+     * counts, while a stamp seen for the first time is history — the panel
+     * just opened — and never becomes a banner. Ids that left the list are
+     * forgotten.
+     */
+    function freshReminders(todos, seen, now) {
+      const fresh = [];
+      for (const todo of todos) {
+        const at = todo.remindedAt;
+        if (at === undefined) { seen.set(todo.id, 0); continue; }
+        const previous = seen.get(todo.id);
+        seen.set(todo.id, at);
+        if (previous !== undefined && at > previous && at >= now - 60000) fresh.push(todo);
+      }
+      const live = new Set(todos.map((todo) => todo.id));
+      for (const id of [...seen.keys()]) if (!live.has(id)) seen.delete(id);
+      return fresh;
     }
 
     /**
@@ -1441,6 +1548,18 @@ window.__ModuleLoader__.load({
       },
         h('path', { d: 'm3 4 4 4-4 4' }),
         h('path', { d: 'm8.5 4 4 4-4 4' }),
+      );
+    }
+
+    /** Bell glyph for the per-row reminder badge and the heading's reminder button. */
+    function BellGlyph() {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.5,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('path', { d: 'M8 2.2a4.2 4.2 0 0 0-4.2 4.2c0 3-1.1 4.2-1.6 4.8-.2.2-.1.6.2.6h11.2c.3 0 .4-.4.2-.6-.5-.6-1.6-1.8-1.6-4.8A4.2 4.2 0 0 0 8 2.2Z' }),
+        h('path', { d: 'M6.6 13.2a1.5 1.5 0 0 0 2.8 0' }),
       );
     }
 
@@ -2350,11 +2469,33 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * The reminder row of the time editor: one segmented control over the
+     * offered offsets plus "none". `offset` is the current offset in minutes
+     * or null for no reminder.
+     */
+    function ReminderControls(props) {
+      const { t, offset, onChange } = props;
+      const options = [{ value: null, label: t('remind.none') }, ...REMIND_OFFSETS.map((minutes) => ({ value: minutes, label: remindOffsetLabel(minutes, t) }))];
+      return h('div', { className: 'dsh-plan-remind-row', role: 'group', 'aria-label': t('remind.label') },
+        h('span', { className: 'dsh-plan-time-field-label' }, t('remind.label')),
+        h('div', { className: 'dsh-plan-remind-seg' },
+          options.map((option) => h('button', {
+            key: option.value === null ? 'none' : String(option.value),
+            type: 'button',
+            className: 'dsh-plan-remind-segbtn' + (offset === option.value ? ' dsh-plan-remind-segon' : ''),
+            'aria-pressed': offset === option.value,
+            onClick: () => { onChange(option.value); },
+          }, option.label)),
+        ),
+      );
+    }
+
     function DateEditor(props) {
       const {
         value, startValue, startLabel, fieldLabel, saveLabel, clearLabel, cancelLabel, canClear,
         onChange, onStartChange, onSave, onClear, onCancel, onKeyDown,
-        repeat, dateOnly,
+        repeat, remind, dateOnly,
       } = props;
       const hasStart = startValue !== undefined;
       const nothingToSave = value === '' && (!hasStart || startValue === '');
@@ -2379,6 +2520,7 @@ window.__ModuleLoader__.load({
           onChange: (event) => { onChange(event.target.value); },
           onKeyDown,
         }),
+        remind !== undefined ? h(ReminderControls, remind) : null,
         repeat !== undefined ? h(RepeatControls, repeat) : null,
         h('button', {
           type: 'button',
@@ -4515,6 +4657,179 @@ window.__ModuleLoader__.load({
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 1px;
 }
+/* ── Due-time reminders (the per-row badge, the editor's segmented control, the heading's bell) ── */
+.dsh-plan-remind {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  margin-top: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-brand-primary);
+  cursor: pointer;
+}
+.dsh-plan-remind-fired {
+  color: var(--dsw-alias-label-secondary);
+  opacity: 0.75;
+}
+.dsh-plan-remind-snoozed {
+  opacity: 0.85;
+}
+@media (hover: hover) {
+  .dsh-plan-remind:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+}
+.dsh-plan-remind:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-remind-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.dsh-plan-remind-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.dsh-plan-remind-segbtn {
+  height: 24px;
+  padding: 0 9px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-remind-segbtn:hover { color: var(--dsw-alias-label-primary); }
+}
+.dsh-plan-remind-segbtn:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-remind-segon {
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 50%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+  color: var(--dsw-alias-brand-primary);
+}
+.dsh-plan-remind-btn {
+  width: auto;
+  gap: 4px;
+  padding: 0 7px;
+}
+.dsh-plan-remind-btn-active { color: var(--dsw-alias-brand-primary); }
+.dsh-plan-remind-count {
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-remind-pop {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 50;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  padding: 14px 16px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
+}
+.dsh-plan-remind-pop-status {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-plan-remind-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dsh-plan-remind-pop-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-remind-pop-item:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+}
+.dsh-plan-remind-pop-item:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-plan-remind-pop-time {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dsh-plan-remind-pop-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-plan-remind-pop-ask {
+  margin: 2px 0 10px;
+}
+.dsh-plan-remind-pop-hint {
+  margin: 10px 0 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-plan-notice-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  margin-left: auto;
+}
+.dsh-plan-notice-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-brand-primary) 40%, transparent);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--dsw-alias-brand-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .dsh-plan-notice-btn:hover { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+}
+.dsh-plan-notice-btn:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
 .dsh-plan-kbd-overlay {
   position: fixed;
   inset: 0;
@@ -4934,6 +5249,28 @@ window.__ModuleLoader__.load({
 .dsh-plan-inbox-name { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .dsh-plan-inbox-hint { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .dsh-plan-inbox-count { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* The inbox heading doubles as the fold's toggle: the count stays at the far
+   end, with the chevron after it; "N more" replaces the drag hint while folded. */
+.dsh-plan-inbox-toggle {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+@media (hover: hover) {
+  .dsh-plan-inbox-toggle:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent); }
+}
+.dsh-plan-inbox-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+.dsh-plan-inbox-toggle svg { flex: none; transition: transform 0.15s ease; }
+.dsh-plan-inbox-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.dsh-plan-inbox-more { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 500; }
 .dsh-plan-inbox-list {
   display: flex;
   flex-direction: column;
@@ -6137,6 +6474,9 @@ window.__ModuleLoader__.load({
       // The overdue triage folds the same way, to a single row: it is a
       // reminder, not the day's agenda, so it stays out of the way until opened.
       const [overdueOpen, setOverdueOpen] = React.useState(false);
+      // The quadrant layout's unsorted inbox folds too: one row and how many
+      // more are waiting, so the matrix stays near the top of the panel.
+      const [unsortedOpen, setUnsortedOpen] = React.useState(false);
       // The multi-select set of todo ids the batch bar acts on.
       const [selection, setSelection] = React.useState(() => new Set());
       // The keyboard-focused row's id (a todo or a plan card); null = none.
@@ -6145,10 +6485,17 @@ window.__ModuleLoader__.load({
       const [kbdHelpOpen, setKbdHelpOpen] = React.useState(false);
       // The latest in-panel start/due toast: { text, tag }; auto-dismisses.
       const [notice, setNotice] = React.useState(null);
-      // Hides the enable-alerts chip after one ask, whatever the answer.
+      // Hides the browser-notification ask after one request, whatever the answer.
       const [notifyAsked, setNotifyAsked] = React.useState(false);
-      // Boundary snapshot per todo id for the due-alert watcher.
-      const seenBoundariesRef = React.useRef(new Map());
+      // The heading's upcoming-reminders popover.
+      const [remindOpen, setRemindOpen] = React.useState(false);
+      // The companion's status (quick-host.js status route): whether its
+      // native toasts carry the reminders, so the panel need not duplicate
+      // them with browser notifications. null until (and unless) read.
+      const [companion, setCompanion] = React.useState(null);
+      // Last seen remindedAt per todo id: a value that grew since the last
+      // render, and is recent, is a reminder the Host delivered just now.
+      const seenRemindedRef = React.useRef(new Map());
       // The All tab's search box, focused by the "/" shortcut.
       const searchRef = React.useRef(null);
       // The pinned-group drag reorder: the dragged id and the drop target.
@@ -6421,13 +6768,18 @@ window.__ModuleLoader__.load({
         ? (viewingToday ? dayPinned.length + overdueTodos.length + dayOpen.length : dayTodos.length)
         : remaining;
       const headingOverdue = tab === 'today' && viewingToday ? overdueTodos.length : overdue;
-      // The enable-alerts chip shows until asked, and only when the browser
-      // supports notifications and something timed is still ahead.
+      // Reminders: the browser notification API is the fallback for when the
+      // companion cannot toast; the companion's status says whether it can;
+      // the open todos with a reminder inside the coming day fill the
+      // heading's bell popover.
       const canNotify = typeof window !== 'undefined' && 'Notification' in window;
-      const hasTimedUpcoming = todos.some((todo) => !todo.done
-        && ((todo.start !== undefined && todo.start > now) || (todo.due !== undefined && todo.due > now)));
-      const showNotifyEnable = canNotify && !notifyAsked
-        && Notification.permission === 'default' && hasTimedUpcoming;
+      const companionToasts = companion !== null && companion.phase === 'ready'
+        && companion.notify !== null && typeof companion.notify === 'object' && companion.notify.supported === true;
+      // The companion is up but the OS refused its toast (notifications off):
+      // a different explanation than "not running".
+      const companionRefused = companion !== null && companion.notify !== null && typeof companion.notify === 'object'
+        && companion.notify.supported === false && typeof companion.notify.error === 'string';
+      const upcoming = upcomingReminders(todos, now);
       const searchNeedle = search.trim().toLowerCase();
       const matchesSearch = (todo) => {
         if (searchNeedle === '') return true;
@@ -6817,12 +7169,19 @@ window.__ModuleLoader__.load({
         });
       };
 
+      /** Whether a todo waits in the quadrant layout's unsorted inbox (no usable quadrant). */
+      const isUnsorted = (todo) => todo.priority === undefined || PRIORITY_RANK[todo.priority] === undefined;
       /** The current tab's keyboard/selection-addressable todo list: what is on screen, folded groups included only when open. */
-      const visibleTodoList = () => (
-        tab === 'today'
-          ? [...dayPinned, ...(overdueOpen ? overdueTodos : overdueTodos.slice(0, 1)), ...dayOpen, ...(doneOpen ? dayDone : [])]
-          : tab === 'all' ? sorted : []
-      );
+      const visibleTodoList = () => {
+        if (tab === 'all') return sorted;
+        if (tab !== 'today') return [];
+        // In the quadrant layout the inbox shows one row while folded; the rest are off screen.
+        const firstUnsorted = dayOpen.find(isUnsorted);
+        const open = todayLayout === 'quadrant' && !unsortedOpen
+          ? dayOpen.filter((todo) => !isUnsorted(todo) || todo === firstUnsorted)
+          : dayOpen;
+        return [...dayPinned, ...(overdueOpen ? overdueTodos : overdueTodos.slice(0, 1)), ...open, ...(doneOpen ? dayDone : [])];
+      };
 
       /** Select every todo the current tab shows. */
       const selectAllVisible = () => {
@@ -7181,6 +7540,7 @@ window.__ModuleLoader__.load({
           id: item.id,
           value: item.due !== undefined ? toDueInputValue(item.due) : '',
           start: item.start !== undefined ? toDueInputValue(item.start) : '',
+          remind: item.remind !== undefined ? item.remind.offsetMin : null,
           freq: item.repeat !== undefined ? item.repeat.freq : 'none',
           weekdays: item.repeat !== undefined && item.repeat.freq === 'weekly' ? item.repeat.weekdays.slice() : [],
           every: item.repeat !== undefined && item.repeat.freq === 'interval' ? String(item.repeat.days) : '2',
@@ -7206,9 +7566,12 @@ window.__ModuleLoader__.load({
           due = swapped;
         }
         const repeat = buildRepeatOf(edit.freq, edit.weekdays, edit.every, edit.monthDay, edit.until);
+        // The reminder saves with the times: a number sets the offset, null
+        // clears the rule. Both re-arm it on the Host (a new anchor).
+        const remind = typeof edit.remind === 'number' ? { offsetMin: edit.remind } : null;
         setDueEdit(null);
         void run(
-          () => apiPost({ action: 'edit', id: edit.id, due, start, repeat }),
+          () => apiPost({ action: 'edit', id: edit.id, due, start, repeat, remind }),
           (current) => current.map((todo) => {
             if (todo.id !== edit.id) return todo;
             const next = { ...todo };
@@ -7219,6 +7582,10 @@ window.__ModuleLoader__.load({
             // 'none' clears the rule in place — the editor's clear path.
             if (repeat === null) { delete next.repeat; delete next.spawned; }
             else next.repeat = repeat;
+            if (remind === null) delete next.remind;
+            else next.remind = remind;
+            delete next.remindedAt;
+            delete next.snoozeUntil;
             return next;
           }),
         );
@@ -7235,6 +7602,10 @@ window.__ModuleLoader__.load({
             const next = { ...todo };
             delete next.due;
             delete next.start;
+            // No time left: the Host drops the reminder with its anchor.
+            delete next.remind;
+            delete next.remindedAt;
+            delete next.snoozeUntil;
             return next;
           }),
         );
@@ -7379,54 +7750,111 @@ window.__ModuleLoader__.load({
         }
       };
 
-      // ── In-panel start/due alerts ──
+      // ── Reminders the Host delivered (SSE-driven; nothing polls) ──
 
-      /** One boundary crossed: an in-panel toast plus a notification when permitted. */
-      const fireNotice = (text, tag) => {
-        setNotice({ text, tag });
+      /** Re-read the companion's status so the popover and the fallback know whether it toasts. */
+      const refreshCompanion = async () => {
+        if (mode !== 'api') return null;
         try {
-          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-            const note = new Notification(t('panel'), { body: text, tag });
-            note.onclick = () => { window.focus(); };
-          }
+          const response = await fetch(QUICK_STATUS_PATH, { credentials: 'same-origin', headers: { accept: 'application/json' } });
+          if (!response.ok) return null;
+          const body = await response.json();
+          setCompanion(body !== null && typeof body === 'object' ? body : null);
+          return body;
         } catch (_error) {
-          // Notifications are best-effort; the toast already shows.
+          return null;
         }
       };
 
       React.useEffect(() => {
+        if (mode !== 'api') return undefined;
+        void refreshCompanion();
+        return undefined;
+      }, [mode]);
+
+      /**
+       * Show the banner for reminders that just landed, with the complete /
+       * snooze / postpone actions. A browser notification goes out only when
+       * the companion is not toasting the same reminder itself.
+       */
+      const fireReminders = (list) => {
+        const ids = list.map((todo) => todo.id);
+        const short = (todo) => (todo.text.length > 40 ? todo.text.slice(0, 40) + '…' : todo.text);
+        const text = list.length === 1
+          ? t(list[0].due !== undefined ? 'notify.due' : 'notify.start', { title: short(list[0]) })
+          : t('remind.digest', { count: list.length });
+        setNotice({ text, todoIds: ids });
+        if (!canNotify || Notification.permission !== 'granted') return;
+        void (async () => {
+          const status = await refreshCompanion();
+          const toasts = status !== null && status.phase === 'ready'
+            && status.notify !== null && typeof status.notify === 'object' && status.notify.supported === true;
+          if (toasts) return;
+          try {
+            const note = new Notification(t('panel'), { body: text, tag: 'plan-reminder' });
+            note.onclick = () => { window.focus(); };
+          } catch (_error) {
+            // Notifications are best-effort; the banner already shows.
+          }
+        })();
+      };
+
+      React.useEffect(() => {
         if (notice === null) return undefined;
-        const timer = window.setTimeout(() => { setNotice(null); }, 6000);
+        // A reminder banner with actions stays twice as long as a plain one.
+        const timer = window.setTimeout(() => { setNotice(null); }, notice.todoIds !== undefined ? 12000 : 6000);
         return () => { window.clearTimeout(timer); };
       }, [notice]);
 
       React.useEffect(() => {
-        // Watch every open todo's start/due boundaries: a boundary first seen
-        // in the future fires once when it passes; one already past at first
-        // sight never fires, so opening the panel stays quiet.
-        const tick = () => {
-          const nowMs = Date.now();
-          const seen = seenBoundariesRef.current;
-          for (const todo of todos) {
-            if (todo.done) continue;
-            let state = seen.get(todo.id);
-            if (state === undefined) { state = {}; seen.set(todo.id, state); }
-            for (const field of ['start', 'due']) {
-              const at = todo[field];
-              if (at === undefined) continue;
-              if (state[field] === undefined) { state[field] = at > nowMs; continue; }
-              if (state[field] === true && at <= nowMs) {
-                state[field] = false;
-                const short = todo.text.length > 40 ? todo.text.slice(0, 40) + '…' : todo.text;
-                fireNotice(t(field === 'start' ? 'notify.start' : 'notify.due', { title: short }), todo.id + ':' + field);
-              } else if (at > nowMs) state[field] = true;
-            }
-          }
-        };
-        tick();
-        const timer = window.setInterval(tick, 30000);
-        return () => { window.clearInterval(timer); };
+        // The SSE route pushes every store revision; a reminder the Host
+        // just delivered shows up as a grown remindedAt (see freshReminders).
+        const fresh = freshReminders(todos, seenRemindedRef.current, Date.now());
+        if (fresh.length > 0) fireReminders(fresh);
       }, [todos]);
+
+      /** Complete every todo of a banner in one write. */
+      const completeIds = (ids) => {
+        const wanted = new Set(ids);
+        void run(
+          () => apiPost({ action: 'complete', ids }),
+          (current) => current.map((todo) => (wanted.has(todo.id) ? { ...todo, done: true } : todo)),
+        );
+      };
+
+      /** Snooze every todo of a banner: the Host re-fires the reminder later. */
+      const snoozeIds = (ids, minutes = 10) => {
+        const wanted = new Set(ids);
+        const until = Date.now() + minutes * 60000;
+        void run(
+          () => apiPost({ action: 'snooze', ids, minutes }),
+          (current) => current.map((todo) => (wanted.has(todo.id) ? { ...todo, snoozeUntil: until } : todo)),
+        );
+        const date = new Date(until);
+        setNotice({ text: t('remind.snoozed', { time: pad2(date.getHours()) + ':' + pad2(date.getMinutes()) }) });
+      };
+
+      /** Postpone every todo of a banner to tomorrow, keeping clock times. */
+      const postponeIds = (ids) => {
+        const wanted = new Set(ids);
+        const shift = (ms) => {
+          const date = new Date(ms);
+          date.setDate(date.getDate() + 1);
+          return date.getTime();
+        };
+        void run(
+          () => apiPost({ action: 'postponeMany', ids, days: 1 }),
+          (current) => current.map((todo) => {
+            if (!wanted.has(todo.id)) return todo;
+            const next = { ...todo };
+            if (todo.due !== undefined) next.due = shift(todo.due);
+            if (todo.start !== undefined) next.start = shift(todo.start);
+            delete next.remindedAt;
+            delete next.snoozeUntil;
+            return next;
+          }),
+        );
+      };
 
       /**
        * Render one notes body as safe inline nodes: URLs link out, **bold**,
@@ -7491,6 +7919,34 @@ window.__ModuleLoader__.load({
           }, '#' + tag))
           : null
       );
+
+      /** The clock half of a reminder stamp: HH:MM. */
+      const clockOf = (ms) => {
+        const date = new Date(ms);
+        return pad2(date.getHours()) + ':' + pad2(date.getMinutes());
+      };
+
+      /**
+       * The per-row reminder badge: a bell beside the due chip for an open
+       * todo with a rule — dimmed once delivered, with the snooze time while
+       * one is pending. Clicking opens the time editor, where the rule lives.
+       */
+      const renderRemindBadge = (item) => {
+        if (item.remind === undefined || item.done) return null;
+        const snoozed = item.snoozeUntil !== undefined;
+        const fired = item.remindedAt !== undefined && !snoozed;
+        const title = snoozed
+          ? t('remind.snoozed', { time: clockOf(item.snoozeUntil) })
+          : fired ? t('remind.fired') : t('remind.badge', { when: remindOffsetLabel(item.remind.offsetMin, t) });
+        return h('button', {
+          type: 'button',
+          className: 'dsh-plan-remind' + (snoozed ? ' dsh-plan-remind-snoozed' : fired ? ' dsh-plan-remind-fired' : ''),
+          title,
+          'aria-label': title,
+          'data-testid': 'plan-remind-badge',
+          onClick: () => { startDueEdit(item); },
+        }, h(BellGlyph));
+      };
 
       /** The per-row pin toggle in the hover actions. */
       const renderPinToggle = (item) => h('button', {
@@ -7716,6 +8172,11 @@ window.__ModuleLoader__.load({
             clearLabel: t('due.clear'),
             cancelLabel: t('due.cancel'),
             canClear: item.due !== undefined || item.start !== undefined,
+            remind: {
+              t,
+              offset: dueEdit.remind,
+              onChange: (value) => { setDueEdit({ ...dueEdit, remind: value }); },
+            },
             repeat: {
               t,
               freq: dueEdit.freq,
@@ -7753,6 +8214,7 @@ window.__ModuleLoader__.load({
                 'aria-label': t('due.add'),
                 onClick: () => { startDueEdit(item); },
               }, h(ClockGlyph)),
+          renderRemindBadge(item),
           isOverdue ? h('button', {
             type: 'button',
             className: 'dsh-plan-postpone',
@@ -7871,6 +8333,7 @@ window.__ModuleLoader__.load({
               title: t('due.edit'),
               onClick: () => { startDueEdit(item); },
             }, h('span', null, crossChip)) : null,
+            renderRemindBadge(item),
             plan !== undefined ? h('button', {
               type: 'button',
               className: 'dsh-plan-chip',
@@ -8285,17 +8748,33 @@ window.__ModuleLoader__.load({
         quadBuckets.unsorted.length > 0 ? h('section', {
           className: 'dsh-plan-inbox' + (quadDragOver === 'unsorted' ? ' dsh-plan-inbox-over' : ''),
           'aria-label': t('quad.unsorted'),
+          'data-testid': 'plan-inbox',
           onDragOver: (event) => { event.preventDefault(); setQuadDragOver('unsorted'); },
           onDragLeave: () => { setQuadDragOver((prev) => (prev === 'unsorted' ? null : prev)); },
-          onDrop: (event) => { event.preventDefault(); quadDropOn('unsorted'); },
+          // A row dropped here clears its quadrant and joins the inbox: open
+          // the fold so the row it lands on is seen, not hidden.
+          onDrop: (event) => { event.preventDefault(); setUnsortedOpen(true); quadDropOn('unsorted'); },
         },
-          h('div', { className: 'dsh-plan-inbox-head' },
+          // The heading is the fold: collapsed shows the first unsorted row and
+          // how many more are waiting in place of the drag hint.
+          h('button', {
+            type: 'button',
+            className: 'dsh-plan-inbox-head dsh-plan-inbox-toggle',
+            'aria-expanded': unsortedOpen,
+            'aria-controls': 'plan-inbox-list',
+            title: t(unsortedOpen ? 'quad.unsorted.collapse' : 'quad.unsorted.expand'),
+            'data-testid': 'plan-inbox-toggle',
+            onClick: () => { setUnsortedOpen(!unsortedOpen); },
+          },
             h('span', { className: 'dsh-plan-inbox-dot', 'aria-hidden': 'true' }),
             h('span', { className: 'dsh-plan-inbox-name' }, t('quad.unsorted')),
-            h('span', { className: 'dsh-plan-inbox-hint' }, t('quad.unsorted.hint')),
+            !unsortedOpen && quadBuckets.unsorted.length > 1
+              ? h('span', { className: 'dsh-plan-inbox-more' }, t('overdue.more', { count: quadBuckets.unsorted.length - 1 }))
+              : h('span', { className: 'dsh-plan-inbox-hint' }, t('quad.unsorted.hint')),
             h('span', { className: 'dsh-plan-inbox-count' }, t('quad.count', { count: quadBuckets.unsorted.length })),
-          ),
-          h('ul', { className: 'dsh-plan-inbox-list' }, quadBuckets.unsorted.map(renderQuadRow)),
+            h(ChevronGlyph)),
+          h('ul', { className: 'dsh-plan-inbox-list', id: 'plan-inbox-list' },
+            (unsortedOpen ? quadBuckets.unsorted : quadBuckets.unsorted.slice(0, 1)).map(renderQuadRow)),
         ) : null,
         h('div', { className: 'dsh-plan-matrix', role: 'grid', 'aria-label': t('layout.quadrant') },
           h('span', null),
@@ -8893,14 +9372,56 @@ window.__ModuleLoader__.load({
                   t('count.remaining', { count: headingRemaining }),
                   headingOverdue > 0 ? h('span', { className: 'dsh-plan-count-overdue' }, t('count.overdue', { count: headingOverdue })) : null,
                 ),
-                showNotifyEnable ? h('button', {
+                h('button', {
                   type: 'button',
-                  className: 'dsh-plan-notify-enable',
+                  className: 'dsh-plan-ghostbtn dsh-plan-remind-btn' + (upcoming.length > 0 ? ' dsh-plan-remind-btn-active' : ''),
+                  'aria-label': t('remind.upcoming'),
+                  title: t('remind.upcoming'),
+                  'aria-expanded': remindOpen,
+                  'data-testid': 'plan-remind-button',
                   onClick: () => {
-                    setNotifyAsked(true);
-                    void Notification.requestPermission();
+                    setRemindOpen(!remindOpen);
+                    if (!remindOpen) void refreshCompanion();
                   },
-                }, t('notify.enable')) : null,
+                }, h(BellGlyph), upcoming.length > 0 ? h('span', { className: 'dsh-plan-remind-count' }, upcoming.length) : null),
+                remindOpen ? h('div', {
+                  className: 'dsh-plan-kbd-overlay',
+                  onClick: () => { setRemindOpen(false); },
+                }) : null,
+                remindOpen ? h('div', { className: 'dsh-plan-remind-pop', role: 'dialog', 'aria-label': t('remind.upcoming') },
+                  h('div', { className: 'dsh-plan-kbd-title' }, t('remind.upcoming')),
+                  h('p', { className: 'dsh-plan-remind-pop-status', 'data-testid': 'plan-remind-status' },
+                    companionToasts ? t('remind.companion.ready')
+                      : companionRefused ? t('remind.companion.refused') : t('remind.companion.missing')),
+                  upcoming.length === 0
+                    ? h('p', { className: 'dsh-plan-remind-pop-status' }, t('remind.upcoming.none'))
+                    : h('ul', { className: 'dsh-plan-remind-pop-list' },
+                      upcoming.map(({ todo, at }) => h('li', { key: todo.id },
+                        h('button', {
+                          type: 'button',
+                          className: 'dsh-plan-remind-pop-item',
+                          title: todo.text,
+                          onClick: () => { setRemindOpen(false); startDueEdit(todo); },
+                        },
+                          h('span', { className: 'dsh-plan-remind-pop-time' }, formatDue(at, now, t, true)),
+                          h('span', { className: 'dsh-plan-remind-pop-text' }, todo.text),
+                        ),
+                      )),
+                    ),
+                  // The fallback: ask the browser once when the companion
+                  // cannot toast and the browser has not been asked yet.
+                  !companionToasts && canNotify && !notifyAsked && Notification.permission === 'default'
+                    ? h('button', {
+                      type: 'button',
+                      className: 'dsh-plan-notify-enable dsh-plan-remind-pop-ask',
+                      onClick: () => {
+                        setNotifyAsked(true);
+                        void Notification.requestPermission();
+                      },
+                    }, t('remind.browser.enable'))
+                    : null,
+                  h('p', { className: 'dsh-plan-remind-pop-hint' }, t('remind.upcoming.hint')),
+                ) : null,
                 h('button', {
                   type: 'button',
                   className: 'dsh-plan-ghostbtn',
@@ -8973,6 +9494,26 @@ window.__ModuleLoader__.load({
             ) : null,
             notice !== null ? h('div', { className: 'dsh-plan-notice', role: 'status' },
               h('span', { className: 'dsh-plan-notice-text' }, notice.text),
+              notice.todoIds !== undefined ? h('span', { className: 'dsh-plan-notice-actions', role: 'group', 'aria-label': t('remind.label') },
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-notice-btn',
+                  'data-testid': 'plan-notice-complete',
+                  onClick: () => { completeIds(notice.todoIds); setNotice(null); },
+                }, t('batch.complete')),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-notice-btn',
+                  'data-testid': 'plan-notice-snooze',
+                  onClick: () => { snoozeIds(notice.todoIds); },
+                }, t('remind.snooze', { minutes: 10 })),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-notice-btn',
+                  'data-testid': 'plan-notice-postpone',
+                  onClick: () => { postponeIds(notice.todoIds); setNotice(null); },
+                }, t('postpone.short')),
+              ) : null,
             ) : null,
             selection.size > 0 ? h('div', {
               className: 'dsh-plan-batch',
@@ -9098,7 +9639,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       // Pure helpers exposed for the bundled tests; the loader ignores them.
-      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, groupSchedule, draftSummary, budgetHours, manualPromptStage, researchRoundOf, generationPicks, GEN_MAX_ROUNDS, QuickStepForm, SmartTodoForm },
+      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, groupSchedule, draftSummary, budgetHours, manualPromptStage, researchRoundOf, generationPicks, GEN_MAX_ROUNDS, QuickStepForm, SmartTodoForm, remindTriggerOf, nextReminderOf, remindOffsetLabel, upcomingReminders, freshReminders, REMIND_OFFSETS },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'plan-assistant: dictionaries');
         const t = ctx.locale.bind(NS);

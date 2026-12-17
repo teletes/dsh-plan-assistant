@@ -11,10 +11,16 @@
  *                      {"type":"auth","url":"http://127.0.0.1:PORT/?token=…","page":"http://127.0.0.1:PORT/plan-assistant/quick"}
  *                      {"type":"hotkey","accelerator":"Alt+Space"}
  *                      {"type":"show"} · {"type":"hide"} · {"type":"toggle"} · {"type":"open-panel"} · {"type":"quit"}
+ *                      {"type":"notify","id":"plan-reminder-…","title":"到期了：周报","body":"12:00 到期","actions":["完成","稍后 10 分钟"]}
+ *                      {"type":"notify-close","id":"plan-reminder-…"}        (recall a toast whose todos are done)
  *   companion → Host   one JSON object per line on stdout:
  *                      {"type":"ready","hotkey":"Alt+Space"}
  *                      {"type":"hotkey-taken","hotkey":"Alt+Space"}
  *                      {"type":"shown"} · {"type":"hidden"}
+ *                      {"type":"notify-capability","supported":true}          (once, after ready)
+ *                      {"type":"notify-shown","id":"…"} · {"type":"notify-click","id":"…"}
+ *                      {"type":"notify-action","id":"…","actionIndex":0}     (0 = 完成, 1 = 稍后)
+ *                      {"type":"notify-failed","id":"…","error":"…"}
  *                      {"type":"log","level":"info|warn|error","msg":"…"}
  *                      {"type":"page","online":true,"error":null}
  *   launch environment  PLAN_QUICK_CHANNEL (the pipe path), PLAN_QUICK_HOTKEY
@@ -29,7 +35,7 @@
  * plugin) quits the app; the hotkey is unregistered on will-quit so a crashed
  * Host never leaves a dangling Alt+Space grab behind.
  */
-const { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell } = require('electron')
+const { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, Notification } = require('electron')
 const path = require('node:path')
 const net = require('node:net')
 
@@ -51,6 +57,8 @@ const state = {
   pageUrl: null,
   allowedOrigin: null,
   loading: null,
+  /** Live toasts by id, so a later notify-close can recall one. */
+  notifications: new Map(),
 }
 
 /** Write one control message to the Host; a closed pipe is never fatal. */
@@ -164,6 +172,77 @@ function openPanel() {
   shell.openExternal(DSH_OPEN_URL).catch(() => {})
 }
 
+/**
+ * Whether this Electron shows toast action buttons: in the 33.x line the
+ * companion ships with, `actions` is darwin-only. On Windows the toast is
+ * the attention-getter and its click opens the panel, whose banner carries
+ * the same actions; a newer Electron takes the buttons as they are.
+ */
+const NOTIFY_ACTIONS = process.platform === 'darwin'
+
+/** True when the OS notifications API is present and supported here. */
+function notificationsSupported() {
+  return typeof Notification === 'function' && typeof Notification.isSupported === 'function' && Notification.isSupported()
+}
+
+/** Report what this companion can do with reminders (sent once after ready). */
+function reportNotifyCapability() {
+  const supported = notificationsSupported()
+  out({ type: 'notify-capability', supported, actions: supported && NOTIFY_ACTIONS })
+}
+
+/**
+ * Show one reminder toast (Host message `notify`). The Host owns the meaning
+ * of the action labels and gets their index back; the id is the toast's Tag
+ * on Windows and its identifier on macOS, so `notify-close` can recall it.
+ */
+function showNotification(message) {
+  const id = typeof message.id === 'string' && message.id !== '' ? message.id : 'plan-reminder-' + Date.now().toString(36)
+  if (!notificationsSupported()) {
+    out({ type: 'notify-failed', id, error: 'unsupported' })
+    return
+  }
+  try {
+    // Re-showing an id replaces the toast that carried it.
+    const previous = state.notifications.get(id)
+    if (previous !== undefined) { previous.close(); state.notifications.delete(id) }
+    const labels = Array.isArray(message.actions)
+      ? message.actions.filter((text) => typeof text === 'string' && text !== '').slice(0, 3)
+      : []
+    const note = new Notification({
+      id,
+      groupId: 'plan-assistant',
+      title: typeof message.title === 'string' && message.title !== '' ? message.title : '计划助手',
+      body: typeof message.body === 'string' ? message.body : '',
+      ...(NOTIFY_ACTIONS && labels.length > 0 ? { actions: labels.map((text) => ({ type: 'button', text })) } : {}),
+    })
+    note.on('show', () => out({ type: 'notify-shown', id }))
+    note.on('click', () => { out({ type: 'notify-click', id }); openPanel() })
+    // Electron 33 passes the pressed index as the second argument; newer
+    // releases put it on the event. Accept either.
+    note.on('action', (event, index) => {
+      const actionIndex = Number.isInteger(index)
+        ? index
+        : event !== null && typeof event === 'object' && Number.isInteger(event.actionIndex) ? event.actionIndex : -1
+      if (actionIndex >= 0) out({ type: 'notify-action', id, actionIndex })
+    })
+    note.on('failed', (_event, error) => out({ type: 'notify-failed', id, error: String(error).slice(0, 200) }))
+    note.on('close', () => { if (state.notifications.get(id) === note) state.notifications.delete(id) })
+    state.notifications.set(id, note)
+    note.show()
+  } catch (error) {
+    out({ type: 'notify-failed', id, error: String(error && error.message ? error.message : error).slice(0, 200) })
+  }
+}
+
+/** Recall a toast (Host message `notify-close`): its todos were finished elsewhere. */
+function closeNotification(id) {
+  const note = state.notifications.get(id)
+  if (note === undefined) return
+  state.notifications.delete(id)
+  try { note.close() } catch (_error) { /* already gone */ }
+}
+
 /** One ndjson line from the Host. Unknown types are ignored on purpose. */
 async function handle(message) {
   if (message === null || typeof message !== 'object') return
@@ -196,6 +275,12 @@ async function handle(message) {
       return
     case 'open-panel':
       openPanel()
+      return
+    case 'notify':
+      showNotification(message)
+      return
+    case 'notify-close':
+      if (typeof message.id === 'string') closeNotification(message.id)
       return
     case 'quit':
       app.quit()
@@ -378,6 +463,7 @@ if (!gotLock) {
     const configured = typeof process.env.PLAN_QUICK_HOTKEY === 'string' && process.env.PLAN_QUICK_HOTKEY.trim() !== ''
       ? process.env.PLAN_QUICK_HOTKEY.trim() : DEFAULT_HOTKEY
     setHotkey(configured)
+    reportNotifyCapability()
     connectControlChannel()
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())

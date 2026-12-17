@@ -10,10 +10,11 @@
  * nested `type: 'object'` must declare `additionalProperties` explicitly.
  *
  * `deps.schedule` is the Host ScheduleService when the composition provides
- * one; the `remind` action bridges to it so a due-time reminder is delivered
- * into the conversation that asked for it.
+ * one; the `remind` action no longer needs it — it writes the todo's own
+ * `remind` rule, which the Host's reminder dispatcher delivers as a system
+ * notification and the panel shows (see ./reminders.js).
  */
-import { MAX_TEXT, MAX_ASK_ROUNDS } from './store.js'
+import { MAX_TEXT, MAX_ASK_ROUNDS, MAX_REMIND_OFFSET_MIN } from './store.js'
 
 /** Default and largest page the list/today actions render. */
 const DEFAULT_PAGE = 50
@@ -56,10 +57,32 @@ function renderItem(item, now, planTitle) {
   const start = item.start !== undefined ? ' — starts ' + formatDue(item.start) : ''
   const due = item.due !== undefined ? ' — due ' + formatDue(item.due) : ''
   const repeat = item.repeat !== undefined ? ' — ↻ ' + repeatLabel(item.repeat) : ''
+  const remind = item.remind !== undefined ? ' — reminder ' + remindLabel(item.remind) : ''
   const note = item.notes !== undefined
     ? ' — note: ' + (item.notes.length > 60 ? item.notes.slice(0, 60) + '…' : item.notes)
     : ''
-  return mark + text + pin + priority + tags + plan + start + due + repeat + note + ' (id: ' + item.id + ')'
+  return mark + text + pin + priority + tags + plan + start + due + repeat + remind + note + ' (id: ' + item.id + ')'
+}
+
+/** Render one stored reminder rule for list lines: "at due" or "N min before". */
+function remindLabel(remind) {
+  if (remind.offsetMin === 0) return 'at due'
+  if (remind.offsetMin % 1440 === 0) return (remind.offsetMin / 1440) + ' day' + (remind.offsetMin === 1440 ? '' : 's') + ' before'
+  if (remind.offsetMin % 60 === 0) return (remind.offsetMin / 60) + ' h before'
+  return remind.offsetMin + ' min before'
+}
+
+/**
+ * Parse the tool's remind argument: `{ offsetMin }` (minutes before the due
+ * time, 0 = at it) sets a rule; undefined leaves one alone; anything else
+ * is refused rather than silently dropped.
+ */
+function parseRemindArg(value) {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'object' || !Number.isSafeInteger(value.offsetMin) || value.offsetMin < 0 || value.offsetMin > MAX_REMIND_OFFSET_MIN) {
+    throw new Error('remind must be { offsetMin: 0..' + MAX_REMIND_OFFSET_MIN + ' } — minutes before the due time')
+  }
+  return { offsetMin: value.offsetMin }
 }
 
 /** Render one plan line with its step progress and deadline. */
@@ -233,7 +256,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       + 'A plan with steps derives its done state from them: complete_plan marks every step done, and finishing the last step completes the plan. '
       + 'Recurring todos: add/edit accept repeat (a rule string) — once a round\'s due time passes, the next round appears automatically as a full copy with shifted times (fixed schedule; missed rounds stay overdue and completing never shifts the schedule). '
       + 'skip discards one round to the trash while keeping the series alive; a rule change takes effect from the newest round onward. '
-      + 'remind arms a due-time reminder through the Host schedule service, delivered into this conversation. '
+      + 'remind sets a due-time reminder on a todo (minutes before its due time; 0 = at it) or on every open step of a plan — the Host delivers it as a system notification and shows it in the panel; clear: true removes it. '
       + 'To import from a file (markdown, JSON, …), read it and pass its lines as add items. '
       + 'Plan generator (only inside a generation the panel started, identified by generationId): gen_start begins, gen_fact reports one research fact, gen_ask asks 1-5 questions and ends the turn, gen_ready declares the research complete and moves the panel to drafting. '
       + 'Research and decision loop — after each answered round the agent researches again with the answers, then either asks again (at most ' + MAX_ASK_ROUNDS + ' decision rounds) or calls gen_ready — so a plan is drafted only once nothing more would change it. '
@@ -263,7 +286,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           + 'remove_plan: delete a plan to the trash; its steps become standalone todos, or go to the trash too when cascade is true. '
           + 'clear_completed: move every completed todo to the trash. '
           + 'trash: list recoverable deletions. restore: bring id/ids back from the trash. empty_trash: purge permanently. '
-          + 'remind: schedule a reminder minutes (default 30) before a todo\'s due/start time or a plan\'s deadline. '
+          + 'remind: set a reminder minutes (default 30; 0 = at the time) before a todo\'s due time — its start time when it has no due — or before every open step of a plan; clear: true removes it. '
           + 'gen_start: begin the generation (generationId) and return its parsed fields; gen_fact: report one fact (fact, kind ok|warn|info); '
           + 'gen_ask: ask 1-5 questions (questions[]) and end the turn — the next research round starts once they are answered (at most ' + MAX_ASK_ROUNDS + ' rounds); '
           + 'gen_ready: the research is complete and nothing more needs asking — the panel moves to its drafting step; call it right before gen_draft; '
@@ -302,8 +325,21 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
             priority: { type: 'string', enum: ['q1', 'q2', 'q3', 'q4'] },
             tags: { type: 'array', items: { type: 'string' } },
             repeat: { type: 'string' },
+            remind: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { offsetMin: { type: 'number' } },
+            },
           },
         },
+      },
+      remind: {
+        type: 'object',
+        additionalProperties: false,
+        description: 'Optional for add, items[], and edit: a due-time reminder `{ offsetMin }` — minutes before the '
+          + 'todo\'s due time (its start time when it has no due); 0 reminds at the time itself. The Host delivers it as a '
+          + 'system notification (also while the GUI is closed) and the panel shows it. The remind action with clear: true removes it.',
+        properties: { offsetMin: { type: 'number', required: true } },
       },
       due: {
         type: 'string',
@@ -402,8 +438,12 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       },
       minutes: {
         type: 'number',
-        description: 'remind: minutes before the due/start time (or plan deadline) to deliver the reminder '
-          + '(default 30).',
+        description: 'remind: minutes before the todo\'s due time (or every open step of a plan) the reminder fires '
+          + '(default 30; 0 = at the time; up to ' + MAX_REMIND_OFFSET_MIN + ').',
+      },
+      clear: {
+        type: 'boolean',
+        description: 'Optional for remind: remove the reminder from the todo (or every open step of the plan) instead of setting one.',
       },
       generationId: {
         type: 'string',
@@ -526,6 +566,13 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
                   },
                 },
                 spawned: { type: 'boolean' },
+                remind: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: { offsetMin: { type: 'number' } },
+                },
+                remindedAt: { type: 'number' },
+                snoozeUntil: { type: 'number' },
                 createdAt: { type: 'number' },
               },
             },
@@ -660,6 +707,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
               priority: item.priority,
               tags: item.tags,
               repeat: parseRepeatArg(item.repeat),
+              remind: parseRemindArg(item.remind),
             })))
             const preview = added.length <= 3
               ? added.map((todo) => renderItem(todo, now, planTitleOf(todo, byId))).join('\n')
@@ -670,7 +718,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
               message: 'Added ' + added.length + ' todo' + (added.length === 1 ? '' : 's') + ' in one write.\n' + preview,
             }
           }
-          const todo = store.addTodo(args.text, parseDueArg(args.due), args.planId, parseDueArg(args.start), args.notes, parseRepeatArg(args.repeat), args.priority, args.tags)
+          const todo = store.addTodo(args.text, parseDueArg(args.due), args.planId, parseDueArg(args.start), args.notes, parseRepeatArg(args.repeat), args.priority, args.tags, parseRemindArg(args.remind))
           return { action: 'add', items: view(), message: 'Added: ' + renderItem(todo, now, planTitleOf(todo, byId)) }
         }
         case 'add_plan': {
@@ -715,8 +763,9 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           if (args.pinned !== undefined) patch.pinned = args.pinned === true ? true : args.pinned === false ? false : null
           if (args.order !== undefined) patch.order = args.order === null ? null : args.order
           if (args.repeat !== undefined) patch.repeat = parseRepeatArg(args.repeat)
+          if (args.remind !== undefined) patch.remind = parseRemindArg(args.remind)
           if (Object.keys(patch).length === 0) {
-            throw new Error('edit needs at least one of text, due, start, notes, planId, priority, tags, pinned, order, or repeat')
+            throw new Error('edit needs at least one of text, due, start, notes, planId, priority, tags, pinned, order, repeat, or remind')
           }
           const todo = store.updateTodo(args.id, patch)
           if (todo === undefined) throw new Error('no todo with id ' + JSON.stringify(args.id))
@@ -887,69 +936,43 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           }
         }
         case 'remind': {
-          const schedule = deps.schedule
-          if (schedule === undefined) {
-            throw new Error('the schedule service is unavailable in this composition; reminders cannot be created here')
-          }
-          const minutes = Number.isSafeInteger(args.minutes) && args.minutes >= 1 ? args.minutes : 30
-          if (minutes > 43200) throw new Error('minutes must be between 1 and 43200 (30 days)')
+          // The reminder is a rule on the todo itself; the Host's dispatcher
+          // delivers it (native toast + panel), so no schedule service is
+          // involved and the panel edits the very same rule.
+          const clear = args.clear === true
+          const minutes = Number.isSafeInteger(args.minutes) && args.minutes >= 0 ? args.minutes : 30
+          if (minutes > MAX_REMIND_OFFSET_MIN) throw new Error('minutes must be between 0 and ' + MAX_REMIND_OFFSET_MIN + ' (30 days)')
           const todo = store.listTodos().find((item) => item.id === args.id)
           const plan = todo === undefined ? store.listPlans().find((item) => item.id === args.id) : undefined
           if (todo === undefined && plan === undefined) {
             throw new Error('no todo or plan with id ' + JSON.stringify(args.id))
           }
-          const isTodo = todo !== undefined
-          const label = isTodo ? todo.text : plan.title
-          const trigger = isTodo ? (todo.due !== undefined ? todo.due : todo.start) : plan.deadline
-          if (trigger === undefined) {
-            throw new Error(isTodo
-              ? 'that todo has no due or start time to remind about'
-              : 'that plan has no deadline to remind about')
+          const rule = clear ? null : { offsetMin: minutes }
+          const byId = new Map(store.listPlans().map((one) => [one.id, one]))
+          if (todo !== undefined) {
+            if (!clear && todo.done) throw new Error('that todo is done; reopen it to remind about it')
+            const updated = clear ? store.updateTodo(todo.id, { remind: null }) : store.setReminderMany([todo.id], rule)[0]
+            if (updated === undefined) {
+              throw new Error(clear ? 'no todo with id ' + JSON.stringify(args.id) : 'that todo has no due or start time to anchor a reminder')
+            }
+            return {
+              action: 'remind',
+              items: view(),
+              message: (clear ? 'Reminder cleared: ' : 'Reminder set: ') + renderItem(updated, now, planTitleOf(updated, byId)),
+            }
           }
-          let remindAt = trigger - minutes * 60000
-          let clamped = false
-          if (remindAt <= now) {
-            remindAt = now + 60000
-            clamped = true
-          }
-          // The calling Agent's session id: `agent.id` IS the SessionId; the
-          // live `agent.session` is a Session object, never a raw string.
-          const agent = exec !== undefined ? exec.agent : undefined
-          let session = agent !== undefined && typeof agent.id === 'string' ? agent.id : undefined
-          if (session === undefined && agent !== undefined && agent.session !== undefined) {
-            const raw = agent.session
-            if (typeof raw === 'string') session = raw
-            else if (typeof raw.id === 'string') session = raw.id
-          }
-          const shortLabel = label.length > 60 ? label.slice(0, 60) + '…' : label
-          const whenText = formatDue(trigger)
-          const prompt = 'This is an automated plan-assistant reminder: the ' + (isTodo ? 'todo' : 'plan')
-            + ' "' + label + '" is due at ' + whenText + ' (host-local time). Remind the user now, briefly, in the '
-            + 'user\'s language. If it is already done, confirm that briefly instead.'
-          let created
-          try {
-            created = await schedule.create(
-              {
-                title: 'Plan reminder: ' + shortLabel,
-                prompt,
-                timing: { kind: 'at', at: new Date(remindAt).toISOString() },
-                ...(session !== undefined ? { target: { kind: 'session', sessionId: session } } : {}),
-              },
-              session,
-            )
-          } catch (error) {
-            const code = error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : undefined
-            throw new Error('the schedule service refused the reminder'
-              + (code !== undefined ? ' (' + code + ')' : '') + ': '
-              + (error instanceof Error ? error.message : String(error)))
-          }
+          // A plan: every open step with a time gets the rule (or loses it).
+          const open = store.listTodos().filter((step) => step.planId === plan.id && !step.done)
+          if (open.length === 0) throw new Error('that plan has no open steps to remind about')
+          const timed = open.filter((step) => step.due !== undefined || step.start !== undefined)
+          const updated = clear ? timed.map((step) => store.updateTodo(step.id, { remind: null })) : store.setReminderMany(timed.map((step) => step.id), rule)
+          const label = plan.title.length > 40 ? plan.title.slice(0, 40) + '…' : plan.title
           return {
             action: 'remind',
-            message: 'Reminder scheduled: "' + shortLabel + '" due ' + whenText
-              + ' — reminder at ' + formatDue(remindAt) + ' (' + minutes + ' minutes before)'
-              + (clamped ? '; the reminder point had already passed, so it is armed for one minute from now' : '')
-              + (session !== undefined ? ', delivered into this conversation' : ', delivered into a new conversation')
-              + '. Schedule task id: ' + created.id + '.',
+            items: view(),
+            message: (clear ? 'Reminder cleared on ' : 'Reminder set on ') + updated.length + ' open step' + (updated.length === 1 ? '' : 's')
+              + ' of "' + label + '"' + (clear ? '' : ' (' + remindLabel(rule) + ')')
+              + (timed.length < open.length ? '; ' + (open.length - timed.length) + ' without a time were left alone' : '') + '.',
           }
         }
         // ── Plan-generator protocol (the panel owns the record; see GENERATOR-SPEC §4) ──

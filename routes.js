@@ -64,6 +64,7 @@ export function itemsRoute(store, deps = {}) {
               priority: typeof item === 'object' && item !== null && typeof item.priority === 'string' ? item.priority : undefined,
               tags: item !== null && typeof item === 'object' && Array.isArray(item.tags) ? item.tags : undefined,
               repeat: item !== null && typeof item === 'object' && item.repeat !== undefined && item.repeat !== null && typeof item.repeat === 'object' ? item.repeat : undefined,
+              remind: item !== null && typeof item === 'object' && typeof item.remind === 'object' && item.remind !== null ? item.remind : undefined,
             })))
             return ok()
           }
@@ -76,6 +77,7 @@ export function itemsRoute(store, deps = {}) {
             body.repeat !== undefined && body.repeat !== null && typeof body.repeat === 'object' ? body.repeat : undefined,
             typeof body.priority === 'string' && body.priority !== '' ? body.priority : undefined,
             Array.isArray(body.tags) ? body.tags : undefined,
+            typeof body.remind === 'object' && body.remind !== null ? body.remind : undefined,
           )
           return ok()
         }
@@ -132,8 +134,32 @@ export function itemsRoute(store, deps = {}) {
           if ('pinned' in body) patch.pinned = body.pinned === true ? true : body.pinned === false ? false : null
           if ('order' in body) patch.order = body.order === null ? null : body.order
           if ('repeat' in body) patch.repeat = body.repeat === null || body.repeat === '' ? null : body.repeat
+          if ('remind' in body) patch.remind = body.remind === null || body.remind === '' ? null : body.remind
           const todo = store.updateTodo(body.id, patch)
           return todo === undefined ? fail(404, 'not-found') : ok()
+        }
+        case 'remind': {
+          // The panel's reminder control: offsetMin sets the rule (0 = at the
+          // due time) on one todo or ids[]; null clears it.
+          const ids = Array.isArray(body.ids) ? body.ids : [body.id]
+          if (body.offsetMin === null || body.offsetMin === undefined) {
+            for (const id of ids) {
+              const todo = store.updateTodo(id, { remind: null })
+              if (todo === undefined) return fail(404, 'not-found')
+            }
+            return ok()
+          }
+          const updated = store.setReminderMany(ids, { offsetMin: body.offsetMin })
+          if (updated.length === 0) {
+            return store.listTodos().some((todo) => ids.includes(todo.id)) ? fail(400, 'invalid-input') : fail(404, 'not-found')
+          }
+          return ok()
+        }
+        case 'snooze': {
+          // The banner's "稍后": re-fire the reminder this many minutes later.
+          const minutes = typeof body.minutes === 'number' && Number.isFinite(body.minutes) && body.minutes > 0 ? body.minutes : 10
+          const snoozed = store.snoozeReminder(Array.isArray(body.ids) ? body.ids : body.id, Date.now() + minutes * 60000)
+          return snoozed.length === 0 ? fail(404, 'not-found') : ok()
         }
         case 'editPlan': {
           const patch = {}

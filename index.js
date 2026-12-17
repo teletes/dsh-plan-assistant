@@ -18,14 +18,21 @@
  *   plus a `text/event-stream` route that pushes every store revision, so
  *   agent changes reach an open panel immediately instead of on the next
  *   poll.
- * - `ctx.inject(['schedule'], ...)`: the optional bridge the remind action
- *   uses to deliver a due-time reminder into the requesting conversation.
+ * - `ctx.inject(['schedule'], ...)`: an optional bridge to the Host
+ *   ScheduleService, kept for a future "remind me in a conversation" option;
+ *   the remind action itself no longer uses it.
  * - The plugin's own context listens to `session/event` and
  *   `agent/assistant-stream`: the generator's background conversation folds
  *   its committed events into the generation record's activity trail, and its
  *   live token frames keep a character count of the answer being composed, so
  *   the panel can show what the agent is doing while it researches and while
  *   it drafts (`activity.js`).
+ * - The reminder dispatcher (`./reminders.js`) owns one timer for the
+ *   earliest due reminder over the store; a delivery is written to the store
+ *   (so the panel's SSE route shows it) and sent to the companion's native
+ *   toast when the companion is up. The companion reports toast clicks and
+ *   actions back over its control channel, and the plugin hands them to the
+ *   dispatcher.
  *
  * All injections are optional, so the plugin activates in any composition
  * and contributes whatever the running profile provides.
@@ -37,6 +44,7 @@ import { planToolDefinition } from './tool.js'
 import { itemsRoute, eventsRoute } from './routes.js'
 import { activityOfEvent, createStreamCounter } from './activity.js'
 import { mountQuickPage, mountQuickCompanion, createQuickStatus } from './quick-host.js'
+import { createReminderDispatcher, reminderConfig } from './reminders.js'
 
 /** Registered route below the shared `/api` channel: the panel's data. */
 const ITEMS_PATH = '/api/plan-assistant/items'
@@ -123,18 +131,49 @@ async function sendToSession(deps, sessionId, text) {
 
 /**
  * Register the agent tool, the panel's authenticated routes over one store,
- * and the optional schedule bridge that the remind action uses.
+ * the reminder dispatcher, and the optional bridges.
  * @param ctx - Host plugin context.
  * @param config - the Loader row's config: `{ hotkey?, companion?, companionExecutable? }`
- *   for the quick-capture window (see ./quick-host.js).
+ *   for the quick-capture window (see ./quick-host.js), plus the reminder
+ *   settings `{ defaultRemindOffsetMin?, quietHours?, snoozeMinutes?, language? }`
+ *   (see ./reminders.js `reminderConfig`).
  */
 export function apply(ctx, config) {
-  const store = createStore()
-  const deps = { schedule: undefined, sessionController: undefined }
+  const reminders = reminderConfig(config)
+  const store = createStore(undefined, undefined, { defaultRemindOffsetMin: reminders.defaultRemindOffsetMin })
+  const deps = { schedule: undefined, sessionController: undefined, companionSend: undefined, dispatcher: undefined }
   const quickStatus = createQuickStatus(config)
   ctx.inject(['tools'], (scope) => {
     scope.effect(() => scope.tools.register(definePlanTool(store, deps)), 'plan-assistant: plan tool')
   })
+  // The reminder dispatcher: one timer for the earliest due reminder over
+  // the shared store. Every delivery is written to the store first — the
+  // panel's SSE route streams that revision and shows its banner — and then
+  // offered to the companion's native toast, when the companion is up; its
+  // clicks and actions come back through the callbacks the companion mount
+  // registers below. The first tick runs at activation, so a reminder whose
+  // point passed while the Host was down is delivered once, as a digest.
+  ctx.effect(() => {
+    const dispatcher = createReminderDispatcher({
+      store,
+      notify: (message) => {
+        const send = deps.companionSend
+        if (typeof send !== 'function') return false
+        return message.kind === 'close'
+          ? send({ type: 'notify-close', id: message.id })
+          : send({ type: 'notify', id: message.id, title: message.title, body: message.body, actions: message.actions })
+      },
+      snoozeMinutes: reminders.snoozeMinutes,
+      quietHours: reminders.quietHours,
+      language: reminders.language,
+    })
+    deps.dispatcher = dispatcher
+    dispatcher.tick()
+    return () => {
+      if (deps.dispatcher === dispatcher) deps.dispatcher = undefined
+      dispatcher.dispose()
+    }
+  }, 'plan-assistant: reminder dispatcher')
   // The quick-capture window: the standalone page on the web server, and the
   // companion Electron program that owns the global hotkey and the floating
   // window (./quick-host.js). Optional like every other injection: the page
@@ -153,7 +192,20 @@ export function apply(ctx, config) {
     if (companionMounted) return
     companionMounted = true
     const logger = quickLogger(scope)
-    ctx.effect(() => mountQuickCompanion(scope, { packageDir: PACKAGE_DIR, config, status: quickStatus, logger, owner: ctx }), 'plan-assistant: quick capture companion')
+    ctx.effect(() => {
+      const companion = mountQuickCompanion(scope, {
+        packageDir: PACKAGE_DIR,
+        config,
+        status: quickStatus,
+        logger,
+        owner: ctx,
+        // A toast's buttons complete or snooze the todos it named; a click
+        // already opened the panel on the companion's side.
+        onNotifyAction: (id, actionIndex) => { deps.dispatcher?.onAction(id, actionIndex) },
+      })
+      deps.companionSend = companion.send
+      return () => { if (deps.companionSend === companion.send) deps.companionSend = undefined }
+    }, 'plan-assistant: quick capture companion')
   })
   ctx.inject(['connection'], (scope) => {
     scope.effect(() => scope.connection.fetch.register({

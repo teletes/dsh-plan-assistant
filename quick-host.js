@@ -130,10 +130,12 @@ export function quickConfig(config) {
 /**
  * The status both halves report on and the status route serves:
  * `page` (the page routes) and `phase` (the companion), plus the hotkey and
- * the last message.
+ * the last message. `notify` is the companion's reminder-toast capability as
+ * it reported it (`supported`, `actions`), which the panel reads to decide
+ * whether it must fall back to browser notifications.
  */
 export function createQuickStatus(config) {
-  return { page: 'pending', phase: 'starting', hotkey: quickConfig(config).hotkey, message: null, detail: null, generation: 0, events: [], pageState: null }
+  return { page: 'pending', phase: 'starting', hotkey: quickConfig(config).hotkey, message: null, detail: null, generation: 0, events: [], pageState: null, notify: { supported: false, actions: false, error: null } }
 }
 
 /** Append one lifecycle event to the status timeline (bounded). */
@@ -226,9 +228,10 @@ export function mountQuickPage(scope, options) {
  * track its reports. Skipped (and reported) when `config.companion` is false
  * or Electron is not installed.
  * @param scope - an injected Cordis scope (`scope.effect` registers effects).
- * @param options - `{ packageDir, config, status, logger, command?, endpoint? }`;
+ * @param options - `{ packageDir, config, status, logger, command?, endpoint?, onNotifyClick?, onNotifyAction? }`;
  *   `command` overrides the resolved companion launch command and `endpoint`
- *   the control-channel path (tests).
+ *   the control-channel path (tests); the two callbacks receive the
+ *   companion's `notify-click` / `notify-action` lines (toast id, action index).
  * @returns `{ status, send }` — the live status, and a function queuing one
  *   command for the companion.
  */
@@ -367,6 +370,34 @@ export function mountQuickCompanion(scope, options) {
         case 'shown':
         case 'hidden':
           record(status, message.type)
+          return
+        // Reminder toasts (see companion/main.js): the capability arrives
+        // once after ready; every later line is one toast's lifecycle, handed
+        // to the plugin through the injected callbacks.
+        case 'notify-capability':
+          status.notify = { supported: message.supported === true, actions: message.actions === true, error: null }
+          record(status, 'notify-capability', { supported: status.notify.supported, actions: status.notify.actions })
+          return
+        case 'notify-shown':
+          record(status, 'notify-shown', { id: typeof message.id === 'string' ? message.id.slice(-40) : null })
+          return
+        case 'notify-click':
+          record(status, 'notify-click', { id: typeof message.id === 'string' ? message.id.slice(-40) : null })
+          options.onNotifyClick?.(message.id)
+          return
+        case 'notify-action':
+          record(status, 'notify-action', {
+            id: typeof message.id === 'string' ? message.id.slice(-40) : null,
+            actionIndex: Number.isInteger(message.actionIndex) ? message.actionIndex : null,
+          })
+          options.onNotifyAction?.(message.id, Number.isInteger(message.actionIndex) ? message.actionIndex : -1)
+          return
+        case 'notify-failed':
+          // The OS refused the toast: the panel falls back to its own
+          // notification for the rest of this companion run.
+          status.notify = { ...status.notify, supported: false, actions: false, error: String(message.error ?? 'failed').slice(0, 160) }
+          record(status, 'notify-failed', { error: status.notify.error })
+          logger.warn('plan-assistant companion: a reminder toast failed: ' + status.notify.error)
           return
         // The page's own view of the API: whether its last read succeeded
         // and, if not, the HTTP status it got — the first thing to look at

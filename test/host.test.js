@@ -207,47 +207,81 @@ test('complete_plan marks every step and reports the count', async () => {
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
 
-test('remind arms a session-targeted schedule task before the due time', async () => {
+test('remind writes the rule on a todo, and on every open step of a plan', async () => {
   const ctx = fresh()
   const due = Date.now() + 3600 * 1000
   const todo = ctx.store.addTodo('复习 GC', due)
-  let captured = null
-  const tool = planToolDefinition(ctx.store, {
-    schedule: {
-      create: async (request, actorSessionId) => {
-        captured = { request, actorSessionId }
-        return { id: 'sched-77' }
-      },
-    },
-  })
-  const result = await tool.execute(
-    { action: 'remind', id: todo.id, minutes: 15 },
-    // The live exec.agent shape: `id` is the SessionId, `session` the object.
-    { agent: { id: 'session-abc', session: { id: 'session-abc' } } },
-  )
-  assert.equal(captured.actorSessionId, 'session-abc')
-  assert.equal(captured.request.target.kind, 'session')
-  assert.equal(captured.request.target.sessionId, 'session-abc')
-  assert.equal(captured.request.timing.kind, 'at')
-  assert.equal(captured.request.timing.at, new Date(due - 15 * 60000).toISOString())
-  assert.match(captured.request.prompt, /复习 GC/)
-  assert.match(result.message, /sched-77/)
-  assert.match(result.message, /15 minutes before/)
+  // No schedule service in deps: the rule is the store's, not a Host task.
+  const tool = planToolDefinition(ctx.store)
+  const result = await tool.execute({ action: 'remind', id: todo.id, minutes: 15 })
+  assert.equal(ctx.store.listTodos()[0].remind.offsetMin, 15)
+  assert.match(result.message, /Reminder set: .*reminder 15 min before/)
+  const plan = ctx.store.addPlan('发布计划')
+  const s1 = ctx.store.addTodo('步骤一', due, plan.id)
+  const s2 = ctx.store.addTodo('步骤二', undefined, plan.id)
+  const s3 = ctx.store.addTodo('步骤三', due, plan.id)
+  ctx.store.setDone(s3.id, true)
+  const onPlan = await tool.execute({ action: 'remind', id: plan.id, minutes: 0 })
+  assert.match(onPlan.message, /Reminder set on 1 open step of "发布计划" \(at due\); 1 without a time were left alone/)
+  assert.equal(ctx.store.listTodos().find((one) => one.id === s1.id).remind.offsetMin, 0)
+  assert.equal(ctx.store.listTodos().find((one) => one.id === s2.id).remind, undefined)
+  assert.equal(ctx.store.listTodos().find((one) => one.id === s3.id).remind, undefined)
+  const cleared = await tool.execute({ action: 'remind', id: plan.id, clear: true })
+  assert.match(cleared.message, /Reminder cleared on 1 open step/)
+  assert.equal(ctx.store.listTodos().find((one) => one.id === s1.id).remind, undefined)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
 
-test('remind clamps a past reminder point and refuses bad input', async () => {
+test('remind refuses bad input, re-arms on reschedule, and add/edit carry the rule', async () => {
   const ctx = fresh()
+  const tool = planToolDefinition(ctx.store)
   const todo = ctx.store.addTodo('马上到期', Date.now() + 5 * 60000)
-  const deps = { schedule: { create: async () => ({ id: 'sched-1' }) } }
-  const tool = planToolDefinition(ctx.store, deps)
-  const clamped = await tool.execute({ action: 'remind', id: todo.id, minutes: 30 })
-  assert.match(clamped.message, /armed for one minute from now/)
-  const plan = ctx.store.addPlan('无截止计划')
-  await assert.rejects(() => tool.execute({ action: 'remind', id: plan.id }), /no deadline/)
+  await tool.execute({ action: 'remind', id: todo.id, minutes: 0 })
+  assert.deepEqual(ctx.store.markReminded([todo.id], Date.now()), [todo.id])
+  // A reschedule clears the stamp: the reminder re-arms at the new time.
+  await tool.execute({ action: 'reschedule', id: todo.id, due: new Date(Date.now() + 3600 * 1000).toISOString() })
+  assert.equal(ctx.store.listTodos()[0].remindedAt, undefined)
+  assert.equal(ctx.store.listTodos()[0].remind.offsetMin, 0)
+  const undated = ctx.store.addTodo('无时间')
+  await assert.rejects(() => tool.execute({ action: 'remind', id: undated.id }), /no due or start time/)
   await assert.rejects(() => tool.execute({ action: 'remind', id: 'ghost' }), /no todo or plan/)
-  const bare = planToolDefinition(ctx.store)
-  await assert.rejects(() => bare.execute({ action: 'remind', id: todo.id }), /schedule service is unavailable/)
+  await assert.rejects(() => tool.execute({ action: 'remind', id: todo.id, minutes: 99999 }), /between 0 and/)
+  const done = ctx.store.addTodo('已完成', Date.now() + 3600 * 1000)
+  ctx.store.setDone(done.id, true)
+  await assert.rejects(() => tool.execute({ action: 'remind', id: done.id }), /is done/)
+  const empty = ctx.store.addPlan('空计划')
+  await assert.rejects(() => tool.execute({ action: 'remind', id: empty.id }), /no open steps/)
+  const added = await tool.execute({ action: 'add', text: '带提醒', due: new Date(Date.now() + 7200 * 1000).toISOString(), remind: { offsetMin: 30 } })
+  const carried = added.items.find((one) => one.text === '带提醒')
+  assert.equal(carried.remind.offsetMin, 30)
+  assert.match(added.message, /reminder 30 min before/)
+  await tool.execute({ action: 'edit', id: carried.id, remind: { offsetMin: 60 } })
+  assert.equal(ctx.store.listTodos().find((one) => one.id === carried.id).remind.offsetMin, 60)
+  fs.rmSync(ctx.dir, { recursive: true, force: true })
+})
+
+test('the remind and snooze routes write the rule and the stamp', async () => {
+  const ctx = fresh()
+  const todo = ctx.store.addTodo('路由提醒', Date.now() + 3600 * 1000)
+  let response = await post(ctx.store, { action: 'remind', id: todo.id, offsetMin: 30 })
+  assert.equal(response.status, 200)
+  assert.equal(ctx.store.listTodos()[0].remind.offsetMin, 30)
+  response = await post(ctx.store, { action: 'snooze', id: todo.id, minutes: 5 })
+  assert.equal(response.status, 200)
+  const snoozed = ctx.store.listTodos()[0].snoozeUntil
+  assert.ok(snoozed > Date.now() + 4 * 60000 && snoozed <= Date.now() + 5 * 60000)
+  response = await post(ctx.store, { action: 'remind', id: todo.id, offsetMin: null })
+  assert.equal(response.status, 200)
+  assert.equal(ctx.store.listTodos()[0].remind, undefined)
+  assert.equal(ctx.store.listTodos()[0].snoozeUntil, undefined)
+  assert.equal((await post(ctx.store, { action: 'snooze', id: 'ghost' })).status, 404)
+  assert.equal((await post(ctx.store, { action: 'remind', id: 'ghost', offsetMin: 10 })).status, 404)
+  // edit carries remind as an object and clears it with null.
+  response = await post(ctx.store, { action: 'edit', id: todo.id, remind: { offsetMin: 60 } })
+  assert.equal(response.status, 200)
+  assert.equal(ctx.store.listTodos()[0].remind.offsetMin, 60)
+  response = await post(ctx.store, { action: 'edit', id: todo.id, remind: null })
+  assert.equal(ctx.store.listTodos()[0].remind, undefined)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
 

@@ -638,6 +638,54 @@ test('weekStats counts this week and the day streak', () => {
   sameJson(weekStats([], now), { weekCount: 0, streak: 0 })
 })
 
+test('the reminder helpers mirror the Host arithmetic and the dictionary carries the reminder keys', async () => {
+  const { remindTriggerOf, nextReminderOf, remindOffsetLabel, upcomingReminders, REMIND_OFFSETS } = loadHelpers()
+  const { remindTrigger, nextReminderAt, REMIND_OFFSETS: hostOffsets } = await import('../reminders.js')
+  assert.deepEqual([...REMIND_OFFSETS], hostOffsets, 'the control offers the Host offsets')
+  const now = Date.now()
+  const hour = 3600 * 1000
+  const todos = [
+    { id: 'a', text: 'soon', done: false, due: now + 2 * hour, remind: { offsetMin: 30 } },
+    { id: 'b', text: 'delivered', done: false, due: now + 2 * hour, remind: { offsetMin: 0 }, remindedAt: now - hour },
+    { id: 'c', text: 'snoozed', done: false, due: now - hour, remind: { offsetMin: 0 }, remindedAt: now - hour, snoozeUntil: now + 10 * 60 * 1000 },
+    { id: 'd', text: 'done', done: true, due: now + hour, remind: { offsetMin: 0 } },
+    { id: 'e', text: 'far', done: false, start: now + 30 * hour, remind: { offsetMin: 60 } },
+    { id: 'f', text: 'plain', done: false, due: now + hour },
+  ]
+  for (const todo of todos) {
+    assert.equal(remindTriggerOf(todo), remindTrigger(todo), 'trigger of ' + todo.id)
+    assert.equal(nextReminderOf(todo, now), nextReminderAt(todo, now), 'next of ' + todo.id)
+  }
+  sameJson(upcomingReminders(todos, now).map(({ todo }) => todo.id), ['c', 'a'])
+  sameJson(upcomingReminders(todos, now, 48).map(({ todo }) => todo.id), ['c', 'a', 'e'])
+  const t = (key, values) => key + (values ? ':' + Object.values(values).join(',') : '')
+  assert.equal(remindOffsetLabel(0, t), 'remind.at')
+  assert.equal(remindOffsetLabel(10, t), 'remind.before:10')
+  assert.equal(remindOffsetLabel(60, t), 'remind.before.hour')
+  assert.equal(remindOffsetLabel(1440, t), 'remind.before.day')
+  // freshReminders: a delivery is a stamp that grew; first sight is history.
+  const { freshReminders } = loadHelpers()
+  const seen = new Map()
+  const base = [{ id: 'a', done: false, remind: { offsetMin: 0 } }, { id: 'b', done: false, remind: { offsetMin: 0 }, remindedAt: now - 2 * hour }]
+  sameJson(freshReminders(base, seen, now), [], 'nothing new on the first look, whatever stamps exist')
+  sameJson([...seen.entries()].sort(), [['a', 0], ['b', now - 2 * hour]])
+  const delivered = [
+    { id: 'a', done: false, remind: { offsetMin: 0 }, remindedAt: now - 1000 },
+    { id: 'b', done: false, remind: { offsetMin: 0 }, remindedAt: now - 2 * hour },
+  ]
+  sameJson(freshReminders(delivered, seen, now).map((todo) => todo.id), ['a'], 'a stamp that grew just now is a delivery; an old unchanged stamp is not')
+  sameJson(freshReminders(delivered, seen, now), [], 'the same stamp is not delivered twice')
+  sameJson(freshReminders([], seen, now), [])
+  assert.equal(seen.size, 0, 'todos that left the list are forgotten')
+  const { dict } = captureLocale()
+  for (const key of ['remind.label', 'remind.none', 'remind.at', 'remind.before', 'remind.before.hour', 'remind.before.day',
+    'remind.badge', 'remind.fired', 'remind.snoozed', 'remind.snooze', 'remind.digest', 'remind.upcoming',
+    'remind.upcoming.none', 'remind.upcoming.hint', 'remind.companion.ready', 'remind.companion.missing', 'remind.companion.refused', 'remind.browser.enable']) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+})
+
 test('the 4.3 tags, pin, stats, calendar, and import keys exist in both dictionaries', () => {
   const { dict } = captureLocale()
   const required = [
@@ -738,9 +786,31 @@ test('the overdue triage folds to one row behind its heading toggle', () => {
   assert.match(source, /\(overdueOpen \? overdueTodos : overdueTodos\.slice\(0, 1\)\)\.map\(\(item\) => renderTodoRow\(item, true\)\)/)
   assert.match(source, /!overdueOpen && overdueTodos\.length > 1\s*\?\s*h\('span', \{ className: 'dsh-plan-overdue-more' \}, t\('overdue\.more', \{ count: overdueTodos\.length - 1 \}\)\)/)
   // Keyboard navigation and select-all address only the rows on screen.
-  assert.match(source, /\.\.\.\(overdueOpen \? overdueTodos : overdueTodos\.slice\(0, 1\)\), \.\.\.dayOpen/)
+  assert.match(source, /\.\.\.\(overdueOpen \? overdueTodos : overdueTodos\.slice\(0, 1\)\), \.\.\.open, \.\.\.\(doneOpen \? dayDone : \[\]\)/)
   // The chevron turns when open, like the done fold's.
   assert.match(source, /\.dsh-plan-overdue-toggle\[aria-expanded='true'\] svg \{ transform: rotate\(90deg\); \}/)
+})
+
+test('the quadrant layout folds the unsorted inbox to one row behind its heading', () => {
+  const { dict } = captureLocale()
+  for (const key of ['quad.unsorted.expand', 'quad.unsorted.collapse']) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+  // Folded by default; the heading is the toggle and controls the list.
+  assert.match(source, /const \[unsortedOpen, setUnsortedOpen\] = React\.useState\(false\)/)
+  assert.match(source, /className: 'dsh-plan-inbox-head dsh-plan-inbox-toggle'/)
+  assert.match(source, /'aria-expanded': unsortedOpen/)
+  assert.match(source, /'aria-controls': 'plan-inbox-list'/)
+  assert.match(source, /id: 'plan-inbox-list'/)
+  // Collapsed: the first unsorted row renders and "N more" stands in for the drag hint; opened: all rows and the hint.
+  assert.match(source, /\(unsortedOpen \? quadBuckets\.unsorted : quadBuckets\.unsorted\.slice\(0, 1\)\)\.map\(renderQuadRow\)/)
+  assert.match(source, /!unsortedOpen && quadBuckets\.unsorted\.length > 1\s*\?\s*h\('span', \{ className: 'dsh-plan-inbox-more' \}, t\('overdue\.more', \{ count: quadBuckets\.unsorted\.length - 1 \}\)\)/)
+  // A drop onto the inbox opens it, so the row that just landed is not hidden by the fold.
+  assert.match(source, /onDrop: \(event\) => \{ event\.preventDefault\(\); setUnsortedOpen\(true\); quadDropOn\('unsorted'\); \}/)
+  // Keyboard navigation and select-all skip the folded-away rows, in the quadrant layout only.
+  assert.match(source, /todayLayout === 'quadrant' && !unsortedOpen\s*\?\s*dayOpen\.filter\(\(todo\) => !isUnsorted\(todo\) \|\| todo === firstUnsorted\)/)
+  assert.match(source, /\.dsh-plan-inbox-toggle\[aria-expanded='true'\] svg \{ transform: rotate\(90deg\); \}/)
 })
 
 test('the quadrant palette is warm-ladder with a green q4 and gray unsorted', () => {

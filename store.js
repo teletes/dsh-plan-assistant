@@ -7,20 +7,25 @@
  * third-party plugins use for their host-side state. A corrupt file is moved
  * aside instead of being overwritten, so its data stays recoverable.
  *
- * Schema v8 has two levels plus a safety net: `plans` are multi-day goals with
+ * Schema v10 has two levels plus a safety net: `plans` are multi-day goals with
  * an optional deadline, `todos` are day-scoped tasks with optional start and
  * due times, optional notes, an optional owning plan through `planId`, an
  * optional Eisenhower-quadrant `priority` (q1 important+urgent | q2
  * important | q3 urgent | q4 neither), optional `tags`, an optional
  * `pinned` flag with an optional manual `order`, an optional `doneAt`
- * completion stamp, and an optional recurring `repeat` rule, and `trash`
+ * completion stamp, an optional recurring `repeat` rule, an optional
+ * due-time `remind` rule (`{ offsetMin }` minutes before the due time — the
+ * start time when there is no due) with the reminder dispatcher's
+ * `remindedAt` / `snoozeUntil` stamps, and `trash`
  * holds recently deleted records so agent and user deletions stay
  * reversible. Older schemas load transparently:
  *
- * - v4-v8 files are read as-is (todos whose planId matches no plan are
+ * - v4-v9 files are read as-is (todos whose planId matches no plan are
  *   detached; v4 todos simply carry no repeat rule yet; pre-v6 files carry
  *   no priority; pre-v7 files carry no tags/pinned/order/doneAt; the v6/v7
- *   high|medium|low priorities map to q1|q2|q4 on load).
+ *   high|medium|low priorities map to q1|q2|q4 on load; pre-v10 todos carry
+ *   no remind rule — the `defaultRemindOffsetMin` store option applies to
+ *   new timed todos only, never to records loaded from disk).
  * - v3 files load without a trash list.
  * - v2 files (a flat `items` list) and the v1 todo-assistant file become todos.
  *
@@ -63,7 +68,7 @@ export const MAX_TEXT = 500
 /** Longest notes body kept on one todo. */
 export const MAX_NOTES = 2000
 /** Storage schema version; bump when the stored shape changes. */
-const DATA_VERSION = 9
+const DATA_VERSION = 10
 /** Deleted records older than this leave the trash on load or push. */
 const TRASH_KEEP_MS = 7 * 24 * 60 * 60 * 1000
 /** Most recent deleted records the trash retains. */
@@ -166,6 +171,20 @@ export function sanitizePriority(raw) {
 const MAX_TAG = 24
 /** Most tags one todo carries. */
 const MAX_TAGS = 8
+/** Largest reminder offset: 30 days before the due time. */
+export const MAX_REMIND_OFFSET_MIN = 43200
+
+/**
+ * Accept one due-time reminder rule or reject it: `{ offsetMin }` — how many
+ * minutes before the todo's due time (its start time when it has no due) the
+ * reminder fires; 0 means at the due time itself.
+ */
+export function sanitizeRemind(raw) {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const offsetMin = raw.offsetMin
+  if (!Number.isFinite(offsetMin) || offsetMin < 0 || offsetMin > MAX_REMIND_OFFSET_MIN) return undefined
+  return { offsetMin: Math.round(offsetMin) }
+}
 
 /**
  * Accept a tag list or reject it: strings are stripped of a leading #,
@@ -227,6 +246,9 @@ export function sanitizeTodo(raw, index) {
   const tags = sanitizeTags(raw.tags)
   const order = typeof raw.order === 'number' && Number.isFinite(raw.order) ? raw.order : undefined
   const doneAt = typeof raw.doneAt === 'number' && Number.isFinite(raw.doneAt) ? raw.doneAt : undefined
+  const remind = sanitizeRemind(raw.remind)
+  const remindedAt = typeof raw.remindedAt === 'number' && Number.isFinite(raw.remindedAt) ? raw.remindedAt : undefined
+  const snoozeUntil = typeof raw.snoozeUntil === 'number' && Number.isFinite(raw.snoozeUntil) ? raw.snoozeUntil : undefined
   return {
     id: typeof raw.id === 'string' && raw.id !== '' ? raw.id : 'plan-' + index + '-' + Math.random().toString(36).slice(2, 10),
     text,
@@ -240,6 +262,9 @@ export function sanitizeTodo(raw, index) {
     ...(raw.pinned === true ? { pinned: true } : {}),
     ...(order !== undefined ? { order } : {}),
     ...(doneAt !== undefined ? { doneAt } : {}),
+    ...(remind !== undefined ? { remind } : {}),
+    ...(remindedAt !== undefined ? { remindedAt } : {}),
+    ...(snoozeUntil !== undefined ? { snoozeUntil } : {}),
     ...(raw.spawned === true ? { spawned: true } : {}),
     done: raw.done === true,
     createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
@@ -799,6 +824,9 @@ function makeSuccessor(todo, next, nowMs) {
     ...(todo.priority !== undefined ? { priority: todo.priority } : {}),
     ...(todo.tags !== undefined ? { tags: [...todo.tags] } : {}),
     ...(todo.repeat !== undefined ? { repeat: { ...todo.repeat } } : {}),
+    // The rule rides along; the dispatcher's stamps do not — a fresh round
+    // reminds again at its own due time.
+    ...(todo.remind !== undefined ? { remind: { ...todo.remind } } : {}),
     done: false,
     createdAt: nowMs,
   }
@@ -809,10 +837,15 @@ function makeSuccessor(todo, next, nowMs) {
  * @param {string} [dataFile] - override for tests; defaults to the shared file.
  * @param {string} [legacyFile] - override for tests; the todo-assistant file
  *   adopted once when the plan file is absent.
+ * @param {object} [options] - `{ defaultRemindOffsetMin }`: the reminder rule
+ *   every new timed todo gets when the caller names none (0 = at the due
+ *   time); undefined or null adds none.
  * @returns the store handle used by the tool and the routes.
  */
-export function createStore(dataFile, legacyFile) {
+export function createStore(dataFile, legacyFile, options) {
   const file = dataFile !== undefined ? dataFile : path.join(dshHome(), 'storages', 'plan-assistant', 'plans.json')
+  const defaultRemind = options !== null && typeof options === 'object'
+    && Number.isFinite(options.defaultRemindOffsetMin) ? sanitizeRemind({ offsetMin: options.defaultRemindOffsetMin }) : undefined
   const legacy = legacyFile !== undefined ? legacyFile : path.join(dshHome(), 'storages', 'todo-assistant', 'todos.json')
   const dir = path.dirname(file)
   let plans = []
@@ -954,8 +987,12 @@ export function createStore(dataFile, legacyFile) {
     trash = pruneTrash(trash, Date.now())
   }
 
-  /** Validate one raw add-item shape into store fields; throws on bad input. */
-  function cleanTodoFields(text, due, planId, start, notes, repeat, priority, tags) {
+  /**
+   * Validate one raw add-item shape into store fields; throws on bad input.
+   * A caller that names no reminder rule gets the store's default (when it
+   * has one and the todo carries a time to anchor it).
+   */
+  function cleanTodoFields(text, due, planId, start, notes, repeat, priority, tags, remind) {
     const cleanText = typeof text === 'string' ? text.trim().slice(0, MAX_TEXT) : ''
     if (cleanText === '') throw new Error('todo text must be a non-empty line')
     const dueMs = typeof due === 'number' && Number.isFinite(due) ? due : undefined
@@ -978,14 +1015,39 @@ export function createStore(dataFile, legacyFile) {
     }
     const cleanPriority = sanitizePriority(priority)
     const cleanTags = sanitizeTags(tags)
-    return { text: cleanText, due: dueMs, planId: owner !== undefined ? owner.id : undefined, start: startMs, notes: cleanNotes, repeat: cleanRepeat, priority: cleanPriority, tags: cleanTags }
+    let cleanRemind
+    if (remind !== undefined && remind !== null) {
+      cleanRemind = sanitizeRemind(remind)
+      if (cleanRemind === undefined) {
+        throw new Error('remind must be { offsetMin: 0..' + MAX_REMIND_OFFSET_MIN + ' } minutes before the due time')
+      }
+    } else if (defaultRemind !== undefined && (dueMs !== undefined || startMs !== undefined)) {
+      cleanRemind = { ...defaultRemind }
+    }
+    if (cleanRemind !== undefined && dueMs === undefined && startMs === undefined) {
+      throw new Error('a reminder needs a due or start time to anchor it')
+    }
+    return { text: cleanText, due: dueMs, planId: owner !== undefined ? owner.id : undefined, start: startMs, notes: cleanNotes, repeat: cleanRepeat, priority: cleanPriority, tags: cleanTags, remind: cleanRemind }
   }
 
-  /** Append one todo, optionally with times, notes, owning plan, priority, tags, and repeat rule; returns it. */
-  function addTodo(text, due, planId, start, notes, repeat, priority, tags) {
+  /**
+   * Stamp a just-created todo whose reminder point already lies in the past
+   * (a todo added for a time that has slipped by, an imported overdue line):
+   * the reminder counts as delivered, so nothing fires the moment it lands.
+   */
+  function consumePastReminder(todo, nowMs) {
+    if (todo.remind === undefined) return todo
+    const anchor = todo.due !== undefined ? todo.due : todo.start
+    if (anchor !== undefined && anchor - todo.remind.offsetMin * 60000 <= nowMs) todo.remindedAt = nowMs
+    return todo
+  }
+
+  /** Append one todo, optionally with times, notes, owning plan, priority, tags, repeat rule, and reminder; returns it. */
+  function addTodo(text, due, planId, start, notes, repeat, priority, tags, remind) {
     ensureRollover(Date.now())
-    const fields = cleanTodoFields(text, due, planId, start, notes, repeat, priority, tags)
-    const todo = {
+    const fields = cleanTodoFields(text, due, planId, start, notes, repeat, priority, tags, remind)
+    const nowMs = Date.now()
+    const todo = consumePastReminder({
       id: newId(),
       text: fields.text,
       ...(fields.start !== undefined ? { start: fields.start } : {}),
@@ -995,9 +1057,10 @@ export function createStore(dataFile, legacyFile) {
       ...(fields.priority !== undefined ? { priority: fields.priority } : {}),
       ...(fields.tags !== undefined ? { tags: fields.tags } : {}),
       ...(fields.repeat !== undefined ? { repeat: fields.repeat } : {}),
+      ...(fields.remind !== undefined ? { remind: fields.remind } : {}),
       done: false,
-      createdAt: Date.now(),
-    }
+      createdAt: nowMs,
+    }, nowMs)
     todos.push(todo)
     rev += 1
     syncPlanDone(todo.planId)
@@ -1014,9 +1077,10 @@ export function createStore(dataFile, legacyFile) {
     if (!Array.isArray(items) || items.length === 0) throw new Error('items must be a non-empty array')
     const fields = items.map((item) => {
       if (typeof item !== 'object' || item === null) throw new Error('each item must be an object with a text line')
-      return cleanTodoFields(item.text, item.due, item.planId, item.start, item.notes, item.repeat, item.priority, item.tags)
+      return cleanTodoFields(item.text, item.due, item.planId, item.start, item.notes, item.repeat, item.priority, item.tags, item.remind)
     })
-    const added = fields.map((one) => ({
+    const nowMs = Date.now()
+    const added = fields.map((one) => consumePastReminder({
       id: newId(),
       text: one.text,
       ...(one.start !== undefined ? { start: one.start } : {}),
@@ -1026,9 +1090,10 @@ export function createStore(dataFile, legacyFile) {
       ...(one.priority !== undefined ? { priority: one.priority } : {}),
       ...(one.tags !== undefined ? { tags: one.tags } : {}),
       ...(one.repeat !== undefined ? { repeat: one.repeat } : {}),
+      ...(one.remind !== undefined ? { remind: one.remind } : {}),
       done: false,
-      createdAt: Date.now(),
-    }))
+      createdAt: nowMs,
+    }, nowMs))
     todos.push(...added)
     rev += 1
     const touched = new Set(added.map((todo) => todo.planId))
@@ -1076,6 +1141,8 @@ export function createStore(dataFile, legacyFile) {
       if (clean === '') throw new Error('todo text must be a non-empty line')
       next.text = clean
     }
+    // A moved anchor re-arms the reminder: the next point is a new one.
+    const rearm = () => { delete next.remindedAt; delete next.snoozeUntil }
     if (patch.due !== undefined) {
       if (patch.due === null) {
         delete next.due
@@ -1084,14 +1151,35 @@ export function createStore(dataFile, legacyFile) {
           delete next.repeat
           delete next.spawned
         }
+        // Nor for a reminder: it goes with the time it was about.
+        delete next.remind
+        rearm()
       }
-      else if (typeof patch.due === 'number' && Number.isFinite(patch.due)) next.due = patch.due
+      else if (typeof patch.due === 'number' && Number.isFinite(patch.due)) { next.due = patch.due; rearm() }
       else throw new Error('due must be epoch milliseconds or null to clear')
     }
     if (patch.start !== undefined) {
-      if (patch.start === null) delete next.start
-      else if (typeof patch.start === 'number' && Number.isFinite(patch.start)) next.start = patch.start
+      if (patch.start === null) {
+        delete next.start
+        // A start-only todo's reminder loses its anchor with it.
+        if (next.due === undefined) { delete next.remind; rearm() }
+      }
+      else if (typeof patch.start === 'number' && Number.isFinite(patch.start)) { next.start = patch.start; rearm() }
       else throw new Error('start must be epoch milliseconds or null to clear')
+    }
+    if (patch.remind !== undefined) {
+      if (patch.remind === null || patch.remind === '') {
+        delete next.remind
+        rearm()
+      } else {
+        const cleanRemind = sanitizeRemind(patch.remind)
+        if (cleanRemind === undefined) {
+          throw new Error('remind must be { offsetMin: 0..' + MAX_REMIND_OFFSET_MIN + ' } minutes before the due time, or null to clear')
+        }
+        if (next.due === undefined && next.start === undefined) throw new Error('a reminder needs a due or start time to anchor it')
+        next.remind = cleanRemind
+        rearm()
+      }
     }
     if (patch.notes !== undefined) {
       if (patch.notes === null || patch.notes === '') delete next.notes
@@ -1187,7 +1275,7 @@ export function createStore(dataFile, legacyFile) {
     const todo = findTodo(id)
     if (todo === undefined) return undefined
     todo.done = done === true
-    if (todo.done) todo.doneAt = Date.now()
+    if (todo.done) { todo.doneAt = Date.now(); delete todo.snoozeUntil }
     else delete todo.doneAt
     rev += 1
     syncPlanDone(todo.planId)
@@ -1203,7 +1291,7 @@ export function createStore(dataFile, legacyFile) {
     todos = todos.map((todo) => {
       if (!wanted.has(todo.id)) return todo
       const next = { ...todo, done: done === true }
-      if (next.done) next.doneAt = Date.now()
+      if (next.done) { next.doneAt = Date.now(); delete next.snoozeUntil }
       else delete next.doneAt
       updated.push(next)
       return next
@@ -1223,7 +1311,7 @@ export function createStore(dataFile, legacyFile) {
     const todo = findTodo(id)
     if (todo === undefined) return undefined
     todo.done = !todo.done
-    if (todo.done) todo.doneAt = Date.now()
+    if (todo.done) { todo.doneAt = Date.now(); delete todo.snoozeUntil }
     else delete todo.doneAt
     rev += 1
     syncPlanDone(todo.planId)
@@ -1240,11 +1328,18 @@ export function createStore(dataFile, legacyFile) {
     ensureRollover(Date.now())
     const todo = findTodo(id)
     if (todo === undefined) return undefined
-    if (typeof due === 'number' && Number.isFinite(due)) todo.due = due
-    else {
+    if (typeof due === 'number' && Number.isFinite(due)) {
+      todo.due = due
+      // A new anchor re-arms the reminder.
+      delete todo.remindedAt
+      delete todo.snoozeUntil
+    } else {
       delete todo.due
       delete todo.repeat
       delete todo.spawned
+      delete todo.remind
+      delete todo.remindedAt
+      delete todo.snoozeUntil
     }
     rev += 1
     persist()
@@ -1276,6 +1371,9 @@ export function createStore(dataFile, legacyFile) {
         startDate.setDate(startDate.getDate() + count)
         next.start = startDate.getTime()
       }
+      // The shifted time is a new reminder point.
+      delete next.remindedAt
+      delete next.snoozeUntil
       shifted.push(next)
       return next
     })
@@ -1466,6 +1564,84 @@ export function createStore(dataFile, legacyFile) {
     pushTrash('todo', todo)
     persist()
     return { removed: todo, successor }
+  }
+
+  // ── Due-time reminders (the dispatcher's writes; see reminders.js) ──
+
+  /**
+   * Record that the reminders of these todos were delivered at `at`: one
+   * revision, one persist, so the panel learns of every one of them at once.
+   * A snoozed reminder is cleared by the delivery. Todos not found or done
+   * are skipped; returns the ids that took the stamp.
+   */
+  function markReminded(ids, at) {
+    const stamp = typeof at === 'number' && Number.isFinite(at) ? at : Date.now()
+    const wanted = new Set(Array.isArray(ids) ? ids : [ids])
+    const stamped = []
+    for (const todo of todos) {
+      if (!wanted.has(todo.id) || todo.done) continue
+      todo.remindedAt = stamp
+      delete todo.snoozeUntil
+      stamped.push(todo.id)
+    }
+    if (stamped.length > 0) {
+      rev += 1
+      persist()
+    }
+    return stamped
+  }
+
+  /**
+   * Snooze the reminders of these todos until `until`: the dispatcher fires
+   * them again then (with the same "due" wording — a snoozed reminder is
+   * still due). Done or unknown todos are skipped; one revision, one
+   * persist. Returns the ids that took the snooze.
+   */
+  function snoozeReminder(ids, until) {
+    if (typeof until !== 'number' || !Number.isFinite(until)) throw new Error('snooze needs a finite until time')
+    const wanted = new Set(Array.isArray(ids) ? ids : [ids])
+    const snoozed = []
+    for (const todo of todos) {
+      if (!wanted.has(todo.id) || todo.done) continue
+      todo.snoozeUntil = until
+      snoozed.push(todo.id)
+    }
+    if (snoozed.length > 0) {
+      rev += 1
+      persist()
+    }
+    return snoozed
+  }
+
+  /**
+   * Set, replace, or clear the reminder rule of many todos in one write (the
+   * agent's plan-level remind: every open step). Todos without a due or
+   * start time are skipped — there is nothing to anchor a rule to — and done
+   * or unknown ones too. Returns the updated todos.
+   */
+  function setReminderMany(ids, remind) {
+    const wanted = new Set(Array.isArray(ids) ? ids : [ids])
+    const cleanRemind = remind === null || remind === undefined ? undefined : sanitizeRemind(remind)
+    if (remind !== null && remind !== undefined && cleanRemind === undefined) {
+      throw new Error('remind must be { offsetMin: 0..' + MAX_REMIND_OFFSET_MIN + ' } minutes before the due time, or null to clear')
+    }
+    // Validate the whole set before touching anything, so a refused rule
+    // leaves every todo exactly as it was.
+    const targets = todos.filter((todo) => wanted.has(todo.id) && !todo.done
+      && (cleanRemind === undefined || todo.due !== undefined || todo.start !== undefined))
+    const updated = []
+    for (const todo of targets) {
+      if (cleanRemind === undefined) delete todo.remind
+      else todo.remind = { ...cleanRemind }
+      delete todo.remindedAt
+      delete todo.snoozeUntil
+      updated.push(todo)
+    }
+    if (updated.length > 0) {
+      rev += 1
+      persist()
+    }
+    return updated
   }
 
   // ── Plan-generation records (see GENERATOR-SPEC §2–§3) ──
@@ -1705,7 +1881,7 @@ export function createStore(dataFile, legacyFile) {
     // Validate every step before any write so a bad one leaves the lists untouched.
     const fields = kept.map((block) => cleanTodoFields(
       block.step.text, block.due, undefined, block.start,
-      block.step.notes, undefined, block.step.priority, undefined,
+      block.step.notes, undefined, block.step.priority, undefined, undefined,
     ))
     const now = Date.now()
     const plan = {
@@ -1716,7 +1892,7 @@ export function createStore(dataFile, legacyFile) {
       createdAt: now,
     }
     plans.push(plan)
-    const added = fields.map((one) => ({
+    const added = fields.map((one) => consumePastReminder({
       id: newId(),
       text: one.text,
       start: one.start,
@@ -1724,9 +1900,10 @@ export function createStore(dataFile, legacyFile) {
       planId: plan.id,
       ...(one.notes !== undefined ? { notes: one.notes } : {}),
       ...(one.priority !== undefined ? { priority: one.priority } : {}),
+      ...(one.remind !== undefined ? { remind: one.remind } : {}),
       done: false,
       createdAt: now,
-    }))
+    }, now))
     todos.push(...added)
     syncPlanDone(plan.id)
     record.status = 'committed'
@@ -1851,6 +2028,9 @@ export function createStore(dataFile, legacyFile) {
     emptyTrash,
     replaceAll,
     skip,
+    markReminded,
+    snoozeReminder,
+    setReminderMany,
     subscribe,
     get rev() { return rev },
   }

@@ -16,7 +16,7 @@ import { createConnection } from 'node:net'
 import { EventEmitter } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import {
-  mountQuick, companionCommand, quickConfig, channelEndpoint, companionEnvironment,
+  mountQuick, mountQuickCompanion, companionCommand, quickConfig, channelEndpoint, companionEnvironment, createQuickStatus,
   QUICK_PAGE_PATH, QUICK_STATUS_PATH, QUICK_ASSETS, CHANNEL_ENV, HOTKEY_ENV,
 } from '../quick-host.js'
 
@@ -65,6 +65,11 @@ async function settle() {
 
 /** Connect to the companion channel as the companion would; resolves with the ndjson lines received. */
 function connectAndRead(endpoint) {
+  return readLines(endpoint, 1)
+}
+
+/** Connect and resolve once `count` ndjson lines arrived (or the peer closed). */
+function readLines(endpoint, count) {
   return new Promise((resolve, reject) => {
     const client = createConnection(endpoint)
     const lines = []
@@ -74,9 +79,10 @@ function connectAndRead(endpoint) {
       buffer += chunk
       let index
       while ((index = buffer.indexOf('\n')) >= 0) { lines.push(buffer.slice(0, index)); buffer = buffer.slice(index + 1) }
-      if (lines.length > 0) { client.destroy(); resolve(lines) }
+      if (lines.length >= count) { client.destroy(); resolve(lines) }
     })
     client.on('error', reject)
+    client.on('end', () => resolve(lines))
   })
 }
 
@@ -225,6 +231,56 @@ test('the auth URL is retried until the connection can mint it', async () => {
   assert.equal(lines.length, 1)
   assert.deepEqual(JSON.parse(lines[0]), { type: 'auth', url: 'http://127.0.0.1:58909/?token=LATE', page: 'http://127.0.0.1:58909' + QUICK_PAGE_PATH })
   assert.equal(attempts, 3)
+  world.dispose()
+})
+
+test('reminder toast capability and actions travel between the companion and the plugin', async () => {
+  const world = fakeScope()
+  const actions = []
+  const clicks = []
+  const endpoint = channelEndpoint()
+  const { status, send } = mountQuickCompanion(world.scope, {
+    packageDir: bundleDir,
+    config: {},
+    status: createQuickStatus({}),
+    logger: world.scope.logger,
+    command: { argv: ['x'], cwd: bundleDir },
+    endpoint,
+    spawn: world.spawn,
+    onNotifyAction: (id, actionIndex) => { actions.push([id, actionIndex]) },
+    onNotifyClick: (id) => { clicks.push(id) },
+  })
+  assert.deepEqual(status.notify, { supported: false, actions: false, error: null }, 'unknown until the companion reports')
+  const received = readLines(endpoint, 2)
+  // A notify command queued before the pipe connects is delivered on
+  // connection, ahead of the auth line.
+  assert.equal(send({ type: 'notify', id: 'pr-1', title: '到期了：周报', body: '12:00 到期', actions: ['完成', '稍后 10 分钟'] }), true)
+  const lines = await received
+  await settle()
+  assert.deepEqual(lines.map((line) => JSON.parse(line)), [
+    { type: 'notify', id: 'pr-1', title: '到期了：周报', body: '12:00 到期', actions: ['完成', '稍后 10 分钟'] },
+    { type: 'auth', url: 'http://127.0.0.1:58909/?token=TOKEN', page: 'http://127.0.0.1:58909' + QUICK_PAGE_PATH },
+  ])
+
+  world.child.stdout.write(JSON.stringify({ type: 'notify-capability', supported: true, actions: false }) + '\n')
+  await settle()
+  assert.deepEqual(status.notify, { supported: true, actions: false, error: null })
+  assert.ok(status.events.some((event) => event.e === 'notify-capability'))
+
+  world.child.stdout.write(JSON.stringify({ type: 'notify-action', id: 'pr-1', actionIndex: 0 }) + '\n')
+  world.child.stdout.write(JSON.stringify({ type: 'notify-action', id: 'pr-1', actionIndex: 1 }) + '\n')
+  world.child.stdout.write(JSON.stringify({ type: 'notify-click', id: 'pr-1' }) + '\n')
+  world.child.stdout.write(JSON.stringify({ type: 'notify-shown', id: 'pr-1' }) + '\n')
+  await settle()
+  assert.deepEqual(actions, [['pr-1', 0], ['pr-1', 1]])
+  assert.deepEqual(clicks, ['pr-1'])
+  assert.ok(status.events.some((event) => event.e === 'notify-action' && event.actionIndex === 1))
+
+  world.child.stdout.write(JSON.stringify({ type: 'notify-failed', id: 'pr-2', error: 'unsupported' }) + '\n')
+  await settle()
+  assert.equal(status.notify.supported, false, 'a refused toast turns the capability off for this run')
+  assert.equal(status.notify.error, 'unsupported')
+  assert.ok(world.warnings.some((message) => /reminder toast failed: unsupported/.test(message)))
   world.dispose()
 })
 

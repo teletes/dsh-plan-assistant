@@ -278,10 +278,13 @@ test('cancel, fail, and stale expiry end a generation and persistence round-trip
   // Reload from disk: the records survive with their statuses.
   const reloaded = createStore(path.join(dir, 'plans.json'), path.join(dir, 'no-legacy.json'))
   assert.deepEqual(reloaded.listGenerations().map((record) => record.status), ['failed', 'failed', 'cancelled'])
-  // Only the newest twenty records are kept.
+  // Only the newest twenty records are kept (records created within one
+  // millisecond tie on createdAt, so the check is by membership, not order).
   for (let i = 0; i < 25; i++) store.createGeneration('goal ' + i, {})
-  assert.equal(store.listGenerations().length, 20)
-  assert.equal(store.listGenerations()[0].goal, 'goal 24')
+  const kept = store.listGenerations()
+  assert.equal(kept.length, 20)
+  assert.ok(kept.some((record) => record.goal === 'goal 24'))
+  assert.ok(!kept.some((record) => record.goal === 'goal 4'))
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
