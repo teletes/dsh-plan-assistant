@@ -237,7 +237,7 @@ test('remind refuses bad input, re-arms on reschedule, and add/edit carry the ru
   const tool = planToolDefinition(ctx.store)
   const todo = ctx.store.addTodo('马上到期', Date.now() + 5 * 60000)
   await tool.execute({ action: 'remind', id: todo.id, minutes: 0 })
-  assert.deepEqual(ctx.store.markReminded([todo.id], Date.now()), [todo.id])
+  assert.deepEqual(ctx.store.markReminded([{ id: todo.id, kinds: ['due'] }], Date.now()), [todo.id])
   // A reschedule clears the stamp: the reminder re-arms at the new time.
   await tool.execute({ action: 'reschedule', id: todo.id, due: new Date(Date.now() + 3600 * 1000).toISOString() })
   assert.equal(ctx.store.listTodos()[0].remindedAt, undefined)
@@ -257,6 +257,14 @@ test('remind refuses bad input, re-arms on reschedule, and add/edit carry the ru
   assert.match(added.message, /reminder 30 min before/)
   await tool.execute({ action: 'edit', id: carried.id, remind: { offsetMin: 60 } })
   assert.equal(ctx.store.listTodos().find((one) => one.id === carried.id).remind.offsetMin, 60)
+  // The anchor is part of the rule: at: start | due | both, refused otherwise.
+  await tool.execute({ action: 'edit', id: carried.id, remind: { offsetMin: 60, at: 'both' } })
+  assert.equal(ctx.store.listTodos().find((one) => one.id === carried.id).remind.at, 'both')
+  await assert.rejects(() => tool.execute({ action: 'edit', id: carried.id, remind: { offsetMin: 60, at: 'noon' } }), /at\?: start \| due \| both/)
+  await tool.execute({ action: 'remind', id: carried.id, minutes: 10, at: 'start' })
+  assert.deepEqual(ctx.store.listTodos().find((one) => one.id === carried.id).remind, { offsetMin: 10, at: 'start' })
+  await assert.rejects(() => tool.execute({ action: 'remind', id: carried.id, at: 'noon' }), /start, due, or both/)
+  assert.match((await tool.execute({ action: 'list' })).message, /reminder 10 min before start/)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
 
@@ -266,6 +274,9 @@ test('the remind and snooze routes write the rule and the stamp', async () => {
   let response = await post(ctx.store, { action: 'remind', id: todo.id, offsetMin: 30 })
   assert.equal(response.status, 200)
   assert.equal(ctx.store.listTodos()[0].remind.offsetMin, 30)
+  response = await post(ctx.store, { action: 'remind', id: todo.id, offsetMin: 30, at: 'both' })
+  assert.equal(response.status, 200)
+  assert.deepEqual(ctx.store.listTodos()[0].remind, { offsetMin: 30, at: 'both' })
   response = await post(ctx.store, { action: 'snooze', id: todo.id, minutes: 5 })
   assert.equal(response.status, 200)
   const snoozed = ctx.store.listTodos()[0].snoozeUntil
@@ -275,6 +286,14 @@ test('the remind and snooze routes write the rule and the stamp', async () => {
   assert.equal(ctx.store.listTodos()[0].remind, undefined)
   assert.equal(ctx.store.listTodos()[0].snoozeUntil, undefined)
   assert.equal((await post(ctx.store, { action: 'snooze', id: 'ghost' })).status, 404)
+  // The "推迟 N 分钟" route moves start and due together and re-arms.
+  const before = ctx.store.listTodos()[0].due
+  response = await post(ctx.store, { action: 'shift', id: todo.id, minutes: 10 })
+  assert.equal(response.status, 200)
+  assert.equal(ctx.store.listTodos()[0].due, before + 10 * 60000)
+  assert.equal(ctx.store.listTodos()[0].snoozeUntil, undefined, 'a shift clears a pending snooze')
+  assert.equal(ctx.store.listTodos()[0].reminded, undefined)
+  assert.equal((await post(ctx.store, { action: 'shift', id: 'ghost', minutes: 10 })).status, 404)
   assert.equal((await post(ctx.store, { action: 'remind', id: 'ghost', offsetMin: 10 })).status, 404)
   // edit carries remind as an object and clears it with null.
   response = await post(ctx.store, { action: 'edit', id: todo.id, remind: { offsetMin: 60 } })

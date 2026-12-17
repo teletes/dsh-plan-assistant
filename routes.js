@@ -140,7 +140,9 @@ export function itemsRoute(store, deps = {}) {
         }
         case 'remind': {
           // The panel's reminder control: offsetMin sets the rule (0 = at the
-          // due time) on one todo or ids[]; null clears it.
+          // time) on one todo or ids[], `at` picks the anchor (start, due, or
+          // both; omitted = the todo's start when it has one, else its due);
+          // null clears it.
           const ids = Array.isArray(body.ids) ? body.ids : [body.id]
           if (body.offsetMin === null || body.offsetMin === undefined) {
             for (const id of ids) {
@@ -149,17 +151,27 @@ export function itemsRoute(store, deps = {}) {
             }
             return ok()
           }
-          const updated = store.setReminderMany(ids, { offsetMin: body.offsetMin })
+          const at = body.at === 'start' || body.at === 'due' || body.at === 'both' ? body.at : undefined
+          const updated = store.setReminderMany(ids, { offsetMin: body.offsetMin, ...(at !== undefined ? { at } : {}) })
           if (updated.length === 0) {
             return store.listTodos().some((todo) => ids.includes(todo.id)) ? fail(400, 'invalid-input') : fail(404, 'not-found')
           }
           return ok()
         }
         case 'snooze': {
-          // The banner's "稍后": re-fire the reminder this many minutes later.
+          // Remind again in this many minutes without moving the todo, as the
+          // anchor it fired (kind: start | due; default due).
           const minutes = typeof body.minutes === 'number' && Number.isFinite(body.minutes) && body.minutes > 0 ? body.minutes : 10
-          const snoozed = store.snoozeReminder(Array.isArray(body.ids) ? body.ids : body.id, Date.now() + minutes * 60000)
+          const kind = body.kind === 'start' ? 'start' : 'due'
+          const snoozed = store.snoozeReminder(Array.isArray(body.ids) ? body.ids : body.id, Date.now() + minutes * 60000, kind)
           return snoozed.length === 0 ? fail(404, 'not-found') : ok()
+        }
+        case 'shift': {
+          // The banner's "推迟 N 分钟": the todos' start and due move by the
+          // minutes, and their reminders re-arm at the new times.
+          const minutes = typeof body.minutes === 'number' && Number.isFinite(body.minutes) && body.minutes > 0 ? body.minutes : 10
+          const { shifted, skipped } = store.shiftMinutes(Array.isArray(body.ids) ? body.ids : body.id, minutes)
+          return shifted.length === 0 ? (skipped > 0 ? fail(400, 'invalid-input') : fail(404, 'not-found')) : ok()
         }
         case 'editPlan': {
           const patch = {}

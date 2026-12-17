@@ -242,6 +242,12 @@ window.__ModuleLoader__.load({
       'notify.enable': 'Enable due alerts',
       'remind.label': 'Reminder',
       'remind.none': 'None',
+      'remind.anchor': 'Remind at',
+      'remind.anchor.start': 'Start',
+      'remind.anchor.due': 'Due',
+      'remind.anchor.both': 'Start and due',
+      'remind.kind.start': 'start',
+      'remind.kind.due': 'due',
       'remind.at': 'At time',
       'remind.before': '{minutes} min before',
       'remind.before.hour': '1 hour before',
@@ -253,10 +259,10 @@ window.__ModuleLoader__.load({
       'remind.digest': '{count} todos due',
       'remind.upcoming': 'Upcoming reminders',
       'remind.upcoming.none': 'No reminders in the next 24 hours.',
-      'remind.upcoming.hint': 'The Host sends each reminder when it falls due: a system notification while the companion is running, plus this banner whenever the panel is open.',
-      'remind.companion.ready': 'System notifications are ready.',
+      'remind.upcoming.hint': 'The Host sends each reminder when it falls due: a card at the bottom-right of your desktop while the companion is running, plus this banner whenever the panel is open.',
+      'remind.companion.ready': 'Reminders pop up as a desktop card when due.',
       'remind.companion.missing': 'The companion is not running, so reminders appear only while the panel is open.',
-      'remind.companion.refused': 'Windows refused the notification (check Settings → System → Notifications); reminders appear only while the panel is open.',
+      'remind.companion.refused': 'The notification could not be shown, so reminders appear only while the panel is open.',
       'remind.browser.enable': 'Enable browser notifications',
       'weekday.short': '{day}',
       'week.prev': 'Previous week',
@@ -588,6 +594,12 @@ window.__ModuleLoader__.load({
       'notify.enable': '开启到期提醒',
       'remind.label': '提醒',
       'remind.none': '不提醒',
+      'remind.anchor': '提醒时点',
+      'remind.anchor.start': '开始时',
+      'remind.anchor.due': '到期时',
+      'remind.anchor.both': '开始和到期',
+      'remind.kind.start': '开始',
+      'remind.kind.due': '到期',
       'remind.at': '到时',
       'remind.before': '提前 {minutes} 分钟',
       'remind.before.hour': '提前 1 小时',
@@ -599,10 +611,10 @@ window.__ModuleLoader__.load({
       'remind.digest': '{count} 项待办到期',
       'remind.upcoming': '即将提醒',
       'remind.upcoming.none': '未来 24 小时没有提醒。',
-      'remind.upcoming.hint': '提醒由宿主在到点时发出：伴生进程运行中时为系统通知；面板打开时同时显示横幅。',
-      'remind.companion.ready': '系统通知已就绪。',
+      'remind.upcoming.hint': '提醒由宿主在到点时发出：伴生进程运行中时在桌面右下角弹出通知卡片；面板打开时同时显示横幅。',
+      'remind.companion.ready': '到点时会在桌面右下角弹出提醒卡片。',
       'remind.companion.missing': '伴生进程未运行，提醒只在面板打开时显示。',
-      'remind.companion.refused': '系统拒绝了通知（请在 Windows 设置 → 系统 → 通知 中开启）；提醒只在面板打开时显示。',
+      'remind.companion.refused': '通知卡片未能显示，提醒只在面板打开时显示。',
       'remind.browser.enable': '开启浏览器通知',
       'weekday.short': '周{day}',
       'week.prev': '上一周',
@@ -907,22 +919,54 @@ window.__ModuleLoader__.load({
     /** The offsets the time editor's reminder control offers, in minutes (reminders.js REMIND_OFFSETS). */
     const REMIND_OFFSETS = [0, 10, 30, 60, 1440];
 
-    /** The moment a todo's reminder fires: due (else start) minus the rule's offset; undefined without either. */
-    function remindTriggerOf(todo) {
+    /** The time of one anchor kind on a todo: start → its start time, else its due time. */
+    function anchorTimeOf(todo, kind) {
+      return kind === 'start' ? todo.start : todo.due;
+    }
+
+    /**
+     * The anchors a todo's rule reminds at (store.js remindAnchorsOf): the
+     * rule's `at` narrowed to the times the todo has, or the smart default —
+     * its start time when it has one, else its due time.
+     */
+    function remindAnchorsOf(todo) {
+      if (todo === undefined || todo === null || todo.remind === undefined) return [];
+      const hasStart = todo.start !== undefined;
+      const hasDue = todo.due !== undefined;
+      const wanted = todo.remind.at !== undefined ? todo.remind.at : hasStart ? 'start' : 'due';
+      if (wanted === 'both') return [...(hasStart ? ['start'] : []), ...(hasDue ? ['due'] : [])];
+      if (wanted === 'start') return hasStart ? ['start'] : hasDue ? ['due'] : [];
+      return hasDue ? ['due'] : hasStart ? ['start'] : [];
+    }
+
+    /**
+     * The moment one anchor's reminder fires — its time minus the offset — or
+     * undefined without a rule or such a time. Without `kind`, the earliest
+     * anchor not yet delivered.
+     */
+    function remindTriggerOf(todo, kind) {
       if (todo === undefined || todo === null || todo.remind === undefined) return undefined;
-      const anchor = todo.due !== undefined ? todo.due : todo.start;
+      if (kind === undefined) {
+        let best;
+        for (const one of remindAnchorsOf(todo)) {
+          if (todo.reminded !== undefined && todo.reminded[one] !== undefined) continue;
+          const trigger = remindTriggerOf(todo, one);
+          if (trigger !== undefined && (best === undefined || trigger < best)) best = trigger;
+        }
+        return best;
+      }
+      const anchor = anchorTimeOf(todo, kind);
       return anchor === undefined ? undefined : anchor - todo.remind.offsetMin * 60000;
     }
 
     /**
      * When the panel next expects a reminder for one todo: a pending snooze,
-     * else the trigger while it has not been delivered; undefined once
-     * delivered, for a done todo, or one without a rule.
+     * else the earliest trigger not yet delivered; undefined once every anchor
+     * is delivered, for a done todo, or one without a rule.
      */
     function nextReminderOf(todo, now) {
       if (todo.done || todo.remind === undefined) return undefined;
       if (todo.snoozeUntil !== undefined) return todo.snoozeUntil;
-      if (todo.remindedAt !== undefined) return undefined;
       return remindTriggerOf(todo);
     }
 
@@ -934,33 +978,57 @@ window.__ModuleLoader__.load({
       return t('remind.before', { minutes: offsetMin });
     }
 
-    /** The open todos with a reminder inside the coming day, soonest first. */
+    /** The words for a rule's anchor as the todo makes it: "开始时", "到期时", or both. */
+    function remindAnchorLabel(todo, t) {
+      const kinds = remindAnchorsOf(todo);
+      if (kinds.length === 2) return t('remind.anchor.both');
+      return kinds[0] === 'start' ? t('remind.anchor.start') : t('remind.anchor.due');
+    }
+
+    /**
+     * The reminders inside the coming window, soonest first: one entry per
+     * anchor not yet delivered — `{ todo, at, kind }` — snoozes included.
+     */
     function upcomingReminders(todos, now, hours = 24) {
       const list = [];
       for (const todo of todos) {
-        const at = nextReminderOf(todo, now);
-        if (at !== undefined && at >= now && at < now + hours * 3600 * 1000) list.push({ todo, at });
+        if (todo.done || todo.remind === undefined) continue;
+        if (todo.snoozeUntil !== undefined) {
+          if (todo.snoozeUntil >= now && todo.snoozeUntil < now + hours * 3600 * 1000) {
+            list.push({ todo, at: todo.snoozeUntil, kind: todo.snoozeKind === 'start' ? 'start' : 'due' });
+          }
+          continue;
+        }
+        for (const kind of remindAnchorsOf(todo)) {
+          if (todo.reminded !== undefined && todo.reminded[kind] !== undefined) continue;
+          const at = remindTriggerOf(todo, kind);
+          if (at !== undefined && at >= now && at < now + hours * 3600 * 1000) list.push({ todo, at, kind });
+        }
       }
       return list.sort((left, right) => left.at - right.at);
     }
 
     /**
-     * The todos whose reminder the Host delivered since the last look: a
-     * `remindedAt` that grew from the value remembered for the todo, and is
-     * recent (a minute). `seen` (todo id → last stamp) is updated in place:
-     * a todo without a stamp is remembered as 0 so its first delivery still
-     * counts, while a stamp seen for the first time is history — the panel
-     * just opened — and never becomes a banner. Ids that left the list are
-     * forgotten.
+     * The reminders the Host delivered since the last look: an anchor stamp
+     * (`reminded[kind]`) that grew from the value remembered for the todo,
+     * and is recent (a minute). `seen` (todo id → newest stamp seen) is
+     * updated in place: a todo without stamps is remembered as 0 so its first
+     * delivery still counts, while a stamp seen for the first time is
+     * history — the panel just opened — and never becomes a banner. Ids that
+     * left the list are forgotten. Returns `[{ todo, kind }]`.
      */
     function freshReminders(todos, seen, now) {
       const fresh = [];
       for (const todo of todos) {
-        const at = todo.remindedAt;
-        if (at === undefined) { seen.set(todo.id, 0); continue; }
+        const stamps = todo.reminded !== undefined && typeof todo.reminded === 'object' ? todo.reminded : {};
+        const kinds = Object.keys(stamps).filter((kind) => typeof stamps[kind] === 'number');
+        if (kinds.length === 0) { seen.set(todo.id, 0); continue; }
+        const newest = Math.max(...kinds.map((kind) => stamps[kind]));
         const previous = seen.get(todo.id);
-        seen.set(todo.id, at);
-        if (previous !== undefined && at > previous && at >= now - 60000) fresh.push(todo);
+        seen.set(todo.id, newest);
+        if (previous === undefined || newest <= previous || newest < now - 60000) continue;
+        const kind = kinds.find((one) => stamps[one] === newest);
+        if (kind !== undefined) fresh.push({ todo, kind });
       }
       const live = new Set(todos.map((todo) => todo.id));
       for (const id of [...seen.keys()]) if (!live.has(id)) seen.delete(id);
@@ -1085,8 +1153,9 @@ window.__ModuleLoader__.load({
      * Parse one natural-language todo line into creation fields. Recognized
      * tokens are consumed from the title; a date word directly followed by
      * 的 (as in 准备明天的面试) stays part of the title. A single clock is
-     * the end/due time; a range gives start and end. #tag tokens collect
-     * into tags. Pure and offline.
+     * the start time — a point in time — unless a deadline marker or a
+     * repeat rule makes it the due time; a range gives start and end. #tag
+     * tokens collect into tags. Pure and offline.
      * @returns { text, date, start, end, repeat, until, planId, priority,
      *   tags } with 'YYYY-MM-DD'/'HH:mm' strings or nulls; repeat is a
      *   stored-shape rule or null; planId matches one of the given plans or
@@ -1223,12 +1292,23 @@ window.__ModuleLoader__.load({
         }
       }
       if (out.start === null) {
-        const single = rest.match(new RegExp(CLOCK_ATOM));
+        // A bare clock is when the thing happens — a point in time, as in
+        // "晚上7点半提醒我吃饭" — so it becomes the start time and the
+        // reminder fires then. Two exceptions keep it as the due time: a
+        // deadline marker around the clock (7点半前 / 7点半之前 / 截止7点半 /
+        // by 7:30 — a bare 前 only when it does not open a word of its own,
+        // so "7点半前往机场" keeps 前往 in the title), and a recurring todo,
+        // whose rounds anchor on their due time.
+        const single = rest.match(new RegExp('(截止|deadline|by)?\\s*' + CLOCK_ATOM + '\\s*(之前|以前)?', 'i'));
         if (single !== null) {
-          const clock = clockOf(single[1], single[2], single[3] !== undefined ? single[3] : single[4]);
+          const clock = clockOf(single[2], single[3], single[4] !== undefined ? single[4] : single[5]);
           if (clock !== null) {
-            out.end = clock;
-            rest = rest.slice(0, single.index) + ' ' + rest.slice(single.index + single[0].length);
+            const after = rest.slice(single.index + single[0].length);
+            const bareBefore = /^前(?![往面期边方后])/.test(after);
+            const deadline = single[1] !== undefined || single[6] !== undefined || bareBefore;
+            if (deadline || out.repeat !== null) out.end = clock;
+            else out.start = clock;
+            rest = rest.slice(0, single.index) + ' ' + (bareBefore ? after.slice(1) : after);
           }
         }
       }
@@ -2470,24 +2550,34 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The reminder row of the time editor: one segmented control over the
-     * offered offsets plus "none". `offset` is the current offset in minutes
-     * or null for no reminder.
+     * The reminder rows of the time editor: the offset segmented control
+     * (`offset` in minutes or null for no reminder) and, when the todo has
+     * both a start and a due time, the anchor control (`at`: start, due, or
+     * both — a time block reminds when it starts by default).
      */
     function ReminderControls(props) {
-      const { t, offset, onChange } = props;
+      const { t, offset, onChange, at, hasBoth, onAtChange } = props;
       const options = [{ value: null, label: t('remind.none') }, ...REMIND_OFFSETS.map((minutes) => ({ value: minutes, label: remindOffsetLabel(minutes, t) }))];
+      const segment = (selected, items, pick) => h('div', { className: 'dsh-plan-remind-seg' },
+        items.map((option) => h('button', {
+          key: option.value === null ? 'none' : String(option.value),
+          type: 'button',
+          className: 'dsh-plan-remind-segbtn' + (selected === option.value ? ' dsh-plan-remind-segon' : ''),
+          'aria-pressed': selected === option.value,
+          onClick: () => { pick(option.value); },
+        }, option.label)),
+      );
       return h('div', { className: 'dsh-plan-remind-row', role: 'group', 'aria-label': t('remind.label') },
         h('span', { className: 'dsh-plan-time-field-label' }, t('remind.label')),
-        h('div', { className: 'dsh-plan-remind-seg' },
-          options.map((option) => h('button', {
-            key: option.value === null ? 'none' : String(option.value),
-            type: 'button',
-            className: 'dsh-plan-remind-segbtn' + (offset === option.value ? ' dsh-plan-remind-segon' : ''),
-            'aria-pressed': offset === option.value,
-            onClick: () => { onChange(option.value); },
-          }, option.label)),
-        ),
+        segment(offset, options, onChange),
+        hasBoth === true ? h('div', { className: 'dsh-plan-remind-anchor' },
+          h('span', { className: 'dsh-plan-remind-anchor-label' }, t('remind.anchor')),
+          segment(at, [
+            { value: 'start', label: t('remind.anchor.start') },
+            { value: 'due', label: t('remind.anchor.due') },
+            { value: 'both', label: t('remind.anchor.both') },
+          ], onAtChange),
+        ) : null,
       );
     }
 
@@ -4698,6 +4788,25 @@ window.__ModuleLoader__.load({
   flex-wrap: wrap;
   gap: 4px;
 }
+.dsh-plan-remind-anchor {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dsh-plan-remind-anchor-label {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-plan-remind-pop-kind {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+  color: var(--dsw-alias-brand-primary);
+  font-size: 10px;
+  line-height: 16px;
+}
 .dsh-plan-remind-segbtn {
   height: 24px;
   padding: 0 9px;
@@ -6493,8 +6602,9 @@ window.__ModuleLoader__.load({
       // native toasts carry the reminders, so the panel need not duplicate
       // them with browser notifications. null until (and unless) read.
       const [companion, setCompanion] = React.useState(null);
-      // Last seen remindedAt per todo id: a value that grew since the last
-      // render, and is recent, is a reminder the Host delivered just now.
+      // Newest reminder stamp seen per todo id (over its anchors): a value
+      // that grew since the last render, and is recent, is a reminder the
+      // Host delivered just now.
       const seenRemindedRef = React.useRef(new Map());
       // The All tab's search box, focused by the "/" shortcut.
       const searchRef = React.useRef(null);
@@ -7541,6 +7651,8 @@ window.__ModuleLoader__.load({
           value: item.due !== undefined ? toDueInputValue(item.due) : '',
           start: item.start !== undefined ? toDueInputValue(item.start) : '',
           remind: item.remind !== undefined ? item.remind.offsetMin : null,
+          // The anchor the control shows: the rule's own, else what the todo would pick.
+          remindAt: item.remind !== undefined && item.remind.at !== undefined ? item.remind.at : item.start !== undefined ? 'start' : 'due',
           freq: item.repeat !== undefined ? item.repeat.freq : 'none',
           weekdays: item.repeat !== undefined && item.repeat.freq === 'weekly' ? item.repeat.weekdays.slice() : [],
           every: item.repeat !== undefined && item.repeat.freq === 'interval' ? String(item.repeat.days) : '2',
@@ -7567,8 +7679,13 @@ window.__ModuleLoader__.load({
         }
         const repeat = buildRepeatOf(edit.freq, edit.weekdays, edit.every, edit.monthDay, edit.until);
         // The reminder saves with the times: a number sets the offset, null
-        // clears the rule. Both re-arm it on the Host (a new anchor).
-        const remind = typeof edit.remind === 'number' ? { offsetMin: edit.remind } : null;
+        // clears the rule; with both a start and a due time, the anchor the
+        // control shows goes along (start, due, or both). Both re-arm it on
+        // the Host (a new anchor).
+        const hasBoth = due !== null && start !== null;
+        const remind = typeof edit.remind === 'number'
+          ? { offsetMin: edit.remind, ...(hasBoth && typeof edit.remindAt === 'string' ? { at: edit.remindAt } : {}) }
+          : null;
         setDueEdit(null);
         void run(
           () => apiPost({ action: 'edit', id: edit.id, due, start, repeat, remind }),
@@ -7584,8 +7701,9 @@ window.__ModuleLoader__.load({
             else next.repeat = repeat;
             if (remind === null) delete next.remind;
             else next.remind = remind;
-            delete next.remindedAt;
+            delete next.reminded;
             delete next.snoozeUntil;
+            delete next.snoozeKind;
             return next;
           }),
         );
@@ -7604,8 +7722,9 @@ window.__ModuleLoader__.load({
             delete next.start;
             // No time left: the Host drops the reminder with its anchor.
             delete next.remind;
-            delete next.remindedAt;
+            delete next.reminded;
             delete next.snoozeUntil;
+            delete next.snoozeKind;
             return next;
           }),
         );
@@ -7778,12 +7897,12 @@ window.__ModuleLoader__.load({
        * the companion is not toasting the same reminder itself.
        */
       const fireReminders = (list) => {
-        const ids = list.map((todo) => todo.id);
+        const ids = list.map((entry) => entry.todo.id);
         const short = (todo) => (todo.text.length > 40 ? todo.text.slice(0, 40) + '…' : todo.text);
         const text = list.length === 1
-          ? t(list[0].due !== undefined ? 'notify.due' : 'notify.start', { title: short(list[0]) })
+          ? t(list[0].kind === 'start' ? 'notify.start' : 'notify.due', { title: short(list[0].todo) })
           : t('remind.digest', { count: list.length });
-        setNotice({ text, todoIds: ids });
+        setNotice({ text, todoIds: ids, kinds: list.map((entry) => entry.kind) });
         if (!canNotify || Notification.permission !== 'granted') return;
         void (async () => {
           const status = await refreshCompanion();
@@ -7808,7 +7927,7 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         // The SSE route pushes every store revision; a reminder the Host
-        // just delivered shows up as a grown remindedAt (see freshReminders).
+        // just delivered shows up as a grown anchor stamp (see freshReminders).
         const fresh = freshReminders(todos, seenRemindedRef.current, Date.now());
         if (fresh.length > 0) fireReminders(fresh);
       }, [todos]);
@@ -7822,16 +7941,23 @@ window.__ModuleLoader__.load({
         );
       };
 
-      /** Snooze every todo of a banner: the Host re-fires the reminder later. */
-      const snoozeIds = (ids, minutes = 10) => {
+      /** Postpone every todo of a banner by N minutes: start and due move together and the reminder re-arms at the new time. */
+      const postponeMinutes = (ids, minutes = 10) => {
         const wanted = new Set(ids);
-        const until = Date.now() + minutes * 60000;
+        const delta = minutes * 60000;
         void run(
-          () => apiPost({ action: 'snooze', ids, minutes }),
-          (current) => current.map((todo) => (wanted.has(todo.id) ? { ...todo, snoozeUntil: until } : todo)),
+          () => apiPost({ action: 'shift', ids, minutes }),
+          (current) => current.map((todo) => {
+            if (!wanted.has(todo.id)) return todo;
+            const next = { ...todo };
+            if (todo.due !== undefined) next.due = todo.due + delta;
+            if (todo.start !== undefined) next.start = todo.start + delta;
+            delete next.reminded;
+            delete next.snoozeUntil;
+            delete next.snoozeKind;
+            return next;
+          }),
         );
-        const date = new Date(until);
-        setNotice({ text: t('remind.snoozed', { time: pad2(date.getHours()) + ':' + pad2(date.getMinutes()) }) });
       };
 
       /** Postpone every todo of a banner to tomorrow, keeping clock times. */
@@ -7849,8 +7975,9 @@ window.__ModuleLoader__.load({
             const next = { ...todo };
             if (todo.due !== undefined) next.due = shift(todo.due);
             if (todo.start !== undefined) next.start = shift(todo.start);
-            delete next.remindedAt;
+            delete next.reminded;
             delete next.snoozeUntil;
+            delete next.snoozeKind;
             return next;
           }),
         );
@@ -7928,16 +8055,24 @@ window.__ModuleLoader__.load({
 
       /**
        * The per-row reminder badge: a bell beside the due chip for an open
-       * todo with a rule — dimmed once delivered, with the snooze time while
+       * todo with a rule, its tooltip naming the anchor ("开始时 · 到时"),
+       * dimmed once every anchor was delivered, with the snooze time while
        * one is pending. Clicking opens the time editor, where the rule lives.
        */
       const renderRemindBadge = (item) => {
         if (item.remind === undefined || item.done) return null;
         const snoozed = item.snoozeUntil !== undefined;
-        const fired = item.remindedAt !== undefined && !snoozed;
+        const kinds = remindAnchorsOf(item);
+        const stamps = item.reminded !== undefined && typeof item.reminded === 'object' ? item.reminded : {};
+        const fired = kinds.length > 0 && kinds.every((kind) => stamps[kind] !== undefined) && !snoozed;
+        const pending = kinds.filter((kind) => stamps[kind] === undefined);
         const title = snoozed
           ? t('remind.snoozed', { time: clockOf(item.snoozeUntil) })
-          : fired ? t('remind.fired') : t('remind.badge', { when: remindOffsetLabel(item.remind.offsetMin, t) });
+          : fired ? t('remind.fired')
+            : t('remind.badge', {
+              when: (kinds.length > 1 && pending.length === 1 ? (pending[0] === 'start' ? t('remind.anchor.start') : t('remind.anchor.due')) + ' · ' : '')
+                + remindOffsetLabel(item.remind.offsetMin, t),
+            });
         return h('button', {
           type: 'button',
           className: 'dsh-plan-remind' + (snoozed ? ' dsh-plan-remind-snoozed' : fired ? ' dsh-plan-remind-fired' : ''),
@@ -8135,7 +8270,7 @@ window.__ModuleLoader__.load({
             // as one day.
             return formatDue(item.start, now, t, false) + ' – ' + formatDue(item.due, now, t, false);
           }
-          if (item.start !== undefined) return formatDue(item.start, now, t, true) + ' →';
+          if (item.start !== undefined) return formatDue(item.start, now, t, true);
           return formatDue(item.due, now, t, isOverdue);
         })() : null;
         const chipPrefix = isOverdue ? t('status.overdue')
@@ -8176,6 +8311,9 @@ window.__ModuleLoader__.load({
               t,
               offset: dueEdit.remind,
               onChange: (value) => { setDueEdit({ ...dueEdit, remind: value }); },
+              at: dueEdit.remindAt,
+              hasBoth: dueEdit.value !== '' && dueEdit.start !== '',
+              onAtChange: (value) => { setDueEdit({ ...dueEdit, remindAt: value }); },
             },
             repeat: {
               t,
@@ -8370,6 +8508,14 @@ window.__ModuleLoader__.load({
               clearLabel: t('due.clear'),
               cancelLabel: t('due.cancel'),
               canClear: item.due !== undefined || item.start !== undefined,
+              remind: {
+                t,
+                offset: dueEdit.remind,
+                onChange: (value) => { setDueEdit({ ...dueEdit, remind: value }); },
+                at: dueEdit.remindAt,
+                hasBoth: dueEdit.value !== '' && dueEdit.start !== '',
+                onAtChange: (value) => { setDueEdit({ ...dueEdit, remindAt: value }); },
+              },
               repeat: {
                 t,
                 freq: dueEdit.freq,
@@ -9390,13 +9536,17 @@ window.__ModuleLoader__.load({
                 }) : null,
                 remindOpen ? h('div', { className: 'dsh-plan-remind-pop', role: 'dialog', 'aria-label': t('remind.upcoming') },
                   h('div', { className: 'dsh-plan-kbd-title' }, t('remind.upcoming')),
-                  h('p', { className: 'dsh-plan-remind-pop-status', 'data-testid': 'plan-remind-status' },
+                  h('p', {
+                    className: 'dsh-plan-remind-pop-status',
+                    'data-testid': 'plan-remind-status',
+                    title: companionRefused ? companion.notify.error : undefined,
+                  },
                     companionToasts ? t('remind.companion.ready')
                       : companionRefused ? t('remind.companion.refused') : t('remind.companion.missing')),
                   upcoming.length === 0
                     ? h('p', { className: 'dsh-plan-remind-pop-status' }, t('remind.upcoming.none'))
                     : h('ul', { className: 'dsh-plan-remind-pop-list' },
-                      upcoming.map(({ todo, at }) => h('li', { key: todo.id },
+                      upcoming.map(({ todo, at, kind }) => h('li', { key: todo.id + ':' + kind },
                         h('button', {
                           type: 'button',
                           className: 'dsh-plan-remind-pop-item',
@@ -9404,6 +9554,7 @@ window.__ModuleLoader__.load({
                           onClick: () => { setRemindOpen(false); startDueEdit(todo); },
                         },
                           h('span', { className: 'dsh-plan-remind-pop-time' }, formatDue(at, now, t, true)),
+                          h('span', { className: 'dsh-plan-remind-pop-kind', 'data-kind': kind }, t('remind.kind.' + kind)),
                           h('span', { className: 'dsh-plan-remind-pop-text' }, todo.text),
                         ),
                       )),
@@ -9505,7 +9656,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'dsh-plan-notice-btn',
                   'data-testid': 'plan-notice-snooze',
-                  onClick: () => { snoozeIds(notice.todoIds); },
+                  onClick: () => { postponeMinutes(notice.todoIds, 10); setNotice(null); },
                 }, t('remind.snooze', { minutes: 10 })),
                 h('button', {
                   type: 'button',
@@ -9639,7 +9790,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       // Pure helpers exposed for the bundled tests; the loader ignores them.
-      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, groupSchedule, draftSummary, budgetHours, manualPromptStage, researchRoundOf, generationPicks, GEN_MAX_ROUNDS, QuickStepForm, SmartTodoForm, remindTriggerOf, nextReminderOf, remindOffsetLabel, upcomingReminders, freshReminders, REMIND_OFFSETS },
+      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, groupSchedule, draftSummary, budgetHours, manualPromptStage, researchRoundOf, generationPicks, GEN_MAX_ROUNDS, QuickStepForm, SmartTodoForm, remindTriggerOf, nextReminderOf, remindOffsetLabel, remindAnchorsOf, anchorTimeOf, upcomingReminders, freshReminders, REMIND_OFFSETS },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'plan-assistant: dictionaries');
         const t = ctx.locale.bind(NS);

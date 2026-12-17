@@ -135,7 +135,7 @@ export function quickConfig(config) {
  * whether it must fall back to browser notifications.
  */
 export function createQuickStatus(config) {
-  return { page: 'pending', phase: 'starting', hotkey: quickConfig(config).hotkey, message: null, detail: null, generation: 0, events: [], pageState: null, notify: { supported: false, actions: false, error: null } }
+  return { page: 'pending', phase: 'starting', hotkey: quickConfig(config).hotkey, message: null, detail: null, generation: 0, events: [], pageState: null, notify: { supported: false, actions: false, native: false, channel: 'window', error: null } }
 }
 
 /** Append one lifecycle event to the status timeline (bounded). */
@@ -364,8 +364,10 @@ export function mountQuickCompanion(scope, options) {
           return
         case 'log':
           record(status, 'log', { level: message.level, msg: String(message.msg).slice(0, 200) })
+          // Diagnostics (info) stay on the timeline; only real problems
+          // reach the Host log.
           if (message.level === 'error') logger.error('plan-assistant companion: ' + message.msg)
-          else logger.warn('plan-assistant companion: ' + message.msg)
+          else if (message.level !== 'info') logger.warn('plan-assistant companion: ' + message.msg)
           return
         case 'shown':
         case 'hidden':
@@ -375,11 +377,23 @@ export function mountQuickCompanion(scope, options) {
         // once after ready; every later line is one toast's lifecycle, handed
         // to the plugin through the injected callbacks.
         case 'notify-capability':
-          status.notify = { supported: message.supported === true, actions: message.actions === true, error: null }
-          record(status, 'notify-capability', { supported: status.notify.supported, actions: status.notify.actions })
+          // `supported` is the reminder window (always), `actions` its
+          // buttons, `native` whether OS notifications also work here, and
+          // `channel` what `auto` resolves to on this platform.
+          status.notify = {
+            supported: message.supported !== false,
+            actions: message.actions === true,
+            native: message.native === true,
+            channel: message.channel === 'native' ? 'native' : 'window',
+            error: null,
+          }
+          record(status, 'notify-capability', { supported: status.notify.supported, actions: status.notify.actions, channel: status.notify.channel })
           return
         case 'notify-shown':
           record(status, 'notify-shown', { id: typeof message.id === 'string' ? message.id.slice(-40) : null })
+          return
+        case 'notify-closed':
+          record(status, 'notify-closed', { id: typeof message.id === 'string' ? message.id.slice(-40) : null })
           return
         case 'notify-click':
           record(status, 'notify-click', { id: typeof message.id === 'string' ? message.id.slice(-40) : null })

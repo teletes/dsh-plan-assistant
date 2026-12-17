@@ -12,9 +12,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  remindTrigger, nextReminderAt, dueReminders, earliestReminder, buildNotification,
-  parseClock, quietBounds, inQuietHours, quietDelay, createReminderDispatcher,
-  labelsFor, ACTION_COMPLETE, ACTION_SNOOZE, DEFAULT_SNOOZE_MIN,
+  remindTrigger, nextReminderAt, dueKinds, dueReminders, earliestReminder, buildNotification,
+  parseClock, quietBounds, inQuietHours, quietDelay, createReminderDispatcher, reminderConfig,
+  labelsFor, ACTION_COMPLETE, ACTION_SNOOZE, ACTION_POSTPONE, DEFAULT_SNOOZE_MIN,
 } from '../reminders.js'
 import { createStore } from '../store.js'
 
@@ -35,61 +35,94 @@ function todo(extra) {
 
 // ── Pure arithmetic ──
 
-test('remindTrigger counts back from due, else from start, else nothing', () => {
+test('remindTrigger counts back from each anchor the rule names, else from the smart one', () => {
+  // A deadline-only todo anchors on its due time.
   assert.equal(remindTrigger(todo()), at(11, 30))
+  assert.equal(remindTrigger(todo(), 'due'), at(11, 30))
+  assert.equal(remindTrigger(todo(), 'start'), undefined, 'no start time to anchor on')
+  // A time block (start + due) anchors on its start by default, like a calendar event.
+  const block = todo({ start: at(11, 0) })
+  assert.equal(remindTrigger(block), at(10, 30), 'the smart anchor is the start')
+  assert.equal(remindTrigger(block, 'start'), at(10, 30))
+  assert.equal(remindTrigger(block, 'due'), at(11, 30))
+  assert.equal(remindTrigger(todo({ start: at(11, 0), remind: { offsetMin: 0, at: 'both' } }), 'due'), at(12, 0))
+  assert.equal(remindTrigger(todo({ remind: { offsetMin: 30, at: 'start' } }), 'start'), undefined)
+  assert.equal(remindTrigger(todo({ remind: { offsetMin: 30, at: 'start' } })), at(11, 30), 'at: start without a start falls back to due')
+  // A start-only todo anchors on its start.
   assert.equal(remindTrigger(todo({ due: undefined, start: at(9, 0) })), at(8, 30))
   assert.equal(remindTrigger({ id: 'x', text: 'x', done: false, due: at(12, 0) }), undefined)
   assert.equal(remindTrigger(todo({ due: undefined })), undefined)
   assert.equal(remindTrigger(todo({ remind: { offsetMin: 0 } })), at(12, 0))
 })
 
-test('nextReminderAt: pending trigger, due now, delivered, snoozed, done', () => {
+test('nextReminderAt: pending trigger, due now, delivered per anchor, snoozed, done', () => {
   assert.equal(nextReminderAt(todo(), T0), at(11, 30))
   assert.equal(nextReminderAt(todo(), at(11, 45)), at(11, 45), 'a passed point is due now')
-  assert.equal(nextReminderAt(todo({ remindedAt: at(11, 30) }), at(13, 0)), undefined)
-  assert.equal(nextReminderAt(todo({ remindedAt: at(11, 30), snoozeUntil: at(13, 10) }), at(13, 0)), at(13, 10))
-  assert.equal(nextReminderAt(todo({ remindedAt: at(11, 30), snoozeUntil: at(13, 10) }), at(13, 10)), at(13, 10))
+  assert.equal(nextReminderAt(todo({ reminded: { due: at(11, 30) } }), at(13, 0)), undefined)
+  assert.equal(nextReminderAt(todo({ reminded: { due: at(11, 30) }, snoozeUntil: at(13, 10) }), at(13, 0)), at(13, 10))
+  assert.equal(nextReminderAt(todo({ reminded: { due: at(11, 30) }, snoozeUntil: at(13, 10) }), at(13, 10)), at(13, 10))
   assert.equal(nextReminderAt(todo({ done: true }), T0), undefined)
   assert.equal(nextReminderAt({ id: 'x', text: 'x', done: false, due: at(12, 0) }, T0), undefined)
+  // A block with both anchors: the start reminder goes first, then the due one.
+  const both = todo({ start: at(11, 0), remind: { offsetMin: 0, at: 'both' } })
+  assert.equal(nextReminderAt(both, T0), at(11, 0))
+  assert.equal(nextReminderAt({ ...both, reminded: { start: at(11, 0) } }, at(11, 30)), at(12, 0))
+  assert.equal(nextReminderAt({ ...both, reminded: { start: at(11, 0), due: at(12, 0) } }, at(13, 0)), undefined)
 })
 
-test('dueReminders and earliestReminder pick the open, pending set in anchor order', () => {
+test('dueKinds, dueReminders and earliestReminder pick the open, pending anchors in order', () => {
   const a = todo({ id: 'a', due: at(15, 0), remind: { offsetMin: 0 } })
   const b = todo({ id: 'b', due: at(9, 0), remind: { offsetMin: 60 } })
-  const c = todo({ id: 'c', due: at(9, 30), remind: { offsetMin: 60 }, remindedAt: T0 })
+  const c = todo({ id: 'c', due: at(9, 30), remind: { offsetMin: 60 }, reminded: { due: T0 } })
   const d = todo({ id: 'd', due: at(9, 40), remind: { offsetMin: 60 }, done: true })
   const e = todo({ id: 'e', due: at(20, 0), remind: { offsetMin: 0 } })
-  const due = dueReminders([a, b, c, d, e], at(12, 0))
-  assert.deepEqual(due.map((one) => one.id), ['b'], 'only the morning todo has passed at noon')
-  assert.deepEqual(dueReminders([a, b, c, d, e], at(15, 0)).map((one) => one.id), ['b', 'a'])
-  assert.equal(earliestReminder([a, b, c, d, e], at(8, 0)), at(8, 0))
-  assert.equal(earliestReminder([a, b, c, d, e], at(12, 0)), at(12, 0), 'b was never delivered, so it is due now')
+  const list = [a, b, c, d, e]
+  assert.deepEqual(dueReminders(list, at(12, 0)).map((entry) => [entry.todo.id, entry.kinds]), [['b', ['due']]], 'only the morning todo has passed at noon')
+  assert.deepEqual(dueReminders(list, at(15, 0)).map((entry) => entry.todo.id), ['b', 'a'])
+  assert.equal(earliestReminder(list, at(8, 0)), at(8, 0))
+  assert.equal(earliestReminder(list, at(12, 0)), at(12, 0), 'b was never delivered, so it is due now')
   assert.equal(earliestReminder([a, c, d, e], at(12, 0)), at(15, 0), 'with b delivered, a is next')
   assert.equal(earliestReminder([e], at(12, 0)), at(20, 0))
   assert.equal(earliestReminder([c, d], at(12, 0)), undefined)
+  // A "both" block past both anchors fires both at once, start first.
+  const both = todo({ id: 'both', start: at(11, 0), remind: { offsetMin: 0, at: 'both' } })
+  assert.deepEqual(dueKinds(both, at(11, 0)), ['start'])
+  assert.deepEqual(dueKinds(both, at(12, 0)), ['start', 'due'])
+  assert.deepEqual(dueKinds({ ...both, reminded: { start: at(11, 0) } }, at(12, 0)), ['due'])
+  assert.deepEqual(dueKinds({ ...both, snoozeUntil: at(13, 0), snoozeKind: 'start' }, at(13, 0)), ['start'], 'a snooze re-fires as its anchor')
+  assert.deepEqual(dueKinds(both, T0), [])
 })
 
-test('buildNotification words one todo, a start-only todo, and a digest in zh and en', () => {
+test('buildNotification words a start, a due, a block, and digests in zh and en', () => {
   const zh = labelsFor('zh')
-  const one = buildNotification([todo({ planId: 'p1' })], { id: 'n1', now: T0, labels: zh, planTitleOf: () => 'Q4 复盘' })
+  const one = buildNotification([{ todo: todo({ planId: 'p1' }), kinds: ['due'] }], { id: 'n1', now: T0, labels: zh, planTitleOf: () => 'Q4 复盘' })
   assert.equal(one.id, 'n1')
   assert.deepEqual(one.todoIds, ['t'])
+  assert.deepEqual(one.entries, [{ id: 't', kinds: ['due'] }])
   assert.equal(one.title, '即将到期：周报')
-  assert.equal(one.body, '即将到期 · 12:00 到期 · 计划：Q4 复盘')
-  assert.deepEqual(one.actions, ['完成', '稍后 10 分钟'])
-  const now = buildNotification([todo({ remind: { offsetMin: 0 } })], { labels: zh, planTitleOf: () => undefined })
-  assert.equal(now.title, '到期了：周报')
-  assert.equal(now.body, '12:00 到期')
-  const start = buildNotification([todo({ due: undefined, start: at(14, 0), remind: { offsetMin: 0 } })], { labels: zh })
+  assert.equal(one.body, '12:00 到期 · 计划：Q4 复盘')
+  assert.deepEqual(one.actions, ['完成', '推迟 10 分钟', '推迟到明天'])
+  assert.equal(one.app, '计划助手')
+  const dueNow = buildNotification([{ todo: todo({ remind: { offsetMin: 0 } }), kinds: ['due'] }], { labels: zh, planTitleOf: () => undefined })
+  assert.equal(dueNow.title, '到期了：周报')
+  assert.equal(dueNow.body, '12:00 到期')
+  const start = buildNotification([{ todo: todo({ start: at(14, 0), remind: { offsetMin: 0 } }), kinds: ['start'] }], { labels: zh })
   assert.equal(start.title, '开始时间到了：周报')
   assert.equal(start.body, '14:00 开始')
-  const many = buildNotification([1, 2, 3, 4, 5, 6, 7].map((n) => todo({ id: 't' + n, text: '任务' + n })), { labels: zh })
-  assert.equal(many.title, '7 项待办到期')
-  assert.equal(many.body, '任务1、任务2、任务3、任务4、任务5…等 2 项')
-  const en = buildNotification([todo()], { labels: labelsFor('en'), snoozeMinutes: 15 })
+  const startSoon = buildNotification([{ todo: todo({ start: at(14, 0), remind: { offsetMin: 10 } }), kinds: ['start'] }], { labels: labelsFor('en') })
+  assert.equal(startSoon.title, 'Starting soon: 周报')
+  assert.equal(startSoon.body, 'starts 14:00')
+  const manyDue = buildNotification([1, 2, 3, 4, 5, 6, 7].map((n) => ({ todo: todo({ id: 't' + n, text: '任务' + n }), kinds: ['due'] })), { labels: zh })
+  assert.equal(manyDue.title, '7 项待办到期')
+  assert.equal(manyDue.body, '任务1、任务2、任务3、任务4、任务5…等 2 项')
+  const manyStart = buildNotification([{ todo: todo({ id: 'a' }), kinds: ['start'] }, { todo: todo({ id: 'b' }), kinds: ['start'] }], { labels: zh })
+  assert.equal(manyStart.title, '2 项待办开始')
+  const mixed = buildNotification([{ todo: todo({ id: 'a' }), kinds: ['start'] }, { todo: todo({ id: 'b' }), kinds: ['due'] }], { labels: labelsFor('en') })
+  assert.equal(mixed.title, '2 reminders')
+  const en = buildNotification([{ todo: todo(), kinds: ['due'] }], { labels: labelsFor('en'), snoozeMinutes: 15 })
   assert.equal(en.title, 'Due soon: 周报')
-  assert.equal(en.actions[1], 'Snooze 15 min')
-  const snoozed = buildNotification([todo({ remindedAt: T0, snoozeUntil: T0 })], { labels: zh, snoozed: true })
+  assert.equal(en.actions[1], 'Postpone 15 min')
+  const snoozed = buildNotification([{ todo: todo({ reminded: { due: T0 }, snoozeUntil: T0 }), kinds: ['due'] }], { labels: zh, snoozed: true })
   assert.equal(snoozed.title, '已稍后提醒：到期了：周报')
   assert.equal(buildNotification([], { labels: zh }).todoIds.length, 0)
 })
@@ -164,7 +197,7 @@ test('the dispatcher arms one timer for the earliest point, fires once, and re-a
   assert.equal(h.sent[0].todoIds.length, 1)
   assert.equal(h.sent[0].todoIds[0], first.id)
   assert.equal(h.sent[0].title, '即将到期：周报')
-  assert.equal(h.store.listTodos().find((one) => one.id === first.id).remindedAt, at(11, 30))
+  assert.equal(h.store.listTodos().find((one) => one.id === first.id).reminded.due, at(11, 30))
   // Next timer: the evening todo, at 18:00.
   assert.equal(h.timers.armed.length, 1)
   assert.equal(h.timers.armed[0].delay, at(18, 0) - at(11, 30))
@@ -219,23 +252,74 @@ test('the complete action finishes the toast todos and recalls the toast', () =>
   h.cleanup()
 })
 
-test('the snooze action re-fires after the snooze interval with the snoozed wording', () => {
+test('the postpone-by-minutes action moves the todo and re-fires at the new time', () => {
   const h = harness()
   h.store.addTodo('周报', at(12, 0), undefined, undefined, undefined, undefined, undefined, undefined, { offsetMin: 0 })
   h.clock.now = at(12, 0)
   const note = h.dispatcher.tick()
   assert.equal(h.dispatcher.onAction(note.id, ACTION_SNOOZE), true)
+  const moved = h.store.listTodos()[0]
+  assert.equal(moved.due, at(12, 10), 'the todo itself moves by the interval')
+  assert.equal(moved.reminded, undefined, 'the moved anchor re-arms the reminder')
+  assert.deepEqual(h.sent.at(-1), { kind: 'close', id: note.id }, 'the card is recalled')
   assert.equal(h.timers.armed.length, 1)
   assert.equal(h.timers.armed[0].delay, DEFAULT_SNOOZE_MIN * 60000)
   h.clock.now = at(12, 10)
   h.timers.fire()
-  assert.equal(h.sent.length, 2)
-  assert.equal(h.sent[1].title, '已稍后提醒：到期了：周报')
-  const todo = h.store.listTodos()[0]
-  assert.equal(todo.snoozeUntil, undefined, 'delivery clears the snooze')
-  assert.equal(todo.remindedAt, at(12, 10))
+  assert.equal(h.sent.length, 3)
+  assert.equal(h.sent[2].title, '到期了：周报', 'the new time reads as an ordinary due reminder')
+  assert.equal(h.sent[2].body, '12:10 到期')
+  assert.equal(h.store.listTodos()[0].reminded.due, at(12, 10))
   assert.equal(h.timers.armed.length, 0)
   h.cleanup()
+})
+
+test('an API snooze keeps the time and re-fires with the snoozed wording', () => {
+  const h = harness()
+  h.store.addTodo('周报', at(12, 0), undefined, undefined, undefined, undefined, undefined, undefined, { offsetMin: 0 })
+  h.clock.now = at(12, 0)
+  h.dispatcher.tick()
+  h.store.snoozeReminder(h.store.listTodos()[0].id, at(12, 10), 'due')
+  assert.equal(h.timers.armed.length, 1)
+  assert.equal(h.timers.armed[0].delay, DEFAULT_SNOOZE_MIN * 60000)
+  h.clock.now = at(12, 10)
+  h.timers.fire()
+  assert.equal(h.sent.at(-1).title, '已稍后提醒：到期了：周报')
+  const todo = h.store.listTodos()[0]
+  assert.equal(todo.due, at(12, 0), 'a snooze never moves the todo')
+  assert.equal(todo.snoozeUntil, undefined, 'delivery clears the snooze')
+  assert.equal(todo.reminded.due, at(12, 10))
+  h.cleanup()
+})
+
+test('the postpone action moves the toast todos to tomorrow and recalls the toast', () => {
+  const h = harness()
+  h.store.addTodo('周报', at(12, 0), undefined, undefined, undefined, undefined, undefined, undefined, { offsetMin: 0 })
+  h.clock.now = at(12, 0)
+  const note = h.dispatcher.tick()
+  assert.equal(h.dispatcher.onAction(note.id, ACTION_POSTPONE), true)
+  const todo = h.store.listTodos()[0]
+  assert.equal(todo.due, at(12, 0, 18), 'a whole local day later, same clock time')
+  assert.equal(todo.reminded, undefined, 'the moved anchor re-arms the reminder')
+  assert.deepEqual(h.sent.at(-1), { kind: 'close', id: note.id })
+  assert.equal(h.timers.armed.length, 1)
+  assert.equal(h.timers.armed[0].delay, at(12, 0, 18) - at(12, 0))
+  assert.equal(h.dispatcher.onAction(note.id, ACTION_POSTPONE), false, 'the toast is gone')
+  h.cleanup()
+})
+
+test('reminderConfig reads the row and falls back on malformed values', () => {
+  assert.deepEqual(reminderConfig({}), { defaultRemindOffsetMin: 0, quietHours: undefined, snoozeMinutes: 10, language: 'zh', channel: 'auto' })
+  assert.deepEqual(
+    reminderConfig({ defaultRemindOffsetMin: 30, quietHours: { from: '22:00', to: '08:00' }, snoozeMinutes: 15, language: 'en', reminderChannel: 'native' }),
+    { defaultRemindOffsetMin: 30, quietHours: { from: '22:00', to: '08:00' }, snoozeMinutes: 15, language: 'en', channel: 'native' },
+  )
+  assert.deepEqual(
+    reminderConfig({ defaultRemindOffsetMin: -5, quietHours: { from: 'x', to: '08:00' }, snoozeMinutes: 0, language: 'fr', reminderChannel: 'window!' }),
+    { defaultRemindOffsetMin: 0, quietHours: undefined, snoozeMinutes: 10, language: 'zh', channel: 'auto' },
+  )
+  assert.equal(reminderConfig({ defaultRemindOffsetMin: null }).defaultRemindOffsetMin, null)
+  assert.equal(reminderConfig({ reminderChannel: 'window' }).channel, 'window')
 })
 
 test('a toast is recalled when its todo is finished elsewhere', () => {
@@ -258,7 +342,7 @@ test('a todo created with a passed reminder point never fires', () => {
   const real = Date.now()
   const h = harness({ dispatcher: { now: () => Date.now() } })
   const added = h.store.addTodo('已经过了', real - 3600 * 1000, undefined, undefined, undefined, undefined, undefined, undefined, { offsetMin: 30 })
-  assert.ok(added.remindedAt >= real && added.remindedAt <= Date.now(), 'stamped as delivered at creation')
+  assert.ok(added.reminded.due >= real && added.reminded.due <= Date.now(), 'stamped as delivered at creation')
   assert.equal(h.timers.armed.length, 0)
   assert.equal(h.dispatcher.tick(), null)
   assert.equal(h.sent.length, 0)
@@ -273,6 +357,50 @@ test('the store default applies to new timed todos only, and needs no caller', (
   assert.equal(undated.remind, undefined)
   assert.equal(h.timers.armed.length, 1)
   assert.equal(h.timers.armed[0].delay, at(14, 0) - T0)
+  h.cleanup()
+})
+
+test('a generated time block reminds when it starts, and with at: both also when it is due', () => {
+  const h = harness({}, { defaultRemindOffsetMin: 0 })
+  const block = h.store.addTodo('设计评审', at(12, 0), undefined, at(11, 0))
+  assert.deepEqual(block.remind, { offsetMin: 0 }, 'the default rule names no anchor: the block picks its start')
+  assert.equal(h.timers.armed.length, 1)
+  assert.equal(h.timers.armed[0].delay, at(11, 0) - T0, 'the first reminder is the start, like a calendar event')
+  // The user asks for both anchors before anything fired.
+  h.store.updateTodo(block.id, { remind: { offsetMin: 0, at: 'both' } })
+  assert.equal(h.timers.armed.length, 1)
+  assert.equal(h.timers.armed[0].delay, at(11, 0) - T0)
+  h.clock.now = at(11, 0)
+  h.timers.fire()
+  assert.equal(h.sent.length, 1)
+  assert.equal(h.sent[0].title, '开始时间到了：设计评审')
+  assert.equal(h.sent[0].body, '11:00 开始')
+  assert.deepEqual(h.store.listTodos()[0].reminded, { start: at(11, 0) })
+  assert.equal(h.timers.armed.length, 1)
+  assert.equal(h.timers.armed[0].delay, at(12, 0) - at(11, 0), 'the due reminder follows')
+  h.clock.now = at(12, 0)
+  h.timers.fire()
+  assert.equal(h.sent.length, 2)
+  assert.equal(h.sent[1].title, '到期了：设计评审')
+  assert.deepEqual(h.store.listTodos()[0].reminded, { start: at(11, 0), due: at(12, 0) })
+  assert.equal(h.timers.armed.length, 0)
+  h.cleanup()
+})
+
+test('a postponed start reminder moves the block and fires again at its new start', () => {
+  const h = harness({}, { defaultRemindOffsetMin: 0 })
+  h.store.addTodo('设计评审', at(12, 0), undefined, at(11, 0))
+  h.clock.now = at(11, 0)
+  const note = h.dispatcher.tick()
+  assert.equal(note.title, '开始时间到了：设计评审')
+  assert.equal(h.dispatcher.onAction(note.id, ACTION_SNOOZE), true)
+  const todo = h.store.listTodos()[0]
+  assert.equal(todo.start, at(11, 10), 'start and due move together')
+  assert.equal(todo.due, at(12, 10))
+  h.clock.now = at(11, 10)
+  h.timers.fire()
+  assert.equal(h.sent.at(-1).title, '开始时间到了：设计评审')
+  assert.equal(h.sent.at(-1).body, '11:10 开始')
   h.cleanup()
 })
 

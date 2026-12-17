@@ -98,8 +98,9 @@ export const CLOCK_ATOM = '(凌晨|早上|早晨|上午|中午|下午|傍晚|晚
  * Parse one natural-language todo line into creation fields. Recognized
  * tokens are consumed from the title; a date word directly followed by 的
  * (as in 准备明天的面试) stays part of the title. A single clock is the
- * end/due time; a range gives start and end. #tag tokens collect into tags.
- * Pure and offline.
+ * start time — a point in time — unless a deadline marker or a repeat rule
+ * makes it the due time; a range gives start and end. #tag tokens collect
+ * into tags. Pure and offline.
  * @returns { text, date, start, end, repeat, until, planId, priority, tags, notes }
  */
 export function parseSmartInput(raw, plans, todayStart) {
@@ -229,12 +230,23 @@ export function parseSmartInput(raw, plans, todayStart) {
     }
   }
   if (out.start === null) {
-    const single = rest.match(new RegExp(CLOCK_ATOM));
+    // A bare clock is when the thing happens — a point in time, as in
+    // "晚上7点半提醒我吃饭" — so it becomes the start time and the reminder
+    // fires then. Two exceptions keep it as the due time: a deadline marker
+    // around the clock (7点半前 / 7点半之前 / 截止7点半 / by 7:30 — a bare 前
+    // only when it does not open a word of its own, so "7点半前往机场" keeps
+    // 前往 in the title), and a recurring todo, whose rounds anchor on their
+    // due time.
+    const single = rest.match(new RegExp('(截止|deadline|by)?\\s*' + CLOCK_ATOM + '\\s*(之前|以前)?', 'i'));
     if (single !== null) {
-      const clock = clockOf(single[1], single[2], single[3] !== undefined ? single[3] : single[4]);
+      const clock = clockOf(single[2], single[3], single[4] !== undefined ? single[4] : single[5]);
       if (clock !== null) {
-        out.end = clock;
-        rest = rest.slice(0, single.index) + ' ' + rest.slice(single.index + single[0].length);
+        const after = rest.slice(single.index + single[0].length);
+        const bareBefore = /^前(?![往面期边方后])/.test(after);
+        const deadline = single[1] !== undefined || single[6] !== undefined || bareBefore;
+        if (deadline || out.repeat !== null) out.end = clock;
+        else out.start = clock;
+        rest = rest.slice(0, single.index) + ' ' + (bareBefore ? after.slice(1) : after);
       }
     }
   }

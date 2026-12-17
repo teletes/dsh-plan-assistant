@@ -250,7 +250,7 @@ test('reminder toast capability and actions travel between the companion and the
     onNotifyAction: (id, actionIndex) => { actions.push([id, actionIndex]) },
     onNotifyClick: (id) => { clicks.push(id) },
   })
-  assert.deepEqual(status.notify, { supported: false, actions: false, error: null }, 'unknown until the companion reports')
+  assert.deepEqual(status.notify, { supported: false, actions: false, native: false, channel: 'window', error: null }, 'unknown until the companion reports')
   const received = readLines(endpoint, 2)
   // A notify command queued before the pipe connects is delivered on
   // connection, ahead of the auth line.
@@ -262,9 +262,9 @@ test('reminder toast capability and actions travel between the companion and the
     { type: 'auth', url: 'http://127.0.0.1:58909/?token=TOKEN', page: 'http://127.0.0.1:58909' + QUICK_PAGE_PATH },
   ])
 
-  world.child.stdout.write(JSON.stringify({ type: 'notify-capability', supported: true, actions: false }) + '\n')
+  world.child.stdout.write(JSON.stringify({ type: 'notify-capability', supported: true, actions: true, native: false, channel: 'window' }) + '\n')
   await settle()
-  assert.deepEqual(status.notify, { supported: true, actions: false, error: null })
+  assert.deepEqual(status.notify, { supported: true, actions: true, native: false, channel: 'window', error: null })
   assert.ok(status.events.some((event) => event.e === 'notify-capability'))
 
   world.child.stdout.write(JSON.stringify({ type: 'notify-action', id: 'pr-1', actionIndex: 0 }) + '\n')

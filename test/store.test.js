@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createStore, sanitizeTodo, sanitizeRepeat, nextOccurrence, MAX_TEXT, MAX_NOTES } from '../store.js'
+import { createStore, sanitizeTodo, sanitizeRepeat, nextOccurrence, remindAnchorsOf, MAX_TEXT, MAX_NOTES } from '../store.js'
 
 /** One fresh store in its own temp directory. */
 function fresh() {
@@ -64,7 +64,7 @@ test('v3 files load without a trash list and upgrade on first write', () => {
   assert.equal(store.listPlans().length, 1)
   store.addTodo('新待办')
   const disk = JSON.parse(fs.readFileSync(file, 'utf8'))
-  assert.equal(disk.version, 10)
+  assert.equal(disk.version, 11)
   assert.deepEqual(disk.trash, [])
   assert.equal(disk.rev, 8)
   fs.rmSync(dir, { recursive: true, force: true })
@@ -394,7 +394,7 @@ test('rollover spawns every missed round and keeps clock times', () => {
   assert.equal(todos.filter((todo) => todo.id === added.id).length, 1)
   // The spawned flag and schema version persist.
   const disk = readDisk(ctx)
-  assert.equal(disk.version, 10)
+  assert.equal(disk.version, 11)
   assert.equal(disk.todos.filter((todo) => todo.spawned === true).length, 4)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
@@ -517,7 +517,7 @@ test('a recurring todo needs a due anchor and persists as schema v9', () => {
   const added = ctx.store.addTodo('每日阅读', 1799000000000, undefined, undefined, undefined, { freq: 'weekly', weekdays: [1, 5] })
   assert.equal(added.repeat.freq, 'weekly')
   const disk = readDisk(ctx)
-  assert.equal(disk.version, 10)
+  assert.equal(disk.version, 11)
   assert.deepEqual(disk.todos[0].repeat, { freq: 'weekly', weekdays: [1, 5] })
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
@@ -613,4 +613,70 @@ test('v7: tags, pinned, order, doneAt, and negative postpone', () => {
   assert.deepEqual(rounds[1].tags, ['每日'])
   assert.equal(rounds[1].pinned, undefined)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
+})
+
+// ── Time reminders (schema v11): anchors, per-anchor stamps, the v10 migration ──
+
+test('a v10 file with remindedAt migrates to per-anchor stamps and persists as v11', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-store-'))
+  const file = path.join(dir, 'plans.json')
+  fs.writeFileSync(file, JSON.stringify({
+    version: 10, rev: 3, plans: [], trash: [], generations: [],
+    todos: [
+      { id: 'a', text: '有截止', due: 1799000000000, remind: { offsetMin: 0 }, remindedAt: 1799000000001, done: false, createdAt: 1 },
+      { id: 'b', text: '只有开始', start: 1799000000000, remind: { offsetMin: 0 }, remindedAt: 1799000000001, done: false, createdAt: 1 },
+      { id: 'c', text: '稍后中', due: 1799000000000, remind: { offsetMin: 0 }, remindedAt: 1799000000001, snoozeUntil: 1799000000500, done: false, createdAt: 1 },
+    ],
+  }))
+  const store = createStore(file, path.join(dir, 'no-legacy.json'))
+  const [a, b, c] = store.listTodos()
+  assert.deepEqual(a.reminded, { due: 1799000000001 }, 'a due-anchored v10 stamp becomes the due stamp')
+  assert.deepEqual(b.reminded, { start: 1799000000001 }, 'a start-only v10 stamp becomes the start stamp')
+  assert.deepEqual(c.reminded, { due: 1799000000001 })
+  assert.equal(c.snoozeUntil, 1799000000500)
+  assert.equal(c.snoozeKind, 'due', 'a v10 snooze had one anchor, the due one')
+  store.addTodo('触发写入')
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 11)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('the reminder anchor follows the todo: start for a block, due for a deadline, both on request', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-store-'))
+  const ctx = createStore(path.join(dir, 'plans.json'), path.join(dir, 'no-legacy.json'), { defaultRemindOffsetMin: 10 })
+  const byText = (text) => ctx.listTodos().find((todo) => todo.text === text)
+  const deadline = ctx.addTodo('截止', 1799000000000)
+  assert.deepEqual(remindAnchorsOf(deadline), ['due'])
+  const block = ctx.addTodo('时间块', 1799000900000, undefined, 1799000000000)
+  assert.deepEqual(remindAnchorsOf(block), ['start'], 'a block reminds when it starts')
+  ctx.updateTodo(block.id, { remind: { offsetMin: 10, at: 'both' } })
+  assert.deepEqual(remindAnchorsOf(byText('时间块')), ['start', 'due'])
+  // Clearing the due time keeps a rule that still has its start anchor; a
+  // "both" rule narrows to the anchor that remains.
+  ctx.updateTodo(block.id, { due: null })
+  assert.deepEqual(byText('时间块').remind, { offsetMin: 10, at: 'start' })
+  ctx.updateTodo(block.id, { start: null })
+  assert.equal(byText('时间块').remind, undefined, 'no anchor left, no rule')
+  // Delivery stamps are per anchor; a moved anchor clears them.
+  const second = ctx.addTodo('块二', 1799000900000, undefined, 1799000000000, undefined, undefined, undefined, undefined, { offsetMin: 0, at: 'both' })
+  assert.deepEqual(ctx.markReminded([{ id: second.id, kinds: ['start'] }], 5), [second.id])
+  assert.deepEqual(byText('块二').reminded, { start: 5 })
+  ctx.markReminded([{ id: second.id, kinds: ['due'] }], 6)
+  assert.deepEqual(byText('块二').reminded, { start: 5, due: 6 })
+  ctx.reschedule(second.id, 1799001000000)
+  assert.equal(byText('块二').reminded, undefined)
+  // A snooze remembers its anchor; the done state clears it.
+  ctx.snoozeReminder([second.id], 1799002000000, 'start')
+  assert.equal(byText('块二').snoozeKind, 'start')
+  assert.throws(() => ctx.snoozeReminder([second.id], 1799002000000, 'noon'), /start or due/)
+  ctx.setDone(second.id, true)
+  assert.equal(byText('块二').snoozeUntil, undefined)
+  // A recurring successor inherits the rule but not the stamps.
+  const past = new Date(Date.now() - 2 * 3600 * 1000).getTime()
+  const round = ctx.addTodo('每日块', past, undefined, past - 3600000, undefined, { freq: 'daily' }, undefined, undefined, { offsetMin: 0 })
+  ctx.markReminded([{ id: round.id, kinds: ['start'] }], 7)
+  const rounds = ctx.listTodos().filter((todo) => todo.text === '每日块')
+  assert.equal(rounds.length, 2)
+  assert.deepEqual(rounds[1].remind, { offsetMin: 0 })
+  assert.equal(rounds[1].reminded, undefined)
+  fs.rmSync(dir, { recursive: true, force: true })
 })

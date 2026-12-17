@@ -11,18 +11,24 @@
  *                      {"type":"auth","url":"http://127.0.0.1:PORT/?token=…","page":"http://127.0.0.1:PORT/plan-assistant/quick"}
  *                      {"type":"hotkey","accelerator":"Alt+Space"}
  *                      {"type":"show"} · {"type":"hide"} · {"type":"toggle"} · {"type":"open-panel"} · {"type":"quit"}
- *                      {"type":"notify","id":"plan-reminder-…","title":"到期了：周报","body":"12:00 到期","actions":["完成","稍后 10 分钟"]}
+ *                      {"type":"notify","id":"plan-reminder-…","title":"到期了：周报","body":"12:00 到期","actions":["完成","稍后 10 分钟","推迟到明天"],"channel":"auto|window|native"}
  *                      {"type":"notify-close","id":"plan-reminder-…"}        (recall a toast whose todos are done)
  *   companion → Host   one JSON object per line on stdout:
  *                      {"type":"ready","hotkey":"Alt+Space"}
  *                      {"type":"hotkey-taken","hotkey":"Alt+Space"}
  *                      {"type":"shown"} · {"type":"hidden"}
- *                      {"type":"notify-capability","supported":true}          (once, after ready)
- *                      {"type":"notify-shown","id":"…"} · {"type":"notify-click","id":"…"}
- *                      {"type":"notify-action","id":"…","actionIndex":0}     (0 = 完成, 1 = 稍后)
+ *                      {"type":"notify-capability","supported":true,"actions":true,"native":false,"channel":"window"}
+ *                      {"type":"notify-shown","id":"…"} · {"type":"notify-click","id":"…"} · {"type":"notify-closed","id":"…"}
+ *                      {"type":"notify-action","id":"…","actionIndex":0}     (0 = 完成, 1 = 稍后, 2 = 推迟到明天)
  *                      {"type":"notify-failed","id":"…","error":"…"}
  *                      {"type":"log","level":"info|warn|error","msg":"…"}
  *                      {"type":"page","online":true,"error":null}
+ *
+ * Reminders are shown as the companion's own toast windows (./toast.js):
+ * frameless cards at the bottom-right of the screen with the action buttons,
+ * independent of the OS notification toggle. Native OS notifications are
+ * used only when the Host asks for `channel: "native"`, or on macOS with
+ * `auto`, where Electron 33 supports their buttons.
  *   launch environment  PLAN_QUICK_CHANNEL (the pipe path), PLAN_QUICK_HOTKEY
  *
  * This program holds no business logic: the window shows the page the Host
@@ -38,6 +44,7 @@
 const { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, Notification } = require('electron')
 const path = require('node:path')
 const net = require('node:net')
+const { createToastHost } = require('./toast.js')
 
 /** Window geometry: the width is fixed (wide enough for the quadrant board);
  * the height always equals the page's content, clamped to the display. */
@@ -57,8 +64,12 @@ const state = {
   pageUrl: null,
   allowedOrigin: null,
   loading: null,
-  /** Live toasts by id, so a later notify-close can recall one. */
+  /** The window's initial `about:blank` load; the first auth navigation waits for it (see loadPage). */
+  initial: null,
+  /** Live native toasts by id, so a later notify-close can recall one. */
   notifications: new Map(),
+  /** The reminder toast windows (./toast.js); created once the app is ready. */
+  toasts: null,
 }
 
 /** Write one control message to the Host; a closed pipe is never fatal. */
@@ -68,6 +79,11 @@ function out(message) {
   } catch (_error) {
     // The Host is gone; stdin's end event quits the app shortly.
   }
+}
+
+/** A URL for logs and the status route: query and fragment dropped (the auth URL carries the launch token). */
+function safeUrl(value) {
+  return String(value).split('?')[0].split('#')[0]
 }
 
 /** Place the window at the centre of the display the cursor is on and show it. */
@@ -146,16 +162,29 @@ function setHotkey(accelerator) {
  * answers it with the signed cookie and a redirect to the clean root. The
  * full GUI briefly loads in the hidden window — harmless, and the only
  * supported way to mint the cookie.
+ *
+ * Two guards against a race that otherwise loses the cookie: the window's
+ * initial `about:blank` load must have finished first (a late `finish` from
+ * it resolves the auth navigation's promise early, and the page load that
+ * follows would cut the token exchange short), and the exchange is verified
+ * by the cookie it must leave behind — retried a few times when it did not.
  */
 async function loadPage() {
   const win = state.win
   if (win === null || win.isDestroyed() || state.authUrl === null || state.pageUrl === null) return
+  if (state.initial !== null) { await state.initial; state.initial = null }
   const run = async () => {
-    try {
-      await win.loadURL(state.authUrl)
-    } catch (error) {
-      out({ type: 'log', level: 'warn', msg: 'auth navigation failed: ' + (error && error.code ? error.code : String(error)) })
+    let minted = false
+    for (let attempt = 0; attempt < 3 && !minted; attempt += 1) {
+      try {
+        await win.loadURL(state.authUrl)
+      } catch (error) {
+        out({ type: 'log', level: 'warn', msg: 'auth navigation failed: ' + (error && error.code ? error.code : String(error)) })
+      }
+      minted = await hasSessionCookie(win, state.pageUrl)
+      if (!minted) await new Promise((resolve) => setTimeout(resolve, 400))
     }
+    if (!minted) out({ type: 'log', level: 'error', msg: 'auth exchange left no session cookie for ' + safeUrl(state.pageUrl) })
     try {
       await win.loadURL(state.pageUrl)
     } catch (error) {
@@ -167,37 +196,78 @@ async function loadPage() {
   state.loading = null
 }
 
+/** Whether the window's session holds any cookie for the page URL — the token exchange's result. */
+async function hasSessionCookie(win, url) {
+  try {
+    const cookies = await win.webContents.session.cookies.get({ url })
+    return cookies.length > 0
+  } catch (_error) {
+    return false
+  }
+}
+
 function openPanel() {
   hide()
   shell.openExternal(DSH_OPEN_URL).catch(() => {})
 }
 
 /**
- * Whether this Electron shows toast action buttons: in the 33.x line the
- * companion ships with, `actions` is darwin-only. On Windows the toast is
- * the attention-getter and its click opens the panel, whose banner carries
- * the same actions; a newer Electron takes the buttons as they are.
+ * The channel a reminder is shown through. The default is the companion's
+ * own toast window: it works whatever the OS notification toggle says and
+ * carries the action buttons on every platform. Native OS notifications are
+ * used when the Host asks for them, or on macOS with `auto`, where this
+ * Electron version supports their buttons (`actions` is darwin-only in 33).
  */
-const NOTIFY_ACTIONS = process.platform === 'darwin'
+const NOTIFY_NATIVE_PLATFORM = process.platform === 'darwin'
 
 /** True when the OS notifications API is present and supported here. */
 function notificationsSupported() {
   return typeof Notification === 'function' && typeof Notification.isSupported === 'function' && Notification.isSupported()
 }
 
+/** Resolve the channel for one notify message: 'window' or 'native'. */
+function notifyChannel(message) {
+  if (message.channel === 'native') return 'native'
+  if (message.channel === 'window') return 'window'
+  return NOTIFY_NATIVE_PLATFORM ? 'native' : 'window'
+}
+
+/** The effective channel under `auto` on this platform, for the capability report. */
+function autoChannel() {
+  return NOTIFY_NATIVE_PLATFORM ? 'native' : 'window'
+}
+
 /** Report what this companion can do with reminders (sent once after ready). */
 function reportNotifyCapability() {
-  const supported = notificationsSupported()
-  out({ type: 'notify-capability', supported, actions: supported && NOTIFY_ACTIONS })
+  out({ type: 'notify-capability', supported: true, actions: true, native: notificationsSupported(), channel: autoChannel() })
 }
 
 /**
- * Show one reminder toast (Host message `notify`). The Host owns the meaning
- * of the action labels and gets their index back; the id is the toast's Tag
- * on Windows and its identifier on macOS, so `notify-close` can recall it.
+ * Show one reminder (Host message `notify`). The Host owns the meaning of
+ * the action labels and gets their index back; the id identifies the card
+ * or toast so `notify-close` can recall it.
  */
 function showNotification(message) {
   const id = typeof message.id === 'string' && message.id !== '' ? message.id : 'plan-reminder-' + Date.now().toString(36)
+  const labels = Array.isArray(message.actions)
+    ? message.actions.filter((text) => typeof text === 'string' && text !== '').slice(0, 3)
+    : []
+  if (notifyChannel(message) === 'window') {
+    if (state.toasts === null) {
+      out({ type: 'notify-failed', id, error: 'toast windows are not ready' })
+      return
+    }
+    const shown = state.toasts.show({
+      id,
+      app: typeof message.app === 'string' && message.app !== '' ? message.app : '计划助手',
+      title: typeof message.title === 'string' && message.title !== '' ? message.title : '计划助手',
+      body: typeof message.body === 'string' ? message.body : '',
+      actions: labels,
+      theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+    })
+    if (!shown) out({ type: 'notify-failed', id, error: 'toast window could not be created' })
+    return
+  }
   if (!notificationsSupported()) {
     out({ type: 'notify-failed', id, error: 'unsupported' })
     return
@@ -206,15 +276,12 @@ function showNotification(message) {
     // Re-showing an id replaces the toast that carried it.
     const previous = state.notifications.get(id)
     if (previous !== undefined) { previous.close(); state.notifications.delete(id) }
-    const labels = Array.isArray(message.actions)
-      ? message.actions.filter((text) => typeof text === 'string' && text !== '').slice(0, 3)
-      : []
     const note = new Notification({
       id,
       groupId: 'plan-assistant',
       title: typeof message.title === 'string' && message.title !== '' ? message.title : '计划助手',
       body: typeof message.body === 'string' ? message.body : '',
-      ...(NOTIFY_ACTIONS && labels.length > 0 ? { actions: labels.map((text) => ({ type: 'button', text })) } : {}),
+      ...(NOTIFY_NATIVE_PLATFORM && labels.length > 0 ? { actions: labels.map((text) => ({ type: 'button', text })) } : {}),
     })
     note.on('show', () => out({ type: 'notify-shown', id }))
     note.on('click', () => { out({ type: 'notify-click', id }); openPanel() })
@@ -235,8 +302,9 @@ function showNotification(message) {
   }
 }
 
-/** Recall a toast (Host message `notify-close`): its todos were finished elsewhere. */
+/** Recall a reminder (Host message `notify-close`): its todos were finished elsewhere. */
 function closeNotification(id) {
+  if (state.toasts !== null) state.toasts.close(id)
   const note = state.notifications.get(id)
   if (note === undefined) return
   state.notifications.delete(id)
@@ -352,9 +420,38 @@ function createWindow() {
     if (!allowNavigation(url)) event.preventDefault()
   })
   win.webContents.on('will-attach-webview', (event) => event.preventDefault())
+  // Diagnostics for the auth chain, reported where the status route shows
+  // them: every main-frame navigation and every refused response (4xx/5xx),
+  // with whether the answer carried a cookie. Query strings never travel —
+  // the auth URL carries the launch token.
+  win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+    try {
+      const status = details.statusCode
+      const headers = details.responseHeaders || {}
+      const setCookie = Object.keys(headers).some((name) => name.toLowerCase() === 'set-cookie')
+      if (details.resourceType === 'mainFrame' || status >= 400) {
+        out({
+          type: 'log',
+          level: status >= 400 ? 'error' : 'info',
+          msg: 'http ' + status + ' ' + (typeof details.method === 'string' ? details.method : '') + ' ' + safeUrl(details.url)
+            + (details.resourceType === 'mainFrame' ? ' (main frame)' : '') + (setCookie ? ' (set-cookie)' : ''),
+        })
+      }
+    } catch (_error) {
+      // Diagnostics never get in the way of the response.
+    }
+    callback({ responseHeaders: details.responseHeaders })
+  })
   win.webContents.on('render-process-gone', (_event, details) => {
     out({ type: 'log', level: 'error', msg: 'renderer gone: ' + details.reason })
   })
+  // Navigation diagnostics for the auth chain: every main-frame start,
+  // redirect and failure, without query strings. (The response statuses
+  // arrive through the webRequest hook above.)
+  const nav = (phase, url, extra) => out({ type: 'log', level: 'info', msg: 'nav ' + phase + ' ' + safeUrl(url) + (extra !== undefined ? ' ' + extra : '') })
+  win.webContents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => { if (mainFrame && !inPlace) nav('start', url) })
+  win.webContents.on('did-redirect-navigation', (_event, url, inPlace, mainFrame) => { if (mainFrame && !inPlace) nav('redirect', url) })
+  win.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => { if (isMainFrame && code !== -3) nav('fail', url, code + ' ' + description) })
   // Page → window commands (see preload.js).
   ipcMain.handle('plan-quick:info', () => ({
     hotkey: state.hotkey,
@@ -376,9 +473,8 @@ function createWindow() {
   })
   // Page console warnings and errors travel the same way as the companion's
   // own logs; a throwing render otherwise leaves no trace anywhere. URLs
-  // drop their query: the auth URL carries the launch token, and the status
-  // route these lines reach is public.
-  const safeUrl = (value) => String(value).split('?')[0].split('#')[0]
+  // drop their query (safeUrl): the auth URL carries the launch token, and
+  // the status route these lines reach is public.
   win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     if (level < 2) return
     out({ type: 'log', level: level >= 3 ? 'error' : 'warn', msg: 'page console: ' + message + ' (' + safeUrl(sourceId).slice(-60) + ':' + line + ')' })
@@ -393,7 +489,7 @@ function createWindow() {
   }
   nativeTheme.on('updated', onTheme)
   win.on('closed', () => nativeTheme.removeListener('updated', onTheme))
-  win.loadURL('about:blank').catch(() => {})
+  state.initial = win.loadURL('about:blank').catch(() => {})
   return win
 }
 
@@ -463,10 +559,22 @@ if (!gotLock) {
     const configured = typeof process.env.PLAN_QUICK_HOTKEY === 'string' && process.env.PLAN_QUICK_HOTKEY.trim() !== ''
       ? process.env.PLAN_QUICK_HOTKEY.trim() : DEFAULT_HOTKEY
     setHotkey(configured)
+    // The reminder toast windows: ids and their meaning stay with the Host,
+    // which hears every press back over stdout.
+    state.toasts = createToastHost({
+      BrowserWindow,
+      screen,
+      ipcMain,
+      out,
+      onShown: (id) => out({ type: 'notify-shown', id }),
+      onClick: (id) => { out({ type: 'notify-click', id }); openPanel() },
+      onAction: (id, actionIndex) => out({ type: 'notify-action', id, actionIndex }),
+      onClosed: (id) => out({ type: 'notify-closed', id }),
+    })
     reportNotifyCapability()
     connectControlChannel()
   })
-  app.on('will-quit', () => globalShortcut.unregisterAll())
+  app.on('will-quit', () => { if (state.toasts !== null) state.toasts.dispose(); globalShortcut.unregisterAll() })
   // Keep running without any visible window: the hotkey is the entry point.
   app.on('window-all-closed', () => {})
 }

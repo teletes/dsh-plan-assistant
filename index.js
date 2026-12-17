@@ -29,10 +29,11 @@
  *   it drafts (`activity.js`).
  * - The reminder dispatcher (`./reminders.js`) owns one timer for the
  *   earliest due reminder over the store; a delivery is written to the store
- *   (so the panel's SSE route shows it) and sent to the companion's native
- *   toast when the companion is up. The companion reports toast clicks and
- *   actions back over its control channel, and the plugin hands them to the
- *   dispatcher.
+ *   (so the panel's SSE route shows it) and sent to the companion's reminder
+ *   window — a small always-on-top card with the action buttons, or a native
+ *   notification where those carry buttons — when the companion is up. The
+ *   companion reports clicks and actions back over its control channel, and
+ *   the plugin hands them to the dispatcher.
  *
  * All injections are optional, so the plugin activates in any composition
  * and contributes whatever the running profile provides.
@@ -135,7 +136,7 @@ async function sendToSession(deps, sessionId, text) {
  * @param ctx - Host plugin context.
  * @param config - the Loader row's config: `{ hotkey?, companion?, companionExecutable? }`
  *   for the quick-capture window (see ./quick-host.js), plus the reminder
- *   settings `{ defaultRemindOffsetMin?, quietHours?, snoozeMinutes?, language? }`
+ *   settings `{ defaultRemindOffsetMin?, quietHours?, snoozeMinutes?, language?, reminderChannel? }`
  *   (see ./reminders.js `reminderConfig`).
  */
 export function apply(ctx, config) {
@@ -161,7 +162,15 @@ export function apply(ctx, config) {
         if (typeof send !== 'function') return false
         return message.kind === 'close'
           ? send({ type: 'notify-close', id: message.id })
-          : send({ type: 'notify', id: message.id, title: message.title, body: message.body, actions: message.actions })
+          : send({
+            type: 'notify',
+            id: message.id,
+            app: message.app,
+            title: message.title,
+            body: message.body,
+            actions: message.actions,
+            channel: reminders.channel,
+          })
       },
       snoozeMinutes: reminders.snoozeMinutes,
       quietHours: reminders.quietHours,

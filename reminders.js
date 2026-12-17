@@ -1,33 +1,41 @@
 /**
- * Due-time reminders: the pure schedule arithmetic and the Host-side
- * dispatcher that fires them (design B of docs/REMINDER-DESIGN.zh.md).
+ * Time reminders: the pure schedule arithmetic and the Host-side dispatcher
+ * that fires them (design B of docs/REMINDER-DESIGN.zh.md).
  *
- * A todo carries an optional `remind: { offsetMin }` rule (store.js). Its
- * reminder fires `offsetMin` minutes before its anchor — the due time, or
- * the start time when there is no due — and the dispatcher records the
- * delivery as `remindedAt` on the todo, so one reminder fires once per
- * anchor. Moving the anchor (edit, reschedule, postpone) clears the stamp
- * and re-arms it; a snoozed reminder keeps the todo's `snoozeUntil` and
- * fires again then. Everything the dispatcher decides lives on the todo, so
- * a Host restart resumes from the file: a reminder whose point passed while
- * the Host was down is simply due at the next tick.
+ * A todo carries an optional `remind: { offsetMin, at? }` rule (store.js).
+ * Its reminder fires `offsetMin` minutes before each anchor the rule names:
+ * the start time — the way a calendar event reminds, "time to begin" — the
+ * due time, or both. Without `at` the anchor is chosen by the todo: its
+ * start time when it has one, else its due time, so a generated time block
+ * (09:00–10:00) reminds at 09:00 and a deadline-only todo at its deadline.
+ * The dispatcher records each delivery as a `reminded[kind]` stamp on the
+ * todo, so every anchor fires once. Moving an anchor (edit, reschedule,
+ * postpone) clears the stamps and re-arms them; a snoozed reminder keeps
+ * the todo's `snoozeUntil` / `snoozeKind` and fires again then as that
+ * anchor. Everything the dispatcher decides lives on the todo, so a Host
+ * restart resumes from the file: a reminder whose point passed while the
+ * Host was down is simply due at the next tick.
  *
- * The pure half (trigger, next point, the due set, the notification text,
- * quiet hours) has no collaborators and is unit-tested directly. The
- * dispatcher half (`createReminderDispatcher`) owns exactly one timer for
- * the earliest next point, re-armed after every store revision (the same
- * revisions the panel's SSE route streams), and batches everything due in
- * one tick into one notification — a plan whose five steps share a due time
- * is one toast, not five. Its collaborators (clock, timers, the notify
- * sink) are injected, so the tests drive it without waiting.
+ * The pure half (anchors, triggers, next point, the due set, the
+ * notification text, quiet hours) has no collaborators and is unit-tested
+ * directly. The dispatcher half (`createReminderDispatcher`) owns exactly
+ * one timer for the earliest next point, re-armed after every store revision
+ * (the same revisions the panel's SSE route streams), and batches everything
+ * due in one tick into one notification — a plan whose five steps share a
+ * start time is one card, not five. Its collaborators (clock, timers, the
+ * notify sink) are injected, so the tests drive it without waiting.
  *
  * Delivery is the caller's business: `notify({ kind: 'show', … })` reaches
- * the companion's native toast (or the panel's fallback), and
- * `notify({ kind: 'close', id })` recalls a toast whose todos were finished
- * or removed elsewhere. Toast actions come back through `onAction`:
- * index 0 completes every todo of that toast, index 1 snoozes them.
+ * the companion's reminder card (a small always-on-top window at the
+ * bottom-right of the screen with the action buttons; a native notification
+ * on macOS or on request), and `notify({ kind: 'close', id })` recalls a
+ * card whose todos were finished or removed elsewhere. The card's actions
+ * come back through `onAction`: index 0 completes every todo of that
+ * delivery, index 1 postpones them by the snooze interval (their time moves
+ * with it, so the reminder fires again at the new time), index 2 postpones
+ * them to tomorrow.
  */
-import { MAX_REMIND_OFFSET_MIN } from './store.js'
+import { MAX_REMIND_OFFSET_MIN, remindAnchorsOf } from './store.js'
 
 /** The offsets the panel's segmented control offers, in minutes. */
 export const REMIND_OFFSETS = [0, 10, 30, 60, 1440]
@@ -37,42 +45,76 @@ export const DEFAULT_SNOOZE_MIN = 10
 export const MIN_TIMER_MS = 250
 /** Longest delay a timer takes (setTimeout's 32-bit cap); longer waits re-arm. */
 export const MAX_TIMER_MS = 2 ** 31 - 1
-/** Toast action indices, in the order the notification lists them. */
+/** Card action indices, in the order the notification lists them. */
 export const ACTION_COMPLETE = 0
 export const ACTION_SNOOZE = 1
+export const ACTION_POSTPONE = 2
 
-/** The anchor a todo's reminder counts back from: its due time, else its start time. */
-export function remindAnchor(todo) {
-  return todo.due !== undefined ? todo.due : todo.start
+/** The time of one anchor kind on a todo: `start` → its start time, else its due time. */
+export function anchorTime(todo, kind) {
+  return kind === 'start' ? todo.start : todo.due
 }
 
-/** The moment one todo's reminder fires — anchor minus offset — or undefined without a rule or anchor. */
-export function remindTrigger(todo) {
-  if (todo.remind === undefined) return undefined
-  const anchor = remindAnchor(todo)
+/**
+ * The moment one anchor's reminder fires — its time minus the offset — or
+ * undefined when the todo has no rule or no such time. Without `kind`, the
+ * earliest anchor not yet delivered.
+ */
+export function remindTrigger(todo, kind) {
+  if (todo === undefined || todo === null || todo.remind === undefined) return undefined
+  if (kind === undefined) {
+    let best
+    for (const one of remindAnchorsOf(todo)) {
+      if (todo.reminded !== undefined && todo.reminded[one] !== undefined) continue
+      const trigger = remindTrigger(todo, one)
+      if (trigger !== undefined && (best === undefined || trigger < best)) best = trigger
+    }
+    return best
+  }
+  const anchor = anchorTime(todo, kind)
   return anchor === undefined ? undefined : anchor - todo.remind.offsetMin * 60000
 }
 
 /**
  * When the dispatcher next has to act on one todo: a pending snooze wins,
- * then the trigger while the reminder has not been delivered yet; undefined
- * once delivered, or for a done todo, or one without a rule. A time at or
- * before `now` means "due now".
+ * then the earliest anchor whose reminder has not been delivered yet;
+ * undefined once every anchor is delivered, or for a done todo, or one
+ * without a rule. A time at or before `now` means "due now".
  */
 export function nextReminderAt(todo, now) {
   if (todo.done || todo.remind === undefined) return undefined
   if (todo.snoozeUntil !== undefined) return todo.snoozeUntil <= now ? now : todo.snoozeUntil
-  if (todo.remindedAt !== undefined) return undefined
   const trigger = remindTrigger(todo)
   if (trigger === undefined) return undefined
   return trigger <= now ? now : trigger
 }
 
-/** The open todos whose reminder is due at `now`, earliest anchor first. */
+/**
+ * The anchors of one todo whose reminder is due now: the snoozed anchor
+ * when a snooze has elapsed, else every undelivered anchor at or past its
+ * trigger. Empty when nothing is due.
+ */
+export function dueKinds(todo, now) {
+  if (todo.done || todo.remind === undefined) return []
+  if (todo.snoozeUntil !== undefined) return todo.snoozeUntil <= now ? [todo.snoozeKind === 'start' ? 'start' : 'due'] : []
+  const kinds = []
+  for (const kind of remindAnchorsOf(todo)) {
+    if (todo.reminded !== undefined && todo.reminded[kind] !== undefined) continue
+    const trigger = remindTrigger(todo, kind)
+    if (trigger !== undefined && trigger <= now) kinds.push(kind)
+  }
+  return kinds
+}
+
+/**
+ * The open todos with a reminder due at `now`, as `[{ todo, kinds }]` with
+ * the anchors that fired, earliest anchor first.
+ */
 export function dueReminders(todos, now) {
   return todos
-    .filter((todo) => { const at = nextReminderAt(todo, now); return at !== undefined && at <= now })
-    .sort((left, right) => (remindAnchor(left) ?? 0) - (remindAnchor(right) ?? 0))
+    .map((todo) => ({ todo, kinds: dueKinds(todo, now) }))
+    .filter((entry) => entry.kinds.length > 0)
+    .sort((left, right) => (anchorTime(left.todo, left.kinds[0]) ?? 0) - (anchorTime(right.todo, right.kinds[0]) ?? 0))
 }
 
 /** The earliest next reminder over the list, or undefined when nothing is pending. */
@@ -150,14 +192,18 @@ export const REMINDER_LABELS = {
     app: '计划助手',
     dueNow: '到期了',
     dueSoon: '即将到期',
-    starting: '开始时间到了',
+    startingNow: '开始时间到了',
+    startingSoon: '即将开始',
     digest: '{count} 项待办到期',
+    digestStart: '{count} 项待办开始',
+    digestMixed: '{count} 项提醒',
     dueAt: '{time} 到期',
     startsAt: '{time} 开始',
     plan: '计划：{title}',
     snoozed: '已稍后提醒',
     complete: '完成',
-    snooze: '稍后 {minutes} 分钟',
+    snooze: '推迟 {minutes} 分钟',
+    postpone: '推迟到明天',
     more: '…等 {count} 项',
     join: '、',
     colon: '：',
@@ -166,14 +212,18 @@ export const REMINDER_LABELS = {
     app: 'Plan assistant',
     dueNow: 'Due now',
     dueSoon: 'Due soon',
-    starting: 'Starting now',
+    startingNow: 'Starting now',
+    startingSoon: 'Starting soon',
     digest: '{count} todos due',
+    digestStart: '{count} todos starting',
+    digestMixed: '{count} reminders',
     dueAt: 'due {time}',
     startsAt: 'starts {time}',
     plan: 'Plan: {title}',
     snoozed: 'snoozed',
     complete: 'Done',
-    snooze: 'Snooze {minutes} min',
+    snooze: 'Postpone {minutes} min',
+    postpone: 'Postpone to tomorrow',
     more: '… and {count} more',
     join: ', ',
     colon: ': ',
@@ -193,65 +243,83 @@ export function labelsFor(language) {
 /**
  * The reminder settings from the Loader row's config: the default offset for
  * new timed todos (a number; null adds none; unset means 0, at the due
- * time), the quiet window, the snooze length, and the toast language.
- * Malformed values fall back to the defaults rather than refusing the row.
+ * time), the quiet window, the snooze length, the notification language, and
+ * the companion's delivery channel (`auto` — its own toast window on
+ * Windows and Linux, native notifications on macOS — or `window` / `native`
+ * to force one). Malformed values fall back to the defaults rather than
+ * refusing the row.
  */
 export function reminderConfig(config) {
   const source = config !== null && typeof config === 'object' ? config : {}
   const offset = source.defaultRemindOffsetMin
   const snooze = source.snoozeMinutes
+  const channel = source.reminderChannel
   return {
     defaultRemindOffsetMin: offset === null ? null
       : Number.isFinite(offset) && offset >= 0 && offset <= MAX_REMIND_OFFSET_MIN ? Math.round(offset) : 0,
     quietHours: quietBounds(source.quietHours) === undefined ? undefined : { from: source.quietHours.from, to: source.quietHours.to },
     snoozeMinutes: Number.isFinite(snooze) && snooze >= 1 && snooze <= 1440 ? Math.round(snooze) : DEFAULT_SNOOZE_MIN,
     language: source.language === 'en' ? 'en' : 'zh',
+    channel: channel === 'window' || channel === 'native' ? channel : 'auto',
   }
 }
 
 /**
- * One notification for the todos due in this tick. A single todo gets its
- * own line with its anchor time and plan; several share one digest naming
+ * One notification for the reminders due in this tick. A single todo gets
+ * its own line, worded for the anchor that fired — "time to start" or
+ * "due" — with its anchor time and plan; several share one digest naming
  * the first few, so a batch never becomes a burst.
- * @param due - the due todos (`dueReminders`).
- * @param options - `{ id, now, labels, planTitleOf, snoozed? }`.
- * @returns `{ id, todoIds, title, body, actions }`.
+ * @param entries - `[{ todo, kinds }]` from `dueReminders`.
+ * @param options - `{ id, now, labels, planTitleOf, snoozed?, snoozeMinutes? }`.
+ * @returns `{ id, app, todoIds, entries: [{ id, kinds }], title, body, actions }`.
  */
-export function buildNotification(due, options = {}) {
+export function buildNotification(entries, options = {}) {
   const labels = options.labels ?? REMINDER_LABELS.zh
   const planTitleOf = typeof options.planTitleOf === 'function' ? options.planTitleOf : () => undefined
   const id = options.id ?? 'plan-reminder-' + (options.now ?? Date.now()).toString(36)
-  if (due.length === 0) return { id, todoIds: [], title: labels.app, body: '', actions: [] }
+  const actions = [
+    labels.complete,
+    fill(labels.snooze, { minutes: options.snoozeMinutes ?? DEFAULT_SNOOZE_MIN }),
+    labels.postpone,
+  ]
+  if (entries.length === 0) return { id, app: labels.app, todoIds: [], entries: [], title: labels.app, body: '', actions }
   const snoozed = options.snoozed === true
-  const line = (todo) => {
+  const kindOf = (entry) => (entry.kinds[0] === 'start' ? 'start' : 'due')
+  const headOf = (entry) => {
+    const soon = entry.todo.remind.offsetMin > 0 && !snoozed
+    if (kindOf(entry) === 'start') return soon ? labels.startingSoon : labels.startingNow
+    return soon ? labels.dueSoon : labels.dueNow
+  }
+  const line = (entry) => {
+    const todo = entry.todo
     const parts = []
-    if (todo.due !== undefined) {
-      parts.push(todo.remind.offsetMin === 0 || snoozed ? labels.dueAt : labels.dueSoon + ' · ' + labels.dueAt)
-      parts[parts.length - 1] = fill(parts[parts.length - 1], { time: clockLabel(todo.due) })
-    } else {
-      parts.push(fill(labels.startsAt, { time: clockLabel(todo.start) }))
-    }
+    if (kindOf(entry) === 'start') parts.push(fill(labels.startsAt, { time: clockLabel(todo.start) }))
+    else parts.push(fill(labels.dueAt, { time: clockLabel(todo.due) }))
     const plan = todo.planId !== undefined ? planTitleOf(todo.planId) : undefined
     if (plan !== undefined) parts.push(fill(labels.plan, { title: plan }))
     return parts.join(' · ')
   }
   let title
   let body
-  if (due.length === 1) {
-    const todo = due[0]
-    title = (snoozed ? labels.snoozed + labels.colon : '') + (todo.due === undefined ? labels.starting : todo.remind.offsetMin === 0 || snoozed ? labels.dueNow : labels.dueSoon) + labels.colon + todo.text
-    body = line(todo)
+  if (entries.length === 1) {
+    const entry = entries[0]
+    title = (snoozed ? labels.snoozed + labels.colon : '') + headOf(entry) + labels.colon + entry.todo.text
+    body = line(entry)
   } else {
-    title = fill(labels.digest, { count: due.length })
-    const shown = due.slice(0, 5).map((todo) => todo.text)
-    body = shown.join(labels.join) + (due.length > 5 ? labels.more.replace('{count}', String(due.length - 5)) : '')
+    const starts = entries.filter((entry) => kindOf(entry) === 'start').length
+    const template = starts === entries.length ? labels.digestStart : starts === 0 ? labels.digest : labels.digestMixed
+    title = fill(template, { count: entries.length })
+    const shown = entries.slice(0, 5).map((entry) => entry.todo.text)
+    body = shown.join(labels.join) + (entries.length > 5 ? labels.more.replace('{count}', String(entries.length - 5)) : '')
   }
   return {
     id,
-    todoIds: due.map((todo) => todo.id),
+    app: labels.app,
+    todoIds: entries.map((entry) => entry.todo.id),
+    entries: entries.map((entry) => ({ id: entry.todo.id, kinds: entry.kinds.slice() })),
     title,
     body,
-    actions: [labels.complete, fill(labels.snooze, { minutes: options.snoozeMinutes ?? DEFAULT_SNOOZE_MIN })],
+    actions,
   }
 }
 
@@ -271,10 +339,10 @@ export function createReminderDispatcher(options) {
   const now = typeof options.now === 'function' ? options.now : () => Date.now()
   const setTimer = options.setTimer ?? setTimeout
   const clearTimer = options.clearTimer ?? clearTimeout
-  // Toast id → todo ids, and the reverse for recalls: a toast is closed
-  // once every todo it named is done or gone.
-  const toastTodos = new Map()
-  const todoToasts = new Map()
+  // Card id → todo ids, and the reverse for recalls: a card is closed once
+  // every todo it named is done or gone.
+  const cardTodos = new Map()
+  const todoCards = new Map()
   let timer = null
   let sequence = 0
   let disposed = false
@@ -301,27 +369,34 @@ export function createReminderDispatcher(options) {
     if (timer !== undefined && timer !== null && typeof timer.unref === 'function') timer.unref()
   }
 
-  /** Close the toasts whose todos are all finished or gone; called on every revision. */
+  /** Close the cards whose todos are all finished or gone; called on every revision. */
   function recallFinished() {
     const todos = store.listTodos()
-    for (const [todoId, toastId] of todoToasts) {
+    for (const [todoId, cardId] of todoCards) {
       const todo = todos.find((one) => one.id === todoId)
       if (todo !== undefined && !todo.done) continue
-      todoToasts.delete(todoId)
-      const ids = toastTodos.get(toastId)
+      todoCards.delete(todoId)
+      const ids = cardTodos.get(cardId)
       if (ids === undefined) continue
-      toastTodos.set(toastId, ids.filter((one) => one !== todoId))
-      if (toastTodos.get(toastId).length === 0) {
-        toastTodos.delete(toastId)
-        notify({ kind: 'close', id: toastId })
+      cardTodos.set(cardId, ids.filter((one) => one !== todoId))
+      if (cardTodos.get(cardId).length === 0) {
+        cardTodos.delete(cardId)
+        notify({ kind: 'close', id: cardId })
       }
     }
   }
 
+  /** Forget a card and every todo it named (its todos were acted on elsewhere). */
+  function forgetCard(cardId) {
+    const ids = cardTodos.get(cardId)
+    if (ids !== undefined) for (const id of ids) todoCards.delete(id)
+    cardTodos.delete(cardId)
+  }
+
   /**
-   * Fire everything due: stamp the todos (one revision — the panel's SSE
-   * picks it up at once), send one notification, re-arm. Inside the quiet
-   * window nothing fires and the next point waits for its end.
+   * Fire everything due: stamp the todos per anchor (one revision — the
+   * panel's SSE picks it up at once), send one notification, re-arm. Inside
+   * the quiet window nothing fires and the next point waits for its end.
    * @returns the notification that went out, or null.
    */
   function tick() {
@@ -331,8 +406,8 @@ export function createReminderDispatcher(options) {
     const due = dueReminders(store.listTodos(), at)
     if (due.length === 0) { arm(); return null }
     // Read before the stamps: markReminded clears the snooze it delivers.
-    const snoozed = due.every((todo) => todo.snoozeUntil !== undefined)
-    store.markReminded(due.map((todo) => todo.id), at)
+    const snoozed = due.every((entry) => entry.todo.snoozeUntil !== undefined)
+    store.markReminded(due.map((entry) => ({ id: entry.todo.id, kinds: entry.kinds })), at)
     sequence += 1
     const note = buildNotification(due, {
       id: 'plan-reminder-' + at.toString(36) + '-' + sequence.toString(36),
@@ -342,32 +417,30 @@ export function createReminderDispatcher(options) {
       snoozeMinutes,
       snoozed,
     })
-    for (const todoId of note.todoIds) todoToasts.set(todoId, note.id)
-    toastTodos.set(note.id, note.todoIds.slice())
+    for (const entry of note.entries) todoCards.set(entry.id, note.id)
+    cardTodos.set(note.id, note.todoIds.slice())
     notify({ kind: 'show', ...note })
     arm()
     return note
   }
 
   /**
-   * A toast action: index 0 completes the toast's todos and recalls the
-   * toast; index 1 snoozes them. Returns whether the toast was known.
+   * A card action: index 0 completes the card's todos and recalls the
+   * card; index 1 postpones them by the snooze interval — the todo's time
+   * moves with it, so the row shows the new time and the reminder fires
+   * again then; index 2 postpones them to tomorrow. Returns whether the
+   * card was known.
    */
-  function onAction(toastId, actionIndex) {
-    const ids = toastTodos.get(toastId)
+  function onAction(cardId, actionIndex) {
+    const ids = cardTodos.get(cardId)
     if (ids === undefined || ids.length === 0) return false
-    if (actionIndex === ACTION_COMPLETE) {
-      store.setDoneMany(ids, true)
-      notify({ kind: 'close', id: toastId })
-      for (const id of ids) todoToasts.delete(id)
-      toastTodos.delete(toastId)
-      return true
-    }
-    if (actionIndex === ACTION_SNOOZE) {
-      store.snoozeReminder(ids, now() + snoozeMinutes * 60000)
-      return true
-    }
-    return false
+    if (actionIndex === ACTION_COMPLETE) store.setDoneMany(ids, true)
+    else if (actionIndex === ACTION_SNOOZE) store.shiftMinutes(ids, snoozeMinutes)
+    else if (actionIndex === ACTION_POSTPONE) store.postpone(ids, 1) // to tomorrow, keeping clock times — the panel's postpone semantics
+    else return false
+    notify({ kind: 'close', id: cardId })
+    forgetCard(cardId)
+    return true
   }
 
   const unsubscribe = store.subscribe(() => { recallFinished(); arm() })
@@ -376,8 +449,8 @@ export function createReminderDispatcher(options) {
     tick,
     arm,
     onAction,
-    /** The toast id a todo is currently shown under, if any. */
-    toastOf: (todoId) => todoToasts.get(todoId),
+    /** The card id a todo is currently shown under, if any. */
+    toastOf: (todoId) => todoCards.get(todoId),
     dispose() {
       disposed = true
       disarm()

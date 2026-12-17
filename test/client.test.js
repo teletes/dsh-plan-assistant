@@ -183,26 +183,49 @@ test('the smart input parses dates, ranges, repeats, until, and plans', () => {
   const afternoon = parseSmartInput('后天下午3点 开组会', plans, today)
   assert.equal(afternoon.text, '开组会')
   assert.equal(afternoon.date, '2026-12-15')
-  assert.equal(afternoon.end, '15:00')
+  assert.equal(afternoon.start, '15:00', 'a bare clock is a point in time: the start')
+  assert.equal(afternoon.end, null)
 
   const dated = parseSmartInput('12月20号上午10点 模拟面试', plans, today)
   assert.equal(dated.text, '模拟面试')
   assert.equal(dated.date, '2026-12-20')
-  assert.equal(dated.end, '10:00')
+  assert.equal(dated.start, '10:00')
 
   const iso = parseSmartInput('2026-12-20 10:00 开会', plans, today)
   assert.equal(iso.date, '2026-12-20')
-  assert.equal(iso.end, '10:00')
+  assert.equal(iso.start, '10:00')
   assert.equal(iso.text, '开会')
 
   const midnight = parseSmartInput('晚上12点睡觉', plans, today)
-  assert.equal(midnight.end, '23:59')
+  assert.equal(midnight.start, '23:59')
   assert.equal(midnight.text, '睡觉')
 
   const single = parseSmartInput('晚上9点复盘', plans, today)
-  assert.equal(single.end, '21:00')
+  assert.equal(single.start, '21:00')
   assert.equal(single.date, null)
   assert.equal(single.text, '复盘')
+
+  // The user's case: a reminder at a point in time lands on the start, and
+  // the reminder rule (the store's default) then fires at that start.
+  const dinner = parseSmartInput('晚上7点半提醒我吃饭', plans, today)
+  assert.equal(dinner.start, '19:30')
+  assert.equal(dinner.end, null)
+  assert.equal(dinner.text, '提醒我吃饭')
+  // Deadline markers keep the clock as the due time, and leave the title clean.
+  const before = parseSmartInput('周五晚上7点半前交报告', plans, today)
+  assert.equal(before.end, '19:30')
+  assert.equal(before.start, null)
+  assert.equal(before.text, '交报告')
+  const before2 = parseSmartInput('7点半之前交报告', plans, today)
+  assert.equal(before2.end, '07:30', 'no part-of-day word, so the clock stays as written')
+  assert.equal(before2.text, '交报告')
+  const cutoff = parseSmartInput('截止晚上7点半交报告', plans, today)
+  assert.equal(cutoff.end, '19:30')
+  assert.equal(cutoff.text, '交报告')
+  // "前往" is a verb, not a deadline: the clock stays a start and 前往 stays.
+  const heading = parseSmartInput('晚上7点半前往机场', plans, today)
+  assert.equal(heading.start, '19:30')
+  assert.equal(heading.text, '前往机场')
 
   // A date word inside the title (followed by 的) is not consumed.
   const titled = parseSmartInput('准备明天的面试', plans, today)
@@ -646,39 +669,44 @@ test('the reminder helpers mirror the Host arithmetic and the dictionary carries
   const hour = 3600 * 1000
   const todos = [
     { id: 'a', text: 'soon', done: false, due: now + 2 * hour, remind: { offsetMin: 30 } },
-    { id: 'b', text: 'delivered', done: false, due: now + 2 * hour, remind: { offsetMin: 0 }, remindedAt: now - hour },
-    { id: 'c', text: 'snoozed', done: false, due: now - hour, remind: { offsetMin: 0 }, remindedAt: now - hour, snoozeUntil: now + 10 * 60 * 1000 },
+    { id: 'b', text: 'delivered', done: false, due: now + 2 * hour, remind: { offsetMin: 0 }, reminded: { due: now - hour } },
+    { id: 'c', text: 'snoozed', done: false, due: now - hour, remind: { offsetMin: 0 }, reminded: { due: now - hour }, snoozeUntil: now + 10 * 60 * 1000, snoozeKind: 'due' },
     { id: 'd', text: 'done', done: true, due: now + hour, remind: { offsetMin: 0 } },
     { id: 'e', text: 'far', done: false, start: now + 30 * hour, remind: { offsetMin: 60 } },
     { id: 'f', text: 'plain', done: false, due: now + hour },
+    { id: 'g', text: 'block', done: false, start: now + 3 * hour, due: now + 4 * hour, remind: { offsetMin: 0, at: 'both' }, reminded: { start: now + 3 * hour } },
+    { id: 'h', text: 'block default', done: false, start: now + 5 * hour, due: now + 6 * hour, remind: { offsetMin: 0 } },
   ]
   for (const todo of todos) {
     assert.equal(remindTriggerOf(todo), remindTrigger(todo), 'trigger of ' + todo.id)
     assert.equal(nextReminderOf(todo, now), nextReminderAt(todo, now), 'next of ' + todo.id)
   }
-  sameJson(upcomingReminders(todos, now).map(({ todo }) => todo.id), ['c', 'a'])
-  sameJson(upcomingReminders(todos, now, 48).map(({ todo }) => todo.id), ['c', 'a', 'e'])
+  sameJson(upcomingReminders(todos, now).map(({ todo, kind }) => todo.id + ':' + kind), ['c:due', 'a:due', 'g:due', 'h:start'])
+  sameJson(upcomingReminders(todos, now, 48).map(({ todo, kind }) => todo.id + ':' + kind), ['c:due', 'a:due', 'g:due', 'h:start', 'e:start'])
   const t = (key, values) => key + (values ? ':' + Object.values(values).join(',') : '')
   assert.equal(remindOffsetLabel(0, t), 'remind.at')
   assert.equal(remindOffsetLabel(10, t), 'remind.before:10')
   assert.equal(remindOffsetLabel(60, t), 'remind.before.hour')
   assert.equal(remindOffsetLabel(1440, t), 'remind.before.day')
-  // freshReminders: a delivery is a stamp that grew; first sight is history.
+  // freshReminders: a delivery is an anchor stamp that grew; first sight is history.
   const { freshReminders } = loadHelpers()
   const seen = new Map()
-  const base = [{ id: 'a', done: false, remind: { offsetMin: 0 } }, { id: 'b', done: false, remind: { offsetMin: 0 }, remindedAt: now - 2 * hour }]
+  const base = [{ id: 'a', done: false, remind: { offsetMin: 0 } }, { id: 'b', done: false, remind: { offsetMin: 0 }, reminded: { due: now - 2 * hour } }]
   sameJson(freshReminders(base, seen, now), [], 'nothing new on the first look, whatever stamps exist')
   sameJson([...seen.entries()].sort(), [['a', 0], ['b', now - 2 * hour]])
   const delivered = [
-    { id: 'a', done: false, remind: { offsetMin: 0 }, remindedAt: now - 1000 },
-    { id: 'b', done: false, remind: { offsetMin: 0 }, remindedAt: now - 2 * hour },
+    { id: 'a', done: false, start: now - 1000, remind: { offsetMin: 0 }, reminded: { start: now - 1000 } },
+    { id: 'b', done: false, remind: { offsetMin: 0 }, reminded: { due: now - 2 * hour } },
   ]
-  sameJson(freshReminders(delivered, seen, now).map((todo) => todo.id), ['a'], 'a stamp that grew just now is a delivery; an old unchanged stamp is not')
+  sameJson(freshReminders(delivered, seen, now).map(({ todo, kind }) => todo.id + ':' + kind), ['a:start'], 'a stamp that grew just now is a delivery, naming its anchor; an old unchanged stamp is not')
   sameJson(freshReminders(delivered, seen, now), [], 'the same stamp is not delivered twice')
+  const bothNow = [{ id: 'a', done: false, remind: { offsetMin: 0 }, reminded: { start: now - 1000, due: now - 500 } }]
+  sameJson(freshReminders(bothNow, seen, now).map(({ todo, kind }) => todo.id + ':' + kind), ['a:due'], 'the newer anchor is the delivery')
   sameJson(freshReminders([], seen, now), [])
   assert.equal(seen.size, 0, 'todos that left the list are forgotten')
   const { dict } = captureLocale()
-  for (const key of ['remind.label', 'remind.none', 'remind.at', 'remind.before', 'remind.before.hour', 'remind.before.day',
+  for (const key of ['remind.label', 'remind.none', 'remind.anchor', 'remind.anchor.start', 'remind.anchor.due', 'remind.anchor.both',
+    'remind.kind.start', 'remind.kind.due', 'remind.at', 'remind.before', 'remind.before.hour', 'remind.before.day',
     'remind.badge', 'remind.fired', 'remind.snoozed', 'remind.snooze', 'remind.digest', 'remind.upcoming',
     'remind.upcoming.none', 'remind.upcoming.hint', 'remind.companion.ready', 'remind.companion.missing', 'remind.companion.refused', 'remind.browser.enable']) {
     assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)

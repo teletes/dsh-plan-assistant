@@ -9,7 +9,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "tool.js", "routes.js", "store.js", "reminders.js", "prompt.js", "activity.js", "quick-host.js", "shared.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "quick", "companion/main.js", "companion/preload.js", "companion/package.json", "test", "testkit"],
+  "files": ["index.js", "tool.js", "routes.js", "store.js", "reminders.js", "prompt.js", "activity.js", "quick-host.js", "shared.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "quick", "companion/main.js", "companion/preload.js", "companion/toast.js", "companion/toast.html", "companion/toast-preload.js", "companion/package.json", "test", "testkit"],
   "scripts": {
     "test": "node --test"
   },

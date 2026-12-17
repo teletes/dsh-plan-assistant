@@ -35,38 +35,42 @@ The `auth` URL is the Host origin's root carrying the process launch token;
 the window navigates to it once to obtain the signed cookie, then loads the
 quick page.
 
-## Reminders (native notifications)
+## Reminders (desktop notification cards)
 
-Due-time reminders are scheduled by the Host (`../reminders.js`) and offered
-here as native toasts, so they show while the DSH window is closed. After
-`ready` the companion reports `{"type":"notify-capability","supported":…,"actions":…}`;
-every toast then reports `notify-shown`, `notify-click` (the companion
+Due-time reminders are scheduled by the Host (`../reminders.js`) and shown
+here, so they appear while the DSH window is closed. After `ready` the
+companion reports `{"type":"notify-capability","supported":true,"actions":true,"native":…,"channel":"window"|"native"}`;
+every reminder then reports `notify-shown`, `notify-click` (the companion
 already focused the DSH window through `dsh://open`), `notify-action` with
-the pressed `actionIndex` (0 = complete, 1 = snooze — the Host owns the
-meaning) or `notify-failed` with the OS's reason, which the Host records on
-its status route (`notify.error`) so the panel can explain and fall back to
-its own banner. `notify-close` recalls a toast whose todos were finished
-elsewhere; the id is the toast's Tag on Windows.
+the pressed `actionIndex` (0 = complete, 1 = snooze, 2 = postpone — the Host
+owns the meaning), `notify-closed` when its card left, or `notify-failed`
+with a reason. `notify-close` recalls a reminder whose todos were finished
+elsewhere.
 
-Two platform facts shape this:
+**The default channel on Windows and Linux is the companion's own card**
+(`toast.js` + `toast.html` + `toast-preload.js`): a frameless, transparent,
+always-on-top window at the bottom-right of the display the cursor is on,
+shown with `showInactive()` so nothing the user is typing is interrupted.
+It carries the action buttons, closes on an action, the ×, a click (which
+also opens DSH), or after 45 seconds, and at most three stack at once. It
+does not depend on the OS notification toggle — which matters because
+Windows refuses toasts from an unpackaged `electron.exe` whenever
+notifications are off (`WPN_E_NOTIFICATION_TYPE_DISABLED`, `0x803E0114`),
+and because Electron 33 gives native toasts no buttons on Windows
+(`Notification.actions` is darwin-only there).
 
-- **Action buttons are macOS-only in Electron 33** (`Notification.actions`
-  is `@platform darwin` in its typings). On Windows the toast is the
-  attention-getter and the panel's banner carries the actions; the protocol
-  already carries `actions`, so a newer Electron shows them without a change.
-- **Windows must have notifications on** — globally (Settings → System →
-  Notifications) and for this app. With them off, every toast fails with
-  `WPN_E_NOTIFICATION_TYPE_DISABLED` (`0x803E0114`), which the Host treats
-  as "companion not toasting" and shows the banner alone. Electron's
-  documentation also notes that an unpackaged `electron.exe` may need a
-  Start Menu shortcut registering its Application User Model ID before
-  Windows shows its toasts; `testkit/toast-probe.cjs` tells which case
-  applies on a machine:
+Native OS notifications are used when the Host sends `channel: "native"`
+(the plugin config `reminderChannel: "native"`), or on macOS with the
+default `auto`, where their buttons work. `channel: "window"` forces the
+card. `testkit/toast-probe.cjs` (run with the companion's electron.exe)
+diagnoses whether a machine shows native toasts at all — Electron's
+documentation notes that an unpackaged `electron.exe` may need a Start Menu
+shortcut registering its Application User Model ID before Windows shows
+them; `testkit/toast-smoke.mjs` runs the card channel end to end:
 
-  ```sh
-  # from the package root, with ELECTRON_RUN_AS_NODE unset
-  companion\node_modules\electron\dist\electron.exe testkit\toast-probe.cjs
-  ```
+```sh
+node testkit/toast-smoke.mjs       # from the package root
+```
 
 ## Install
 
@@ -78,6 +82,22 @@ If the postinstall download stalls behind a mirror, install with
 `ELECTRON_SKIP_BINARY_DOWNLOAD=1` and unpack an `electron-v33.4.11-win32-x64.zip`
 into `node_modules/electron/dist/`, then write `electron.exe` into
 `node_modules/electron/path.txt`.
+
+## "Not connected to the DSH host"
+
+The window shows that strip whenever its `/api` call is refused, and the
+status route (`/plan-assistant/quick/status`) names the reason in `pageState`
+(`http-401` = no session cookie) with the navigation trail in `events`
+(`nav start/redirect`, `http <status> … (set-cookie)`; query strings never
+appear there, the auth URL carries the launch token). The cookie is minted
+by navigating the hidden window to the Host's root with the launch token
+(`auth { url, page }`), which answers `303` with the signed cookie. One
+race is guarded against explicitly (`loadPage`): the window's initial
+`about:blank` load must finish before the auth navigation starts — a late
+`finish` from it otherwise resolves the auth navigation's promise early and
+the quick page's load cuts the token exchange short, leaving no cookie —
+and the exchange is verified by the cookie it leaves, retried twice when it
+did not.
 
 ## Manual check
 

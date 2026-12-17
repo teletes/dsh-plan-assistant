@@ -64,25 +64,33 @@ function renderItem(item, now, planTitle) {
   return mark + text + pin + priority + tags + plan + start + due + repeat + remind + note + ' (id: ' + item.id + ')'
 }
 
-/** Render one stored reminder rule for list lines: "at due" or "N min before". */
+/** Render one stored reminder rule for list lines: "at start", "30 min before due", "1 h before start and due". */
 function remindLabel(remind) {
-  if (remind.offsetMin === 0) return 'at due'
-  if (remind.offsetMin % 1440 === 0) return (remind.offsetMin / 1440) + ' day' + (remind.offsetMin === 1440 ? '' : 's') + ' before'
-  if (remind.offsetMin % 60 === 0) return (remind.offsetMin / 60) + ' h before'
-  return remind.offsetMin + ' min before'
+  const when = (offsetMin) => {
+    if (offsetMin === 0) return 'at'
+    if (offsetMin % 1440 === 0) return (offsetMin / 1440) + ' day' + (offsetMin === 1440 ? '' : 's') + ' before'
+    if (offsetMin % 60 === 0) return (offsetMin / 60) + ' h before'
+    return offsetMin + ' min before'
+  }
+  const anchor = remind.at === 'both' ? 'start and due' : remind.at === 'start' ? 'start' : 'due'
+  return when(remind.offsetMin) + ' ' + anchor
 }
 
 /**
- * Parse the tool's remind argument: `{ offsetMin }` (minutes before the due
- * time, 0 = at it) sets a rule; undefined leaves one alone; anything else
- * is refused rather than silently dropped.
+ * Parse the tool's remind argument: `{ offsetMin, at? }` (minutes before the
+ * anchor — the todo's start time when it has one, else its due time — with
+ * `at` choosing start, due, or both; 0 = at the anchor) sets a rule;
+ * undefined leaves one alone; anything else is refused rather than
+ * silently dropped.
  */
 function parseRemindArg(value) {
   if (value === undefined || value === null) return undefined
-  if (typeof value !== 'object' || !Number.isSafeInteger(value.offsetMin) || value.offsetMin < 0 || value.offsetMin > MAX_REMIND_OFFSET_MIN) {
-    throw new Error('remind must be { offsetMin: 0..' + MAX_REMIND_OFFSET_MIN + ' } — minutes before the due time')
+  const offsetOk = typeof value === 'object' && Number.isSafeInteger(value.offsetMin) && value.offsetMin >= 0 && value.offsetMin <= MAX_REMIND_OFFSET_MIN
+  const atOk = value.at === undefined || value.at === 'start' || value.at === 'due' || value.at === 'both'
+  if (!offsetOk || !atOk) {
+    throw new Error('remind must be { offsetMin: 0..' + MAX_REMIND_OFFSET_MIN + ', at?: start | due | both }')
   }
-  return { offsetMin: value.offsetMin }
+  return { offsetMin: value.offsetMin, ...(value.at !== undefined ? { at: value.at } : {}) }
 }
 
 /** Render one plan line with its step progress and deadline. */
@@ -256,7 +264,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       + 'A plan with steps derives its done state from them: complete_plan marks every step done, and finishing the last step completes the plan. '
       + 'Recurring todos: add/edit accept repeat (a rule string) — once a round\'s due time passes, the next round appears automatically as a full copy with shifted times (fixed schedule; missed rounds stay overdue and completing never shifts the schedule). '
       + 'skip discards one round to the trash while keeping the series alive; a rule change takes effect from the newest round onward. '
-      + 'remind sets a due-time reminder on a todo (minutes before its due time; 0 = at it) or on every open step of a plan — the Host delivers it as a system notification and shows it in the panel; clear: true removes it. '
+      + 'remind sets a time reminder on a todo (minutes before its start time when it has one, else before its due time; 0 = at it; at: start | due | both) or on every open step of a plan — the Host delivers it as a desktop notification card and shows it in the panel; clear: true removes it. '
       + 'To import from a file (markdown, JSON, …), read it and pass its lines as add items. '
       + 'Plan generator (only inside a generation the panel started, identified by generationId): gen_start begins, gen_fact reports one research fact, gen_ask asks 1-5 questions and ends the turn, gen_ready declares the research complete and moves the panel to drafting. '
       + 'Research and decision loop — after each answered round the agent researches again with the answers, then either asks again (at most ' + MAX_ASK_ROUNDS + ' decision rounds) or calls gen_ready — so a plan is drafted only once nothing more would change it. '
@@ -286,7 +294,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           + 'remove_plan: delete a plan to the trash; its steps become standalone todos, or go to the trash too when cascade is true. '
           + 'clear_completed: move every completed todo to the trash. '
           + 'trash: list recoverable deletions. restore: bring id/ids back from the trash. empty_trash: purge permanently. '
-          + 'remind: set a reminder minutes (default 30; 0 = at the time) before a todo\'s due time — its start time when it has no due — or before every open step of a plan; clear: true removes it. '
+          + 'remind: set a reminder minutes (default 30; 0 = at the time) before the anchor — a todo\'s start time when it has one (a time block), else its due time; at: start | due | both chooses — or before every open step of a plan; clear: true removes it. '
           + 'gen_start: begin the generation (generationId) and return its parsed fields; gen_fact: report one fact (fact, kind ok|warn|info); '
           + 'gen_ask: ask 1-5 questions (questions[]) and end the turn — the next research round starts once they are answered (at most ' + MAX_ASK_ROUNDS + ' rounds); '
           + 'gen_ready: the research is complete and nothing more needs asking — the panel moves to its drafting step; call it right before gen_draft; '
@@ -328,7 +336,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
             remind: {
               type: 'object',
               additionalProperties: false,
-              properties: { offsetMin: { type: 'number' } },
+              properties: { offsetMin: { type: 'number' }, at: { type: 'string', enum: ['start', 'due', 'both'] } },
             },
           },
         },
@@ -336,10 +344,21 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       remind: {
         type: 'object',
         additionalProperties: false,
-        description: 'Optional for add, items[], and edit: a due-time reminder `{ offsetMin }` — minutes before the '
-          + 'todo\'s due time (its start time when it has no due); 0 reminds at the time itself. The Host delivers it as a '
-          + 'system notification (also while the GUI is closed) and the panel shows it. The remind action with clear: true removes it.',
-        properties: { offsetMin: { type: 'number', required: true } },
+        description: 'Optional for add, items[], and edit: a time reminder `{ offsetMin, at? }` — minutes before the todo\'s '
+          + 'start time when it has one (a time block reminds when it is time to begin, like a calendar event), else before its due '
+          + 'time; 0 reminds at the time itself. `at` picks the anchor: start, due, or both (default: start when there is a start '
+          + 'time, else due). The Host delivers it as a desktop notification card (also while the GUI is closed) and the panel '
+          + 'shows it. The remind action with clear: true removes it.',
+        properties: {
+          offsetMin: { type: 'number', required: true },
+          at: { type: 'string', enum: ['start', 'due', 'both'] },
+        },
+      },
+      at: {
+        type: 'string',
+        enum: ['start', 'due', 'both'],
+        description: 'remind: which time the reminder counts back from — the todo\'s start time, its due time, or both. '
+          + 'Default: start when the todo has a start time (a time block), else due.',
       },
       due: {
         type: 'string',
@@ -349,7 +368,8 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       start: {
         type: 'string',
         description: 'Optional for add and edit: the todo\'s start time (same ISO 8601 form as due) for time-blocked '
-          + 'schedules; edit: "" clears it.',
+          + 'schedules. Use start for a point in time — an appointment, "remind me at 19:30" — and due for a deadline; a todo '
+          + 'with a start and no due is a point event whose reminder fires when it starts. edit: "" clears it.',
       },
       deadline: {
         type: 'string',
@@ -438,8 +458,8 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       },
       minutes: {
         type: 'number',
-        description: 'remind: minutes before the todo\'s due time (or every open step of a plan) the reminder fires '
-          + '(default 30; 0 = at the time; up to ' + MAX_REMIND_OFFSET_MIN + ').',
+        description: 'remind: minutes before the anchor (the todo\'s start time when it has one, else its due time; or every '
+          + 'open step of a plan) the reminder fires (default 30; 0 = at the time; up to ' + MAX_REMIND_OFFSET_MIN + ').',
       },
       clear: {
         type: 'boolean',
@@ -569,10 +589,15 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
                 remind: {
                   type: 'object',
                   additionalProperties: false,
-                  properties: { offsetMin: { type: 'number' } },
+                  properties: { offsetMin: { type: 'number' }, at: { type: 'string' } },
                 },
-                remindedAt: { type: 'number' },
+                reminded: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: { start: { type: 'number' }, due: { type: 'number' } },
+                },
                 snoozeUntil: { type: 'number' },
+                snoozeKind: { type: 'string' },
                 createdAt: { type: 'number' },
               },
             },
@@ -942,12 +967,14 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           const clear = args.clear === true
           const minutes = Number.isSafeInteger(args.minutes) && args.minutes >= 0 ? args.minutes : 30
           if (minutes > MAX_REMIND_OFFSET_MIN) throw new Error('minutes must be between 0 and ' + MAX_REMIND_OFFSET_MIN + ' (30 days)')
+          const at = args.at === 'start' || args.at === 'due' || args.at === 'both' ? args.at : undefined
+          if (args.at !== undefined && at === undefined) throw new Error('at must be start, due, or both')
           const todo = store.listTodos().find((item) => item.id === args.id)
           const plan = todo === undefined ? store.listPlans().find((item) => item.id === args.id) : undefined
           if (todo === undefined && plan === undefined) {
             throw new Error('no todo or plan with id ' + JSON.stringify(args.id))
           }
-          const rule = clear ? null : { offsetMin: minutes }
+          const rule = clear ? null : { offsetMin: minutes, ...(at !== undefined ? { at } : {}) }
           const byId = new Map(store.listPlans().map((one) => [one.id, one]))
           if (todo !== undefined) {
             if (!clear && todo.done) throw new Error('that todo is done; reopen it to remind about it')
