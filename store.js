@@ -7,17 +7,24 @@
  * third-party plugins use for their host-side state. A corrupt file is moved
  * aside instead of being overwritten, so its data stays recoverable.
  *
- * Schema v11 has two levels plus a safety net: `plans` are multi-day goals with
- * an optional deadline, `todos` are day-scoped tasks with optional start and
- * due times, optional notes, an optional owning plan through `planId`, an
- * optional Eisenhower-quadrant `priority` (q1 important+urgent | q2
- * important | q3 urgent | q4 neither), optional `tags`, an optional
- * `pinned` flag with an optional manual `order`, an optional `doneAt`
- * completion stamp, an optional recurring `repeat` rule, an optional time
- * reminder `remind` rule (`{ offsetMin, at? }`: minutes before the todo's
- * start time — the way a calendar event reminds — or its due time, or both)
- * with the reminder dispatcher's per-anchor `reminded` stamps and
- * `snoozeUntil` / `snoozeKind`, and `trash`
+ * Schema v12 has two levels plus a safety net and a ledger: `plans` are
+ * multi-day goals with an optional deadline, `todos` are day-scoped tasks
+ * with optional start and due times, optional notes, an optional owning plan
+ * through `planId`, an optional Eisenhower-quadrant `priority` (q1
+ * important+urgent | q2 important | q3 urgent | q4 neither), optional `tags`,
+ * an optional `pinned` flag with an optional manual `order`, an optional
+ * `doneAt` completion stamp, an optional recurring `repeat` rule, an optional
+ * time reminder `remind` rule (`{ offsetMin, at? }`: minutes before the
+ * todo's start time — the way a calendar event reminds — or its due time, or
+ * both) with the reminder dispatcher's per-anchor `reminded` stamps and
+ * `snoozeUntil` / `snoozeKind`, and `firstDue` / `postponeCount` — the first
+ * due time a todo ever had (postponing never changes it) and how often it
+ * was postponed, the two facts the statistics need to tell an on-time
+ * completion from a late one. `completions` is the append-only ledger every
+ * completion and skipped round lands in (a snapshot of the todo at that
+ * moment), so the statistics survive "clear completed" and the trash's
+ * pruning; `prefs` holds the panel's small durable preferences (the weekly
+ * review it already showed). `trash`
  * holds recently deleted records so agent and user deletions stay
  * reversible. Older schemas load transparently:
  *
@@ -30,6 +37,10 @@
  *   per-anchor `reminded` stamp of the anchor its due-anchored rule had).
  * - v3 files load without a trash list.
  * - v2 files (a flat `items` list) and the v1 todo-assistant file become todos.
+ * - pre-v12 files carry no ledger: on load every todo still done (in the
+ *   list or in the trash) with a `doneAt` becomes its completion entry, and
+ *   every todo with a due time gets `firstDue = due` — the best available
+ *   approximation of a first due time that was never recorded.
  *
  * A plan that owns steps derives its done state from them: completing the last
  * step completes the plan, reopening a step reopens it, and setting the plan
@@ -64,17 +75,22 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { computeStats } from './shared.js'
 
 /** Longest todo text or plan title kept, matching the panel input's cap. */
 export const MAX_TEXT = 500
 /** Longest notes body kept on one todo. */
 export const MAX_NOTES = 2000
 /** Storage schema version; bump when the stored shape changes. */
-const DATA_VERSION = 11
+const DATA_VERSION = 12
 /** Deleted records older than this leave the trash on load or push. */
 const TRASH_KEEP_MS = 7 * 24 * 60 * 60 * 1000
 /** Most recent deleted records the trash retains. */
 const TRASH_MAX = 50
+/** Most completion entries the ledger retains; the oldest leave first. */
+export const COMPLETIONS_MAX = 20000
+/** Completion entries older than this leave the ledger on load. */
+const COMPLETIONS_KEEP_MS = 3 * 365 * 24 * 60 * 60 * 1000
 /** Most plan-generation records kept, newest first. */
 const GENERATIONS_MAX = 20
 /** A `until` date is a plain local calendar day. */
@@ -173,8 +189,26 @@ export function sanitizePriority(raw) {
 const MAX_TAG = 24
 /** Most tags one todo carries. */
 const MAX_TAGS = 8
-/** Largest reminder offset: 30 days before the due time. */
+/** Longest reminder offset: 30 days before the due time. */
 export const MAX_REMIND_OFFSET_MIN = 43200
+/** Default length of the end time a start-only todo gets: one hour. */
+export const DEFAULT_BLOCK_MIN = 60
+
+/**
+ * The end-time length from the store options or the Loader row's config:
+ * a whole number of minutes from 5 to 720; 0 or null disables the default
+ * (a start-only todo stays a point event); anything else means 60.
+ */
+export function defaultBlockMinutes(value) {
+  if (value === null || value === 0) return 0
+  if (!Number.isFinite(value)) return DEFAULT_BLOCK_MIN
+  return Math.min(720, Math.max(5, Math.round(value)))
+}
+
+/** The end time a start-only todo gets: `start` plus the block length, or undefined when disabled. */
+export function defaultBlockEnd(start, blockMinutes) {
+  return blockMinutes > 0 && typeof start === 'number' && Number.isFinite(start) ? start + blockMinutes * 60000 : undefined
+}
 
 /** The anchors a reminder can be tied to: the todo's start time, its due time, or both. */
 export const REMIND_ANCHORS = ['start', 'due', 'both']
@@ -299,11 +333,17 @@ export function sanitizeTodo(raw, index) {
   const reminded = sanitizeReminded(raw.reminded, start !== undefined, due !== undefined, raw.remindedAt)
   const snoozeUntil = typeof raw.snoozeUntil === 'number' && Number.isFinite(raw.snoozeUntil) ? raw.snoozeUntil : undefined
   const snoozeKind = snoozeUntil !== undefined && (raw.snoozeKind === 'start' || raw.snoozeKind === 'due') ? raw.snoozeKind : 'due'
+  // The first due time a todo ever had; a record from before v12 only knows
+  // its current due time, which is the closest there is.
+  const firstDue = typeof raw.firstDue === 'number' && Number.isFinite(raw.firstDue) ? raw.firstDue : due
+  const postponeCount = Number.isInteger(raw.postponeCount) && raw.postponeCount > 0 ? raw.postponeCount : 0
   return {
     id: typeof raw.id === 'string' && raw.id !== '' ? raw.id : 'plan-' + index + '-' + Math.random().toString(36).slice(2, 10),
     text,
     ...(start !== undefined ? { start } : {}),
     ...(due !== undefined ? { due } : {}),
+    ...(firstDue !== undefined ? { firstDue } : {}),
+    ...(postponeCount > 0 ? { postponeCount } : {}),
     ...(planId !== undefined ? { planId } : {}),
     ...(notes !== undefined ? { notes } : {}),
     ...(repeat !== undefined ? { repeat } : {}),
@@ -354,6 +394,103 @@ export function sanitizeTrash(raw) {
   return entries
 }
 
+/** The two ledger entry kinds: a completion, or a skipped round of a recurring todo. */
+export const COMPLETION_KINDS = ['complete', 'skip']
+
+/**
+ * Accept one completion-ledger entry or reject it: `{ id, kind, todoId, at,
+ * text?, priority?, tags?, planId?, start?, due?, firstDue?, repeatFreq?,
+ * postponeCount?, createdToDoneMs? }` — the todo as it was when it was
+ * completed (or skipped). Only what the statistics read is kept.
+ */
+export function sanitizeCompletion(raw, index) {
+  if (typeof raw !== 'object' || raw === null) return null
+  if (raw.kind !== 'complete' && raw.kind !== 'skip') return null
+  const at = typeof raw.at === 'number' && Number.isFinite(raw.at) ? raw.at : undefined
+  const todoId = typeof raw.todoId === 'string' && raw.todoId !== '' ? raw.todoId : undefined
+  if (at === undefined || todoId === undefined) return null
+  const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+  const tags = sanitizeTags(raw.tags)
+  const repeatFreq = raw.repeatFreq === 'daily' || raw.repeatFreq === 'weekly' || raw.repeatFreq === 'interval' || raw.repeatFreq === 'monthly' ? raw.repeatFreq : undefined
+  const postponeCount = Number.isInteger(raw.postponeCount) && raw.postponeCount > 0 ? raw.postponeCount : undefined
+  return {
+    id: typeof raw.id === 'string' && raw.id !== '' ? raw.id : 'c-' + index + '-' + Math.random().toString(36).slice(2, 10),
+    kind: raw.kind,
+    todoId,
+    at,
+    ...(typeof raw.text === 'string' ? { text: raw.text.slice(0, MAX_TEXT) } : {}),
+    ...(sanitizePriority(raw.priority) !== undefined ? { priority: sanitizePriority(raw.priority) } : {}),
+    ...(tags !== undefined ? { tags } : {}),
+    ...(typeof raw.planId === 'string' && raw.planId !== '' ? { planId: raw.planId } : {}),
+    ...(num(raw.start) !== undefined ? { start: num(raw.start) } : {}),
+    ...(num(raw.due) !== undefined ? { due: num(raw.due) } : {}),
+    ...(num(raw.firstDue) !== undefined ? { firstDue: num(raw.firstDue) } : {}),
+    ...(repeatFreq !== undefined ? { repeatFreq } : {}),
+    ...(postponeCount !== undefined ? { postponeCount } : {}),
+    ...(num(raw.createdToDoneMs) !== undefined ? { createdToDoneMs: num(raw.createdToDoneMs) } : {}),
+  }
+}
+
+/** Normalize any parsed value into a clean ledger, oldest first, within the caps. */
+export function sanitizeCompletions(raw, now = Date.now()) {
+  if (!Array.isArray(raw)) return []
+  const cutoff = now - COMPLETIONS_KEEP_MS
+  const entries = []
+  for (let i = 0; i < raw.length; i++) {
+    const entry = sanitizeCompletion(raw[i], i)
+    if (entry !== null && entry.at >= cutoff) entries.push(entry)
+  }
+  entries.sort((left, right) => left.at - right.at)
+  return entries.length > COMPLETIONS_MAX ? entries.slice(entries.length - COMPLETIONS_MAX) : entries
+}
+
+/** Accept the panel's durable preferences: `{ reviewSeenWeek?: 'YYYY-Www' }`. */
+export function sanitizePrefs(raw) {
+  const source = typeof raw === 'object' && raw !== null ? raw : {}
+  const prefs = {}
+  if (typeof source.reviewSeenWeek === 'string' && /^\d{4}-W\d{2}$/.test(source.reviewSeenWeek)) prefs.reviewSeenWeek = source.reviewSeenWeek
+  return prefs
+}
+
+/**
+ * The ledger entries a pre-v12 file implies: every todo still done — in the
+ * list or parked in the trash — with a completion stamp becomes one
+ * `complete` entry, unless the ledger already holds that todo at that time.
+ */
+export function backfillCompletions(completions, todos, trash) {
+  const known = new Set(completions.map((entry) => entry.todoId + '@' + entry.at))
+  const added = []
+  const visit = (todo) => {
+    if (todo.done !== true || typeof todo.doneAt !== 'number') return
+    const key = todo.id + '@' + todo.doneAt
+    if (known.has(key)) return
+    known.add(key)
+    added.push(completionOf(todo, 'complete', todo.doneAt))
+  }
+  for (const todo of todos) visit(todo)
+  for (const entry of trash) if (entry.kind === 'todo') visit(entry.record)
+  return [...completions, ...added].sort((left, right) => left.at - right.at)
+}
+
+/** One ledger entry for a todo as it is now, at `at`. */
+export function completionOf(todo, kind, at) {
+  return sanitizeCompletion({
+    kind,
+    todoId: todo.id,
+    at,
+    text: todo.text,
+    priority: todo.priority,
+    tags: todo.tags,
+    planId: todo.planId,
+    start: todo.start,
+    due: todo.due,
+    firstDue: todo.firstDue ?? todo.due,
+    repeatFreq: todo.repeat !== undefined ? todo.repeat.freq : undefined,
+    postponeCount: todo.postponeCount,
+    createdToDoneMs: typeof todo.createdAt === 'number' ? at - todo.createdAt : undefined,
+  }, 0)
+}
+
 /** Detach todos whose planId matches no surviving plan. */
 function dropOrphanPlanIds(plans, todos) {
   const known = new Set(plans.map((plan) => plan.id))
@@ -376,12 +513,14 @@ function readSnapshot(file) {
           todos: sanitizeTodos(parsed.todos),
           trash: sanitizeTrash(parsed.trash),
           generations: sanitizeGenerations(parsed.generations),
+          completions: sanitizeCompletions(parsed.completions),
+          prefs: sanitizePrefs(parsed.prefs),
           rev,
         }
       }
       if (Array.isArray(parsed.items)) {
         // v2 (and the v1 legacy shape): the flat item list becomes the todos.
-        return { plans: [], todos: sanitizeTodos(parsed.items), trash: [], generations: [], rev }
+        return { plans: [], todos: sanitizeTodos(parsed.items), trash: [], generations: [], completions: [], prefs: {}, rev }
       }
     }
     return undefined
@@ -869,7 +1008,9 @@ function makeSuccessor(todo, next, nowMs) {
     id: newId(),
     text: todo.text,
     ...(next.start !== undefined ? { start: next.start } : {}),
+    // A round's first due time is its own: the series moves on.
     due: next.due,
+    firstDue: next.due,
     ...(todo.planId !== undefined ? { planId: todo.planId } : {}),
     ...(todo.notes !== undefined ? { notes: todo.notes } : {}),
     ...(todo.priority !== undefined ? { priority: todo.priority } : {}),
@@ -888,21 +1029,27 @@ function makeSuccessor(todo, next, nowMs) {
  * @param {string} [dataFile] - override for tests; defaults to the shared file.
  * @param {string} [legacyFile] - override for tests; the todo-assistant file
  *   adopted once when the plan file is absent.
- * @param {object} [options] - `{ defaultRemindOffsetMin }`: the reminder rule
- *   every new timed todo gets when the caller names none (0 = at the due
- *   time); undefined or null adds none.
+ * @param {object} [options] - `{ defaultRemindOffsetMin, defaultBlockMinutes }`: the
+ *   reminder rule every new timed todo gets when the caller names none (0 =
+ *   at the due time; undefined or null adds none), and the length in minutes
+ *   of the end time a start-only todo gets on creation and edit (60 by
+ *   default; 0 or null leaves it a point event). See `defaultBlockMinutes`.
  * @returns the store handle used by the tool and the routes.
  */
 export function createStore(dataFile, legacyFile, options) {
   const file = dataFile !== undefined ? dataFile : path.join(dshHome(), 'storages', 'plan-assistant', 'plans.json')
   const defaultRemind = options !== null && typeof options === 'object'
     && Number.isFinite(options.defaultRemindOffsetMin) ? sanitizeRemind({ offsetMin: options.defaultRemindOffsetMin }) : undefined
+  const defaultBlock = defaultBlockMinutes(options !== null && typeof options === 'object' ? options.defaultBlockMinutes : undefined)
   const legacy = legacyFile !== undefined ? legacyFile : path.join(dshHome(), 'storages', 'todo-assistant', 'todos.json')
   const dir = path.dirname(file)
   let plans = []
   let todos = []
   let trash = []
   let generations = []
+  // The completion ledger and the panel's preferences (schema v12).
+  let completions = []
+  let prefs = {}
   let rev = 0
   let adopted = false
   const listeners = new Set()
@@ -919,6 +1066,8 @@ export function createStore(dataFile, legacyFile, options) {
     todos = dropOrphanPlanIds(plans, own.todos)
     trash = pruneTrash(own.trash, Date.now())
     generations = own.generations
+    completions = own.completions
+    prefs = own.prefs
     rev = own.rev
   } else {
     // First run of the plan assistant: adopt the todo-assistant list once,
@@ -929,9 +1078,18 @@ export function createStore(dataFile, legacyFile, options) {
       todos = dropOrphanPlanIds(plans, previous.todos)
       trash = []
       generations = []
+      completions = []
+      prefs = {}
       rev = previous.rev
       adopted = todos.length > 0
     }
+  }
+  // A file from before the ledger gets the entries its done todos imply.
+  const backfilled = backfillCompletions(completions, todos, trash)
+  if (backfilled.length !== completions.length) {
+    completions = backfilled
+    rev += 1
+    adopted = true
   }
 
   /** Publish the current state durably; a failed write keeps the session in memory. */
@@ -939,7 +1097,7 @@ export function createStore(dataFile, legacyFile, options) {
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
       const temp = file + '.tmp-' + process.pid + '-' + Date.now()
-      fs.writeFileSync(temp, JSON.stringify({ version: DATA_VERSION, rev, plans, todos, trash, generations }, null, 2), { mode: 0o600 })
+      fs.writeFileSync(temp, JSON.stringify({ version: DATA_VERSION, rev, plans, todos, trash, generations, completions, prefs }, null, 2), { mode: 0o600 })
       fs.renameSync(temp, file)
     } catch (_error) {
       // The in-memory data stays authoritative for this run.
@@ -950,6 +1108,29 @@ export function createStore(dataFile, legacyFile, options) {
   }
 
   if (adopted) persist()
+
+  /**
+   * Append one ledger entry for a todo (a completion or a skipped round),
+   * keeping the caps; returns the entry.
+   */
+  function recordCompletion(todo, kind, at) {
+    const entry = completionOf(todo, kind, at)
+    if (entry === null) return null
+    completions.push(entry)
+    completions = sanitizeCompletions(completions, Date.now())
+    return entry
+  }
+
+  /** Drop the completion entry a reopen retracts: the todo's own `doneAt`. */
+  function forgetCompletion(todo) {
+    if (typeof todo.doneAt !== 'number') return
+    completions = completions.filter((entry) => !(entry.kind === 'complete' && entry.todoId === todo.id && entry.at === todo.doneAt))
+  }
+
+  /** The ledger, oldest first. */
+  function listCompletions() {
+    return completions.slice()
+  }
 
   /** Bring every recurring series up to now (see the module header). */
   function ensureRollover(nowMs) {
@@ -984,7 +1165,7 @@ export function createStore(dataFile, legacyFile, options) {
   /** Snapshot for responses and renders. */
   function snapshot() {
     ensureRollover(Date.now())
-    return { plans: plans.slice(), todos: todos.slice(), trash: trash.slice(), generations: listGenerations() }
+    return { plans: plans.slice(), todos: todos.slice(), trash: trash.slice(), generations: listGenerations(), completions: completions.slice(), prefs: { ...prefs } }
   }
 
   /** The todo list in storage order. */
@@ -1041,13 +1222,15 @@ export function createStore(dataFile, legacyFile, options) {
   /**
    * Validate one raw add-item shape into store fields; throws on bad input.
    * A caller that names no reminder rule gets the store's default (when it
-   * has one and the todo carries a time to anchor it).
+   * has one and the todo carries a time to anchor it), and a todo with a
+   * start but no end gets the default block length as its due time.
    */
   function cleanTodoFields(text, due, planId, start, notes, repeat, priority, tags, remind) {
     const cleanText = typeof text === 'string' ? text.trim().slice(0, MAX_TEXT) : ''
     if (cleanText === '') throw new Error('todo text must be a non-empty line')
-    const dueMs = typeof due === 'number' && Number.isFinite(due) ? due : undefined
+    let dueMs = typeof due === 'number' && Number.isFinite(due) ? due : undefined
     const startMs = typeof start === 'number' && Number.isFinite(start) ? start : undefined
+    if (dueMs === undefined) dueMs = defaultBlockEnd(startMs, defaultBlock)
     let owner
     if (planId !== undefined && planId !== null && planId !== '') {
       owner = findPlan(planId)
@@ -1108,7 +1291,7 @@ export function createStore(dataFile, legacyFile, options) {
       id: newId(),
       text: fields.text,
       ...(fields.start !== undefined ? { start: fields.start } : {}),
-      ...(fields.due !== undefined ? { due: fields.due } : {}),
+      ...(fields.due !== undefined ? { due: fields.due, firstDue: fields.due } : {}),
       ...(fields.planId !== undefined ? { planId: fields.planId } : {}),
       ...(fields.notes !== undefined ? { notes: fields.notes } : {}),
       ...(fields.priority !== undefined ? { priority: fields.priority } : {}),
@@ -1141,7 +1324,7 @@ export function createStore(dataFile, legacyFile, options) {
       id: newId(),
       text: one.text,
       ...(one.start !== undefined ? { start: one.start } : {}),
-      ...(one.due !== undefined ? { due: one.due } : {}),
+      ...(one.due !== undefined ? { due: one.due, firstDue: one.due } : {}),
       ...(one.planId !== undefined ? { planId: one.planId } : {}),
       ...(one.notes !== undefined ? { notes: one.notes } : {}),
       ...(one.priority !== undefined ? { priority: one.priority } : {}),
@@ -1203,18 +1386,25 @@ export function createStore(dataFile, legacyFile, options) {
     if (patch.due !== undefined) {
       if (patch.due === null) {
         delete next.due
+        delete next.firstDue
         if (next.repeat !== undefined && patch.repeat === undefined) {
           // No anchor left: this round becomes standalone.
           delete next.repeat
           delete next.spawned
         }
         // A reminder survives on the start time when there is one; without
-        // either it goes with the time it was about.
+        // either it goes with the time it was about. (A start that remains
+        // gets its end time back from the default block length below.)
         if (next.start === undefined) delete next.remind
-        else if (next.remind !== undefined && next.remind.at === 'both') next.remind = { offsetMin: next.remind.offsetMin, at: 'start' }
         rearm()
       }
-      else if (typeof patch.due === 'number' && Number.isFinite(patch.due)) { next.due = patch.due; rearm() }
+      else if (typeof patch.due === 'number' && Number.isFinite(patch.due)) {
+        next.due = patch.due
+        // A todo that never had a due time gets this one as its first; a
+        // rescheduled todo keeps the first it had.
+        if (next.firstDue === undefined) next.firstDue = patch.due
+        rearm()
+      }
       else throw new Error('due must be epoch milliseconds or null to clear')
     }
     if (patch.start !== undefined) {
@@ -1295,6 +1485,12 @@ export function createStore(dataFile, legacyFile, options) {
         next.repeat = cleanRepeat
       }
     }
+    // A start with no end gets the default block length — on a new start
+    // time, and again when the end was cleared while a start remains.
+    if (next.start !== undefined && next.due === undefined) {
+      const filled = defaultBlockEnd(next.start, defaultBlock)
+      if (filled !== undefined) next.due = filled
+    }
     const before = todo.planId
     todos = todos.map((item) => (item.id === id ? next : item))
     rev += 1
@@ -1336,8 +1532,15 @@ export function createStore(dataFile, legacyFile, options) {
     const todo = findTodo(id)
     if (todo === undefined) return undefined
     todo.done = done === true
-    if (todo.done) { todo.doneAt = Date.now(); delete todo.snoozeUntil; delete todo.snoozeKind }
-    else delete todo.doneAt
+    if (todo.done) {
+      todo.doneAt = Date.now()
+      delete todo.snoozeUntil
+      delete todo.snoozeKind
+      recordCompletion(todo, 'complete', todo.doneAt)
+    } else {
+      forgetCompletion(todo)
+      delete todo.doneAt
+    }
     rev += 1
     syncPlanDone(todo.planId)
     persist()
@@ -1352,8 +1555,15 @@ export function createStore(dataFile, legacyFile, options) {
     todos = todos.map((todo) => {
       if (!wanted.has(todo.id)) return todo
       const next = { ...todo, done: done === true }
-      if (next.done) { next.doneAt = Date.now(); delete next.snoozeUntil; delete next.snoozeKind }
-      else delete next.doneAt
+      if (next.done) {
+        next.doneAt = Date.now()
+        delete next.snoozeUntil
+        delete next.snoozeKind
+        recordCompletion(next, 'complete', next.doneAt)
+      } else {
+        forgetCompletion(next)
+        delete next.doneAt
+      }
       updated.push(next)
       return next
     })
@@ -1372,8 +1582,15 @@ export function createStore(dataFile, legacyFile, options) {
     const todo = findTodo(id)
     if (todo === undefined) return undefined
     todo.done = !todo.done
-    if (todo.done) { todo.doneAt = Date.now(); delete todo.snoozeUntil; delete todo.snoozeKind }
-    else delete todo.doneAt
+    if (todo.done) {
+      todo.doneAt = Date.now()
+      delete todo.snoozeUntil
+      delete todo.snoozeKind
+      recordCompletion(todo, 'complete', todo.doneAt)
+    } else {
+      forgetCompletion(todo)
+      delete todo.doneAt
+    }
     rev += 1
     syncPlanDone(todo.planId)
     persist()
@@ -1391,12 +1608,14 @@ export function createStore(dataFile, legacyFile, options) {
     if (todo === undefined) return undefined
     if (typeof due === 'number' && Number.isFinite(due)) {
       todo.due = due
+      if (todo.firstDue === undefined) todo.firstDue = due
       // A new anchor re-arms the reminder.
       delete todo.reminded
       delete todo.snoozeUntil
       delete todo.snoozeKind
     } else {
       delete todo.due
+      delete todo.firstDue
       delete todo.repeat
       delete todo.spawned
       delete todo.remind
@@ -1434,6 +1653,9 @@ export function createStore(dataFile, legacyFile, options) {
         startDate.setDate(startDate.getDate() + count)
         next.start = startDate.getTime()
       }
+      // The shift is the one thing the statistics count as a postponement;
+      // the first due time stays what it was.
+      next.postponeCount = (typeof todo.postponeCount === 'number' ? todo.postponeCount : 0) + 1
       // The shifted time is a new reminder point.
       delete next.reminded
       delete next.snoozeUntil
@@ -1592,6 +1814,8 @@ export function createStore(dataFile, legacyFile, options) {
   function replaceAll(rawTodos) {
     ensureRollover(Date.now())
     todos = sanitizeTodos(rawTodos)
+    // A legacy list may hold done todos the ledger has never seen.
+    completions = backfillCompletions(completions, todos, trash)
     rev += 1
     for (const plan of plans) syncPlanDone(plan.id)
     persist()
@@ -1625,6 +1849,8 @@ export function createStore(dataFile, legacyFile, options) {
     rev += 1
     syncPlanDone(todo.planId)
     if (successor !== null && successor.planId !== undefined) syncPlanDone(successor.planId)
+    // A skipped round is a ledger fact too: the series' hit rate counts it.
+    recordCompletion(todo, 'skip', Date.now())
     pushTrash('todo', todo)
     persist()
     return { removed: todo, successor }
@@ -2093,12 +2319,43 @@ export function createStore(dataFile, legacyFile, options) {
     return () => { listeners.delete(listener) }
   }
 
+  /** The panel's durable preferences. */
+  function listPrefs() {
+    return { ...prefs }
+  }
+
+  /** Remember that the weekly review of `week` ('YYYY-Www') was shown. */
+  function markReviewSeen(week) {
+    if (typeof week !== 'string' || !/^\d{4}-W\d{2}$/.test(week)) throw new Error('week must be an ISO week key like 2026-W51')
+    prefs = { ...prefs, reviewSeenWeek: week }
+    rev += 1
+    persist()
+    return listPrefs()
+  }
+
+  /**
+   * The statistics of one period (see shared.js `computeStats`): the
+   * numbers the Stats tab, the weekly review, and the plan tool's `stats`
+   * action show.
+   * @param period - 'week' | 'month' | 'year'.
+   * @param [anchor] - any time inside the period; defaults to now.
+   * @param [now] - the clock, for tests.
+   */
+  function stats(period, anchor, now) {
+    ensureRollover(now === undefined ? Date.now() : now)
+    return computeStats({ plans, todos, completions }, { period, anchor, now })
+  }
+
   return {
     snapshot,
     listTodos,
     listPlans,
     listTrash,
     listGenerations,
+    listCompletions,
+    listPrefs,
+    markReviewSeen,
+    stats,
     activeGeneration,
     findGeneration,
     requireActiveGeneration,
@@ -2143,6 +2400,7 @@ export function createStore(dataFile, legacyFile, options) {
     setReminderMany,
     subscribe,
     get rev() { return rev },
+    __test: { completionOf },
   }
 }
 

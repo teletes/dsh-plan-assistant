@@ -240,6 +240,38 @@ function idList(args, who) {
   throw new Error(who + ' needs an id or a non-empty ids array')
 }
 
+/** The `today` footer: this week's completions, the streak, and the completion rate. */
+function statsLine(stats) {
+  const rate = stats.kpis.completionRate
+  return 'This week: ' + stats.kpis.completed + ' completed · streak ' + stats.streak + ' day' + (stats.streak === 1 ? '' : 's')
+    + ' · completion rate ' + rate.done + '/' + rate.scheduled + (rate.pct !== undefined ? ' (' + rate.pct + '%)' : '') + '.'
+}
+
+/** The `stats` action's text: the numbers first, then the insights and the plan health. */
+function statsMessage(stats) {
+  const rate = stats.completionRate
+  const onTime = stats.onTimeRate
+  const lines = [
+    'Period: ' + stats.period + ' (' + new Date(stats.from).toISOString().slice(0, 10) + ' to ' + new Date(stats.to).toISOString().slice(0, 10) + '), '
+      + stats.recordedDays + ' day' + (stats.recordedDays === 1 ? '' : 's') + ' recorded.',
+    'Completed ' + stats.completed + ' todo' + (stats.completed === 1 ? '' : 's')
+      + (stats.plannedMinutes > 0 ? ', ' + Math.round(stats.plannedMinutes / 60 * 10) / 10 + ' h of planned time' : '')
+      + '; completion rate ' + rate.done + '/' + rate.scheduled + (rate.pct !== undefined ? ' (' + rate.pct + '%)' : '')
+      + '; on time ' + onTime.onTime + '/' + onTime.of + (onTime.pct !== undefined ? ' (' + onTime.pct + '%)' : '')
+      + '; active ' + stats.activeDays + ' of ' + stats.scheduledDays + ' scheduled days; streak ' + stats.streak + ' (best ' + stats.longestStreak + ').',
+  ]
+  const quadrants = stats.quadrants
+  lines.push('Quadrants of completions: q1 ' + quadrants.q1 + ', q2 ' + quadrants.q2 + ', q3 ' + quadrants.q3 + ', q4 ' + quadrants.q4 + ', none ' + quadrants.none + '.')
+  if (stats.groups.length > 0) lines.push('Groups: ' + stats.groups.map((group) => group.key + ' ' + group.count).join(', ') + '.')
+  if (stats.previous) lines.push('Previous period: ' + stats.previous.completed + ' completed, completion rate ' + (stats.previous.completionPct ?? 'n/a') + '%, on time ' + (stats.previous.onTimePct ?? 'n/a') + '%.')
+  if (stats.plans.length > 0) {
+    lines.push('Plans: ' + stats.plans.map((plan) => '"' + plan.title + '" ' + plan.done + '/' + plan.total + ' (' + plan.status + (plan.eta !== undefined ? ', eta ' + new Date(plan.eta).toISOString().slice(0, 10) : '') + ')').join('; ') + '.')
+  }
+  if (stats.insights.length > 0) lines.push('Insights: ' + stats.insights.map((insight) => insight.id + ' ' + JSON.stringify(insight)).join('; ') + '.')
+  if (stats.carryOver.open > 0) lines.push('Carry-over: ' + stats.carryOver.open + ' open todo' + (stats.carryOver.open === 1 ? '' : 's') + ' due in the period, ' + stats.carryOver.overdue + ' overdue.')
+  return lines.join('\n')
+}
+
 /** Quote up to a few removed texts for a deletion message. */
 function quoteList(records, max) {
   const shown = records.slice(0, max).map((record) => '"' + (record.text.length > 40 ? record.text.slice(0, 40) + '…' : record.text) + '"')
@@ -276,7 +308,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
         required: true,
         enum: ['list', 'today', 'add', 'add_plan', 'list_plans', 'edit', 'edit_plan', 'complete', 'reopen', 'remove',
           'postpone', 'skip', 'reschedule', 'plan_deadline', 'complete_plan', 'reopen_plan', 'remove_plan', 'clear_completed',
-          'trash', 'restore', 'empty_trash', 'remind',
+          'trash', 'restore', 'empty_trash', 'remind', 'stats',
           'gen_start', 'gen_fact', 'gen_ask', 'gen_ready', 'gen_draft', 'gen_commit', 'gen_fail'],
         description: 'list: one page of todos (offset/limit; filters status active|done|overdue, planId, priority, tag, from/to due-time range). '
           + 'today: the day\'s slice — pinned first, then overdue, then due today (same paging). '
@@ -295,6 +327,10 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
           + 'clear_completed: move every completed todo to the trash. '
           + 'trash: list recoverable deletions. restore: bring id/ids back from the trash. empty_trash: purge permanently. '
           + 'remind: set a reminder minutes (default 30; 0 = at the time) before the anchor — a todo\'s start time when it has one (a time block), else its due time; at: start | due | both chooses — or before every open step of a plan; clear: true removes it. '
+          + 'stats: the completion statistics of one period (period: week | month | year, default week; groupBy: tag | plan | priority) — '
+          + 'completed count, planned minutes of completed time blocks, completion rate (done ÷ scheduled by first due time), on-time rate, '
+          + 'active days, streak, the daily trend, quadrant and group breakdowns, plan health, and up to three insights. '
+          + 'Use it to answer "how much did I finish" or "is my planning accurate" instead of counting list results yourself. '
           + 'gen_start: begin the generation (generationId) and return its parsed fields; gen_fact: report one fact (fact, kind ok|warn|info); '
           + 'gen_ask: ask 1-5 questions (questions[]) and end the turn — the next research round starts once they are answered (at most ' + MAX_ASK_ROUNDS + ' rounds); '
           + 'gen_ready: the research is complete and nothing more needs asking — the panel moves to its drafting step; call it right before gen_draft; '
@@ -368,8 +404,9 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       start: {
         type: 'string',
         description: 'Optional for add and edit: the todo\'s start time (same ISO 8601 form as due) for time-blocked '
-          + 'schedules. Use start for a point in time — an appointment, "remind me at 19:30" — and due for a deadline; a todo '
-          + 'with a start and no due is a point event whose reminder fires when it starts. edit: "" clears it.',
+          + 'schedules. Use start for a point in time — an appointment, "remind me at 19:30" — and due for a deadline; '
+          + 'a start without a due gets a due one hour later (the plugin\'s defaultBlockMinutes), so the todo is a '
+          + 'block whose reminder fires when it starts. edit: "" clears it.',
       },
       deadline: {
         type: 'string',
@@ -464,6 +501,16 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       clear: {
         type: 'boolean',
         description: 'Optional for remind: remove the reminder from the todo (or every open step of the plan) instead of setting one.',
+      },
+      period: {
+        type: 'string',
+        enum: ['week', 'month', 'year'],
+        description: 'stats: the period to summarize (default week; weeks start on Monday).',
+      },
+      groupBy: {
+        type: 'string',
+        enum: ['tag', 'plan', 'priority'],
+        description: 'stats: how to group the period\'s completions (default tag).',
       },
       generationId: {
         type: 'string',
@@ -632,6 +679,56 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
             },
           },
           message: { type: 'string' },
+          stats: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              period: { type: 'string' },
+              from: { type: 'number' },
+              to: { type: 'number' },
+              recordedDays: { type: 'number' },
+              completed: { type: 'number' },
+              plannedMinutes: { type: 'number' },
+              completionRate: { type: 'object', additionalProperties: false, properties: { done: { type: 'number' }, scheduled: { type: 'number' }, pct: { type: 'number' } } },
+              onTimeRate: { type: 'object', additionalProperties: false, properties: { onTime: { type: 'number' }, of: { type: 'number' }, pct: { type: 'number' } } },
+              lateCompleted: { type: 'number' },
+              carriedOver: { type: 'number' },
+              activeDays: { type: 'number' },
+              scheduledDays: { type: 'number' },
+              streak: { type: 'number' },
+              longestStreak: { type: 'number' },
+              trend: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { key: { type: 'string' }, count: { type: 'number' } } } },
+              quadrants: { type: 'object', additionalProperties: false, properties: { q1: { type: 'number' }, q2: { type: 'number' }, q3: { type: 'number' }, q4: { type: 'number' }, none: { type: 'number' } } },
+              groups: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { key: { type: 'string' }, count: { type: 'number' } } } },
+              plans: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: { planId: { type: 'string' }, title: { type: 'string' }, total: { type: 'number' }, done: { type: 'number' }, progress: { type: 'number' }, status: { type: 'string' }, eta: { type: 'number' } },
+                },
+              },
+              insights: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    id: { type: 'string' }, title: { type: 'string' }, deadline: { type: 'number' }, eta: { type: 'number' },
+                    late: { type: 'number' }, carried: { type: 'number' }, q1: { type: 'number' }, q2: { type: 'number' }, q2Open: { type: 'number' },
+                    streak: { type: 'number' }, before: { type: 'number' }, after: { type: 'number' }, key: { type: 'string' }, count: { type: 'number' },
+                    share: { type: 'number' }, from: { type: 'number' }, to: { type: 'number' },
+                  },
+                },
+              },
+              carryOver: { type: 'object', additionalProperties: false, properties: { open: { type: 'number' }, overdue: { type: 'number' } } },
+              previous: {
+                type: 'object',
+                additionalProperties: false,
+                properties: { completed: { type: 'number' }, completionPct: { type: 'number' }, onTimePct: { type: 'number' }, activeDays: { type: 'number' } },
+              },
+            },
+          },
         },
       },
       render: (_args, value) => [{ type: 'text', text: value.message }],
@@ -717,8 +814,51 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
             action: 'today',
             items: page,
             message: 'Today: ' + total + ' todo' + (total === 1 ? '' : 's')
-              + (overdue.length > 0 ? ', ' + overdue.length + ' overdue' : '') + '.\n' + lines + more,
+              + (overdue.length > 0 ? ', ' + overdue.length + ' overdue' : '') + '.\n' + lines + more
+              + '\n' + statsLine(store.stats('week', now, now)),
           }
+        }
+        case 'stats': {
+          const period = args.period === 'month' || args.period === 'year' ? args.period : 'week'
+          const stats = store.stats(period, now, now)
+          const groupBy = args.groupBy === 'plan' ? 'plan' : args.groupBy === 'priority' ? 'priority' : 'tag'
+          const groups = groupBy === 'plan'
+            ? stats.plans.map((one) => ({ key: one.title ?? '(no plan)', count: one.count }))
+            : groupBy === 'priority'
+              ? Object.entries(stats.quadrants).filter(([, count]) => count > 0).map(([key, count]) => ({ key: key === 'none' ? '(none)' : key, count }))
+              : stats.tags.slice(0, 8).map((one) => ({ key: one.key === '' ? '(untagged)' : '#' + one.key, count: one.count }))
+          const value = {
+            action: 'stats',
+            stats: {
+              period: stats.period,
+              from: stats.from,
+              to: stats.to,
+              recordedDays: stats.recordedDays,
+              completed: stats.kpis.completed,
+              plannedMinutes: stats.kpis.plannedMinutes,
+              completionRate: stats.kpis.completionRate,
+              onTimeRate: stats.kpis.onTimeRate,
+              lateCompleted: stats.kpis.lateCompleted,
+              carriedOver: stats.kpis.carriedOver,
+              activeDays: stats.kpis.activeDays,
+              scheduledDays: stats.kpis.scheduledDays,
+              streak: stats.streak,
+              longestStreak: stats.longestStreak,
+              trend: stats.trend.map((point) => ({ key: point.key, count: point.count })),
+              quadrants: stats.quadrants,
+              groups,
+              plans: stats.planHealth.map((health) => ({ planId: health.planId, title: health.title, total: health.total, done: health.done, progress: Math.round(health.progress * 100) / 100, status: health.status, ...(health.eta !== undefined ? { eta: health.eta } : {}) })),
+              insights: stats.insights.slice(0, 3).map((insight) => ({ id: insight.id, ...insight.params })),
+              carryOver: stats.carryOver,
+              ...(stats.previous !== null ? { previous: {
+                completed: stats.previous.completed,
+                completionPct: stats.previous.completionRate.pct,
+                onTimePct: stats.previous.onTimeRate.pct,
+                activeDays: stats.previous.activeDays,
+              } } : {}),
+            },
+          }
+          return { ...value, message: statsMessage(value.stats) }
         }
         case 'add': {
           const byId = new Map(store.listPlans().map((plan) => [plan.id, plan]))

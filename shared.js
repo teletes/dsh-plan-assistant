@@ -522,3 +522,380 @@ export function clockChip(todo, now) {
   }
   return null;
 }
+
+// ── Statistics over the completion ledger (schema v12) ──
+//
+// Every number the Stats tab, the weekly review, and the plan tool's `stats`
+// action show comes from here, computed from `{ plans, todos, completions }`
+// and a clock. The Host runs it (GET /api/plan-assistant/stats); the panel
+// only renders. The one exception is the Today heading, whose week count and
+// streak client.js mirrors in a small function that test/shared.test.js keeps
+// equal to `headingStats` below.
+
+export const STATS_PERIODS = ['week', 'month', 'year'];
+/** Days of history a period needs before trends and comparisons are shown. */
+export const MIN_RECORDED_DAYS = 7;
+/** Fewer scheduled tasks than this: the completion rate reads "3 / 4" without a percentage. */
+export const MIN_RATE_DENOMINATOR = 5;
+/** One day in milliseconds; day walks go through calendar dates, never through this. */
+export const DAY_MS = 24 * 60 * 60 * 1000;
+/** Longest planned block that counts toward the planned minutes (a guard against bad data). */
+const MAX_BLOCK_MS = 16 * 60 * 60 * 1000;
+/** Insight ids in display priority; a screen shows at most the first three. */
+export const INSIGHT_IDS = ['plan-behind', 'carry-over', 'q1-heavy', 'streak-best', 'q2-up', 'peak-day', 'time-peak'];
+
+/** `ms` moved by whole local calendar days (safe across DST changes). */
+export function addDays(ms, count) {
+  const date = new Date(ms);
+  date.setDate(date.getDate() + count);
+  return date.getTime();
+}
+
+/** The local calendar key 'YYYY-MM' of one epoch. */
+function monthKeyOf(ms) {
+  const date = new Date(ms);
+  return date.getFullYear() + '-' + pad2(date.getMonth() + 1);
+}
+
+/** [from, to) of one period in local time: a Monday-start week, a calendar month, or a calendar year. */
+export function periodRange(period, anchor) {
+  if (period === 'month') {
+    const date = new Date(anchor);
+    return { from: new Date(date.getFullYear(), date.getMonth(), 1).getTime(), to: new Date(date.getFullYear(), date.getMonth() + 1, 1).getTime() };
+  }
+  if (period === 'year') {
+    const date = new Date(anchor);
+    return { from: new Date(date.getFullYear(), 0, 1).getTime(), to: new Date(date.getFullYear() + 1, 0, 1).getTime() };
+  }
+  const from = addDays(anchor, -((new Date(anchor).getDay() + 6) % 7));
+  return { from: startOfDay(from), to: startOfDay(addDays(from, 7)) };
+}
+
+/** The anchor moved `delta` periods (whole weeks, calendar months, or years), keeping the clock time. */
+export function shiftAnchor(period, anchor, delta) {
+  if (period === 'week') return addDays(anchor, 7 * delta);
+  const date = new Date(anchor);
+  // The first of the month first, so the 31st never rolls over into the next month.
+  const day = date.getDate();
+  date.setDate(1);
+  if (period === 'month') date.setMonth(date.getMonth() + delta);
+  else date.setFullYear(date.getFullYear() + delta);
+  const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  date.setDate(Math.min(day, lastDay));
+  return date.getTime();
+}
+
+/** The day a completion or todo was scheduled on, by its first due time or its start; undefined when neither is in range. */
+function scheduledDayOf(record, inRange) {
+  if (inRange(record.firstDue)) return startOfDay(record.firstDue);
+  if (inRange(record.start)) return startOfDay(record.start);
+  return undefined;
+}
+
+/** Completed entries (kind other than 'skip') of a ledger. */
+export function completesOf(completions) {
+  return completions.filter((entry) => entry.kind !== 'skip');
+}
+
+/**
+ * The Today heading's two numbers: completions of the current Monday-start
+ * week, and the streak of consecutive days with a completion — counting back
+ * from today (or yesterday when today has none yet), skipping days nothing
+ * was scheduled on, stopping at the first scheduled day without a completion
+ * or at the oldest record. `completions` is any array of `{ at, kind?, firstDue?, start? }`
+ * entries; a plain todo list with `doneAt` is accepted through `firstDue`/`start`.
+ */
+export function headingStats(completions, now) {
+  const entries = Array.isArray(completions) ? completions : [];
+  const completes = completesOf(entries);
+  const todayStart = startOfDay(now);
+  const week = periodRange('week', now);
+  const weekCount = completes.filter((entry) => entry.at >= week.from && entry.at < week.to).length;
+  const active = new Set(completes.map((entry) => startOfDay(entry.at)));
+  const scheduled = new Set();
+  for (const entry of entries) {
+    const day = scheduledDayOf(entry, () => true);
+    if (day !== undefined) scheduled.add(day);
+  }
+  const floor = completes.length > 0 ? startOfDay(Math.min(...completes.map((entry) => entry.at))) : todayStart;
+  let cursor = todayStart;
+  if (!active.has(cursor)) cursor = addDays(cursor, -1);
+  let streak = 0;
+  while (cursor >= floor && streak < 3660) {
+    if (active.has(cursor)) streak += 1;
+    else if (scheduled.has(cursor)) break;
+    cursor = addDays(cursor, -1);
+  }
+  return { weekCount, streak };
+}
+
+/**
+ * Every statistic of one period. Pure over `state = { plans, todos,
+ * completions }`; `options = { period, anchor, now }` (the clock defaults to
+ * Date.now, the anchor to the clock). Numbers that need a comparison or a
+ * trend are still computed — the caller hides them while `recordedDays <
+ * MIN_RECORDED_DAYS` — but `previous` and the comparison insights are only
+ * produced for a fully recorded previous period.
+ */
+export function computeStats(state, options = {}) {
+  const now = typeof options.now === 'number' ? options.now : Date.now();
+  const period = STATS_PERIODS.includes(options.period) ? options.period : 'week';
+  const anchor = typeof options.anchor === 'number' ? options.anchor : now;
+  const todos = Array.isArray(state.todos) ? state.todos : [];
+  const plans = Array.isArray(state.plans) ? state.plans : [];
+  const completions = Array.isArray(state.completions) ? state.completions : [];
+  const completes = completesOf(completions);
+  const todayStart = startOfDay(now);
+  const range = periodRange(period, anchor);
+  const firstRecorded = completes.length > 0 ? Math.min(...completes.map((entry) => entry.at)) : undefined;
+  const recordedDays = firstRecorded === undefined ? 0 : Math.round((todayStart - startOfDay(firstRecorded)) / DAY_MS) + 1;
+  const planTitle = new Map(plans.map((plan) => [plan.id, plan.title]));
+
+  // Days with a completion, and days anything was scheduled on (todos,
+  // completion snapshots, and skipped rounds alike), over the whole history.
+  const activeDays = new Set(completes.map((entry) => startOfDay(entry.at)));
+  const scheduledDays = new Set();
+  for (const todo of todos) {
+    if (todo.firstDue !== undefined) scheduledDays.add(startOfDay(todo.firstDue));
+    if (todo.start !== undefined) scheduledDays.add(startOfDay(todo.start));
+  }
+  for (const entry of completions) {
+    if (entry.firstDue !== undefined) scheduledDays.add(startOfDay(entry.firstDue));
+    if (entry.start !== undefined) scheduledDays.add(startOfDay(entry.start));
+  }
+
+  /** The numbers of one [from, to) range. */
+  function periodNumbers(from, to) {
+    const inRange = (ms) => ms !== undefined && ms >= from && ms < to;
+    const done = completes.filter((entry) => entry.at >= from && entry.at < to);
+    const withDue = done.filter((entry) => entry.firstDue !== undefined);
+    const onTime = withDue.filter((entry) => entry.at <= entry.firstDue);
+    const late = withDue.filter((entry) => entry.at > entry.firstDue);
+    const carried = late.filter((entry) => entry.firstDue < from);
+    const plannedMinutes = Math.round(done.reduce((sum, entry) => (
+      entry.start !== undefined && entry.due !== undefined
+        ? sum + Math.min(MAX_BLOCK_MS, Math.max(0, entry.due - entry.start))
+        : sum
+    ), 0) / 60000);
+    // Completion rate: what was scheduled for the range (by its first due
+    // time) and is done by now — present todos by their state, todos that
+    // left the list by their ledger entry.
+    const present = new Set(todos.map((todo) => todo.id));
+    const seen = new Set();
+    let scheduled = 0;
+    let scheduledDone = 0;
+    const consider = (id, isDone) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      scheduled += 1;
+      if (isDone) scheduledDone += 1;
+    };
+    for (const todo of todos) if (inRange(todo.firstDue)) consider(todo.id, todo.done === true);
+    for (const entry of completes) if (!present.has(entry.todoId) && inRange(entry.firstDue)) consider(entry.todoId, true);
+    const quadrants = { q1: 0, q2: 0, q3: 0, q4: 0, none: 0 };
+    const tagCounts = new Map();
+    const planCounts = new Map();
+    const hours = new Array(12).fill(0);
+    for (const entry of done) {
+      quadrants[entry.priority !== undefined && quadrants[entry.priority] !== undefined ? entry.priority : 'none'] += 1;
+      const tags = Array.isArray(entry.tags) && entry.tags.length > 0 ? entry.tags : [''];
+      for (const tag of tags) tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
+      const planKey = entry.planId === undefined ? '' : entry.planId;
+      planCounts.set(planKey, (planCounts.get(planKey) || 0) + 1);
+      hours[Math.min(11, Math.floor(new Date(entry.at).getHours() / 2))] += 1;
+    }
+    const dayLimit = Math.min(to - 1, now);
+    const scheduledInRange = [...scheduledDays].filter((day) => day >= from && day <= dayLimit).length;
+    const activeInRange = [...activeDays].filter((day) => day >= from && day < to);
+    const activeScheduled = activeInRange.filter((day) => scheduledDays.has(day)).length;
+    const postponeTotal = done.reduce((sum, entry) => sum + (Number.isFinite(entry.postponeCount) ? entry.postponeCount : 0), 0);
+    const carry = todos.filter((todo) => !todo.done && inRange(todo.firstDue) && todo.firstDue <= dayLimit);
+    // The period's days that had anything scheduled on them (rest days are the others).
+    const scheduledKeys = [...scheduledDays].filter((day) => day >= from && day < to).sort((left, right) => left - right).map((day) => dateKeyOf(day));
+    return {
+      completed: done.length,
+      blocks: done.filter((entry) => entry.start !== undefined && entry.due !== undefined).length,
+      plannedMinutes,
+      completionRate: { done: scheduledDone, scheduled, pct: scheduled >= MIN_RATE_DENOMINATOR ? Math.round((scheduledDone / scheduled) * 100) : undefined },
+      onTimeRate: { onTime: onTime.length, of: withDue.length, pct: withDue.length > 0 ? Math.round((onTime.length / withDue.length) * 100) : undefined },
+      lateCompleted: late.length,
+      carriedOver: carried.length,
+      activeDays: activeInRange.length,
+      activeScheduled,
+      scheduledDays: scheduledInRange,
+      avgPerActiveDay: activeInRange.length > 0 ? Math.round((done.length / activeInRange.length) * 10) / 10 : 0,
+      postponeTotal,
+      postponeAvg: done.length > 0 ? Math.round((postponeTotal / done.length) * 10) / 10 : 0,
+      quadrants,
+      tags: [...tagCounts.entries()].map(([key, count]) => ({ key, count })).sort((left, right) => right.count - left.count || (left.key < right.key ? -1 : 1)),
+      plans: [...planCounts.entries()].map(([key, count]) => ({ planId: key === '' ? undefined : key, title: key === '' ? undefined : planTitle.get(key), count })).sort((left, right) => right.count - left.count),
+      hours,
+      scheduledKeys,
+      carryOver: { open: carry.length, overdue: carry.filter((todo) => todo.firstDue < todayStart).length },
+    };
+  }
+
+  // Trend: one point per day (week, month) or per month (year).
+  const trend = [];
+  if (period === 'year') {
+    for (let month = 0; month < 12; month += 1) {
+      const from = new Date(new Date(range.from).getFullYear(), month, 1).getTime();
+      trend.push({ key: monthKeyOf(from), count: 0, onTime: 0, late: 0 });
+    }
+    for (const entry of completes) {
+      if (entry.at < range.from || entry.at >= range.to) continue;
+      const point = trend[new Date(entry.at).getMonth()];
+      point.count += 1;
+      if (entry.firstDue !== undefined && entry.at > entry.firstDue) point.late += 1;
+      else point.onTime += 1;
+    }
+  } else {
+    for (let day = range.from; day < range.to; day = addDays(day, 1)) trend.push({ key: dateKeyOf(day), count: 0, onTime: 0, late: 0 });
+    const indexOf = new Map(trend.map((point, index) => [point.key, index]));
+    for (const entry of completes) {
+      if (entry.at < range.from || entry.at >= range.to) continue;
+      const point = trend[indexOf.get(dateKeyOf(entry.at))];
+      if (point === undefined) continue;
+      point.count += 1;
+      if (entry.firstDue !== undefined && entry.at > entry.firstDue) point.late += 1;
+      else point.onTime += 1;
+    }
+  }
+
+  // Streak and the longest run: a day with a completion extends a run, a
+  // scheduled day without one ends it, a day nothing was scheduled on is
+  // skipped. Today counts while it still has time left only through yesterday.
+  const floor = firstRecorded === undefined ? todayStart : startOfDay(firstRecorded);
+  let streak = 0;
+  let cursor = activeDays.has(todayStart) ? todayStart : addDays(todayStart, -1);
+  while (cursor >= floor && streak < 3660) {
+    if (activeDays.has(cursor)) streak += 1;
+    else if (scheduledDays.has(cursor)) break;
+    cursor = addDays(cursor, -1);
+  }
+  let longest = 0;
+  let longestPrior = 0;
+  let run = 0;
+  for (let day = floor; day < todayStart; day = addDays(day, 1)) {
+    run = activeDays.has(day) ? run + 1 : scheduledDays.has(day) ? 0 : run;
+    longestPrior = Math.max(longestPrior, run);
+  }
+  longest = Math.max(longestPrior, streak);
+
+  // Plan health: progress against elapsed time, and the finish date the
+  // last two weeks' pace projects.
+  const planHealth = plans.map((plan) => {
+    const steps = todos.filter((todo) => todo.planId === plan.id);
+    if (steps.length === 0 || plan.done === true) return null;
+    const doneSteps = steps.filter((step) => step.done === true).length;
+    const anchors = steps.map((step) => step.firstDue ?? step.due ?? step.start).filter((ms) => ms !== undefined);
+    const start = Math.min(plan.createdAt ?? Infinity, ...anchors);
+    const elapsed = plan.deadline !== undefined && Number.isFinite(start) && plan.deadline > start
+      ? Math.min(1, Math.max(0, (now - start) / (plan.deadline - start)))
+      : undefined;
+    const recent = completes.filter((entry) => entry.planId === plan.id && entry.at >= now - 14 * DAY_MS).length;
+    const velocity = recent / 14;
+    const remaining = steps.length - doneSteps;
+    let status = 'starting';
+    if (steps.length >= 5 && elapsed !== undefined && elapsed >= 0.15) {
+      const progress = doneSteps / steps.length;
+      status = progress >= elapsed + 0.05 ? 'ahead' : progress <= elapsed - 0.05 ? 'behind' : 'on-track';
+    }
+    return {
+      planId: plan.id,
+      title: plan.title,
+      started: Number.isFinite(start) ? start : undefined,
+      total: steps.length,
+      done: doneSteps,
+      progress: doneSteps / steps.length,
+      elapsed,
+      status,
+      recent,
+      eta: velocity > 0 ? now + (remaining / velocity) * DAY_MS : undefined,
+      deadline: plan.deadline,
+    };
+  }).filter((health) => health !== null);
+
+  const current = periodNumbers(range.from, range.to);
+  const previousRange = periodRange(period, shiftAnchor(period, anchor, -1));
+  const previous = firstRecorded !== undefined && startOfDay(firstRecorded) <= previousRange.from && previousRange.to <= now
+    ? periodNumbers(previousRange.from, previousRange.to)
+    : null;
+
+  // Insights: facts worth a sentence, as ids plus the numbers the locale
+  // strings fill in. The panel and the tool show at most three.
+  const insights = [];
+  const behind = planHealth.find((health) => health.status === 'behind');
+  if (behind !== undefined) {
+    insights.push({ id: 'plan-behind', params: { planId: behind.planId, title: behind.title, deadline: behind.deadline, eta: behind.eta } });
+  }
+  if (current.completed >= 5 && current.lateCompleted / current.completed >= 0.3) {
+    insights.push({ id: 'carry-over', params: { late: current.lateCompleted, carried: current.carriedOver } });
+  }
+  if (current.completed >= 10 && current.quadrants.q1 / current.completed >= 0.5) {
+    const q2Open = todos.filter((todo) => !todo.done && todo.priority === 'q2').length;
+    insights.push({ id: 'q1-heavy', params: { q1: current.quadrants.q1, q2: current.quadrants.q2, q2Open } });
+  }
+  if (streak >= 2 && streak > longestPrior) insights.push({ id: 'streak-best', params: { streak } });
+  if (previous !== null && current.completed > 0) {
+    const share = (numbers) => numbers.quadrants.q2 / Math.max(1, numbers.completed);
+    const before = Math.round(share(previous) * 100);
+    const after = Math.round(share(current) * 100);
+    if (after - before >= 3) insights.push({ id: 'q2-up', params: { before, after } });
+  }
+  if (recordedDays >= MIN_RECORDED_DAYS && current.completed > 0) {
+    const peak = trend.reduce((best, point) => (point.count > best.count ? point : best), trend[0]);
+    if (peak !== undefined && peak.count > 0) {
+      insights.push({ id: 'peak-day', params: { key: peak.key, count: peak.count, share: Math.round((peak.count / current.completed) * 100) } });
+    }
+    if (recordedDays >= 14) {
+      const peakHour = current.hours.indexOf(Math.max(...current.hours));
+      if (current.hours[peakHour] / current.completed >= 0.3) {
+        insights.push({ id: 'time-peak', params: { from: peakHour * 2, to: peakHour * 2 + 2, count: current.hours[peakHour] } });
+      }
+    }
+  }
+  insights.sort((left, right) => INSIGHT_IDS.indexOf(left.id) - INSIGHT_IDS.indexOf(right.id));
+
+  return {
+    period,
+    anchor,
+    from: range.from,
+    to: range.to,
+    recordedDays,
+    firstRecorded,
+    kpis: {
+      completed: current.completed,
+      blocks: current.blocks,
+      plannedMinutes: current.plannedMinutes,
+      completionRate: current.completionRate,
+      onTimeRate: current.onTimeRate,
+      lateCompleted: current.lateCompleted,
+      carriedOver: current.carriedOver,
+      activeDays: current.activeDays,
+      activeScheduled: current.activeScheduled,
+      scheduledDays: current.scheduledDays,
+      avgPerActiveDay: current.avgPerActiveDay,
+      postponeTotal: current.postponeTotal,
+      postponeAvg: current.postponeAvg,
+    },
+    streak,
+    longestStreak: longest,
+    trend,
+    quadrants: current.quadrants,
+    tags: current.tags,
+    plans: current.plans,
+    hours: current.hours,
+    scheduledKeys: current.scheduledKeys,
+    planHealth,
+    carryOver: current.carryOver,
+    insights,
+    previous: previous === null ? null : {
+      completed: previous.completed,
+      completionRate: previous.completionRate,
+      onTimeRate: previous.onTimeRate,
+      activeDays: previous.activeDays,
+      quadrants: previous.quadrants,
+    },
+  };
+}

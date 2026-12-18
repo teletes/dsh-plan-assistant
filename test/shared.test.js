@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
-import { parseSmartInput, parseSmartPlanInput, resolveTimes, fieldChipsOf, todayModel, rowFlags, clockChip } from '../shared.js'
+import { parseSmartInput, parseSmartPlanInput, resolveTimes, fieldChipsOf, todayModel, rowFlags, clockChip, headingStats, periodRange, shiftAnchor } from '../shared.js'
 
 const source = fs.readFileSync(fileURLToPath(new URL('../client.js', import.meta.url)), 'utf8')
 
@@ -104,4 +104,29 @@ test('todayModel groups the day like the panel: overdue, pinned, rows, done, nex
   assert.equal(clockChip(todos[3], now), '10:00–11:30')
   assert.equal(clockChip(todos[5], now), '21:00')
   assert.equal(clockChip(todos[7], now), null)
+})
+
+test('the heading stats, period ranges, and anchors match the panel copy exactly', () => {
+  const panel = panelHelpers()
+  const now = new Date(2026, 11, 18, 12).getTime()
+  const at = (day, hour = 11) => new Date(2026, 11, day, hour).getTime()
+  const ledgers = [
+    [],
+    [{ kind: 'complete', todoId: 'a', at: at(18), firstDue: at(18) }],
+    [{ kind: 'complete', todoId: 'a', at: at(14) }, { kind: 'complete', todoId: 'b', at: at(15) }, { kind: 'skip', todoId: 's', at: at(16), firstDue: at(16) }, { kind: 'complete', todoId: 'c', at: at(17) }],
+    [{ kind: 'complete', todoId: 'a', at: at(14) }, { kind: 'complete', todoId: 'b', at: at(16) }],
+  ]
+  for (const ledger of ledgers) {
+    assert.deepEqual(json(headingStats(ledger, now)), json(panel.headingStats(ledger, now)), JSON.stringify(ledger))
+  }
+  for (const period of ['week', 'month', 'year']) {
+    for (const anchor of [now, new Date(2026, 11, 31, 12).getTime(), new Date(2024, 1, 29, 12).getTime()]) {
+      assert.deepEqual(json(periodRange(period, anchor)), json(panel.periodRangeOf(period, anchor)), period + ' ' + anchor)
+      for (const delta of [-1, 1, -3]) assert.equal(shiftAnchor(period, anchor, delta), panel.shiftAnchorOf(period, anchor, delta), period + ' ' + delta)
+    }
+  }
+  // A skipped round still marks its day as scheduled, so the streak walk stops there.
+  assert.equal(headingStats(ledgers[2], now).streak, 1)
+  assert.equal(headingStats(ledgers[3], now).streak, 2)
+  assert.equal(panel.isoWeekKey(now), '2026-W51')
 })

@@ -124,6 +124,39 @@ export function buildCancelPrompt(language = 'zh') {
     : '用户已取消本次计划生成。请停止相关工作，不要再对该记录调用 gen_*。'
 }
 
+/**
+ * The weekly review's opening prompt: the agent reads the period's numbers
+ * through the plan tool's `stats` action, summarizes them in three sentences,
+ * names one habit to keep and one to adjust, and proposes a schedule for the
+ * open tasks — asking before it writes anything back. With a plan id the
+ * request narrows to scheduling advice for that plan.
+ */
+export function buildReviewPrompt(options = {}) {
+  const language = options.language === 'en' ? 'en' : 'zh'
+  const from = typeof options.from === 'number' ? new Date(options.from).toISOString().slice(0, 10) : ''
+  const to = typeof options.to === 'number' ? new Date(options.to).toISOString().slice(0, 10) : ''
+  const planId = typeof options.planId === 'string' && options.planId !== '' ? options.planId : undefined
+  const planTitle = typeof options.planTitle === 'string' ? options.planTitle : ''
+  if (language === 'en') {
+    return 'Please review my week with the plan tool. '
+      + '1. Call plan with action "stats" (period "week"' + (from !== '' && to !== '' ? ', anchor ' + JSON.stringify(options.anchorMs ?? options.from) : '') + ') and read the numbers for ' + from + ' to ' + to + '. '
+      + '2. Summarize in three sentences what I completed, how accurate my planning was (completion rate, on-time rate, late completions), and how consistent I was (active days, streak). State facts only, no reproach. '
+      + '3. Name one habit worth keeping and one thing worth adjusting, each tied to a number. '
+      + (planId !== undefined
+        ? '4. Then look at plan ' + JSON.stringify(planId) + (planTitle !== '' ? ' (' + planTitle + ')' : '') + ' with list_plans and list (planId), and propose a reschedule of its open steps that fits its deadline; use reschedule or postpone only after I confirm. '
+        : '4. Then list the tasks from that period that are still open and propose when to do them next week; use reschedule or postpone only after I confirm. ')
+      + 'Answer in English.'
+  }
+  return '请用 plan 工具帮我做一次周回顾。'
+    + '1. 先调用 plan，action 为 "stats"，period 为 "week"' + (from !== '' && to !== '' ? '，anchor 为 ' + JSON.stringify(options.anchorMs ?? options.from) : '') + '，读取 ' + from + ' 到 ' + to + ' 的统计。'
+    + '2. 用三句话总结：我完成了多少、计划准不准（完成率、准时率、延期完成数）、坚持得怎么样（活跃天数、连续天数）。只陈述事实，不要责备。'
+    + '3. 指出一个值得保持的做法和一个可以调整的地方，各对应一个数字。'
+    + (planId !== undefined
+      ? '4. 然后用 list_plans 和 list（planId）查看计划 ' + JSON.stringify(planId) + (planTitle !== '' ? '（' + planTitle + '）' : '') + '，为它未完成的步骤给出一份能在截止前完成的排期建议；用 reschedule 或 postpone 写回之前先让我确认。'
+      : '4. 然后列出这个周期里还没完成的任务，给出下周的排期建议；用 reschedule 或 postpone 写回之前先让我确认。')
+    + '用中文回答。'
+}
+
 /** Parse a free-form goal into the wizard's Understand fields. Pure. */
 export function parseGoalInput(raw, todayStart) {
   const text = typeof raw === 'string' ? raw.trim() : ''

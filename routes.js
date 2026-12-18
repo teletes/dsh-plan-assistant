@@ -15,10 +15,41 @@
  *   release its listener and timer.
  */
 import { generationAnswers, askRoundOf, MAX_ASK_ROUNDS } from './store.js'
-import { buildGeneratorPrompt, buildAnswerPrompt, buildCancelPrompt, buildSkipResearchPrompt, parseGoalInput } from './prompt.js'
+import { buildGeneratorPrompt, buildAnswerPrompt, buildCancelPrompt, buildSkipResearchPrompt, buildReviewPrompt, parseGoalInput } from './prompt.js'
+import { STATS_PERIODS } from './shared.js'
 
 /** A generation with no progress for this long is marked failed on the next route call. */
 const GENERATION_STALE_MS = 10 * 60 * 1000
+
+/** The whole shared state every items response carries (the ledger and prefs since v12). */
+function stateOf(store) {
+  return {
+    plans: store.listPlans(),
+    todos: store.listTodos(),
+    trash: store.listTrash(),
+    generations: store.listGenerations(),
+    completions: store.listCompletions(),
+    prefs: store.listPrefs(),
+    rev: store.rev,
+  }
+}
+
+/**
+ * `GET /api/plan-assistant/stats?period=week|month|year&anchor=<ms>`: the
+ * statistics of one period (shared.js `computeStats`), for the Stats tab's
+ * first load and anyone else who wants the numbers without re-deriving them.
+ */
+export function statsRoute(store) {
+  return async (request) => {
+    if (request.method !== 'GET') return Response.json({ error: 'method-not-allowed' }, { status: 405 })
+    const url = new URL(request.url)
+    const period = url.searchParams.get('period') ?? 'week'
+    if (!STATS_PERIODS.includes(period)) return Response.json({ error: 'period must be week, month, or year' }, { status: 400 })
+    const anchorRaw = url.searchParams.get('anchor')
+    const anchor = anchorRaw !== null && Number.isFinite(Number(anchorRaw)) ? Number(anchorRaw) : undefined
+    return Response.json(store.stats(period, anchor), { headers: { 'cache-control': 'no-store' } })
+  }
+}
 
 /** One authenticated Fetch route: GET reads, POST mutates. */
 export function itemsRoute(store, deps = {}) {
@@ -28,7 +59,7 @@ export function itemsRoute(store, deps = {}) {
     if (request.method === 'GET') {
       store.expireStaleGenerations(GENERATION_STALE_MS)
       return Response.json(
-        { plans: store.listPlans(), todos: store.listTodos(), trash: store.listTrash(), generations: store.listGenerations(), rev: store.rev },
+        { ...stateOf(store) },
         { headers: { 'cache-control': 'no-store' } },
       )
     }
@@ -41,13 +72,7 @@ export function itemsRoute(store, deps = {}) {
     const action = body !== null && typeof body === 'object' && typeof body.action === 'string' ? body.action : ''
     const timeOf = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
     const fail = (status, code) => Response.json({ error: code }, { status })
-    const state = () => ({
-      plans: store.listPlans(),
-      todos: store.listTodos(),
-      trash: store.listTrash(),
-      generations: store.listGenerations(),
-      rev: store.rev,
-    })
+    const state = () => stateOf(store)
     const ok = () => Response.json(state())
     try {
       switch (action) {
@@ -195,6 +220,30 @@ export function itemsRoute(store, deps = {}) {
         case 'replaceAll':
           store.replaceAll(body.items)
           return ok()
+        case 'review.seen':
+          // The weekly review was shown for this ISO week; it will not pop up again.
+          store.markReviewSeen(typeof body.week === 'string' ? body.week : '')
+          return ok()
+        case 'review.agent': {
+          // Start the review conversation, or hand the prompt back for the clipboard.
+          const language = body.language === 'en' ? 'en' : 'zh'
+          const planId = typeof body.planId === 'string' && body.planId !== '' ? body.planId : undefined
+          const plan = planId !== undefined ? store.listPlans().find((one) => one.id === planId) : undefined
+          const prompt = buildReviewPrompt({ from: timeOf(body.from), to: timeOf(body.to), language, planId, planTitle: plan !== undefined ? plan.title : '', anchorMs: timeOf(body.anchor) })
+          const location = typeof body.cwd === 'string' && body.cwd.trim() !== '' ? { cwd: body.cwd }
+            : typeof body.workspaceId === 'string' && body.workspaceId !== '' ? { workspaceId: body.workspaceId } : {}
+          if (launch !== undefined) {
+            try {
+              const handle = await launch(prompt, { title: language === 'en' ? 'Weekly review' : '每周回顾', ...location })
+              if (handle !== null && typeof handle === 'object' && typeof handle.sessionId === 'string') {
+                return Response.json({ launched: true, sessionId: handle.sessionId })
+              }
+            } catch (_error) {
+              // Fall through to the clipboard prompt.
+            }
+          }
+          return Response.json({ launched: false, prompt })
+        }
         case 'addPlan':
           store.addPlan(typeof body.title === 'string' ? body.title : '', timeOf(body.deadline))
           return ok()

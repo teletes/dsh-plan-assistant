@@ -649,16 +649,23 @@ test('parseImportText builds plans and smart-parsed items from markdown', () => 
 })
 
 test('weekStats counts this week and the day streak', () => {
-  const { weekStats } = loadHelpers()
+  const { weekStats, headingStats, ledgerOf } = loadHelpers()
   const now = Date.now()
   const day = 24 * 3600 * 1000
   const mk = (doneAt) => ({ done: true, doneAt })
   // Two today: this week counts them whatever weekday it is.
-  assert.equal(weekStats([mk(now), mk(now - 1000)], now).weekCount, 2)
+  assert.equal(weekStats([mk(now), mk(now - 1000)], [], now).weekCount, 2)
   // Today plus yesterday: a two-day streak.
-  assert.equal(weekStats([mk(now), mk(now - day)], now).streak, 2)
+  assert.equal(weekStats([mk(now), mk(now - day)], [], now).streak, 2)
   // Nothing done: zeros.
-  sameJson(weekStats([], now), { weekCount: 0, streak: 0 })
+  sameJson(weekStats([], [], now), { weekCount: 0, streak: 0 })
+  // The store's ledger wins over the todos' stamps; a day nothing was
+  // scheduled on does not break the streak.
+  const ledger = [{ kind: 'complete', todoId: 'a', at: now, firstDue: now }, { kind: 'skip', todoId: 's', at: now - day, firstDue: now - day }]
+  assert.equal(weekStats([mk(now - 1000)], ledger, now).weekCount, 1)
+  assert.equal(headingStats(ledger, now).streak, 1)
+  assert.equal(headingStats([{ kind: 'complete', todoId: 'a', at: now }], now).streak, 1)
+  assert.equal(ledgerOf([{ done: false }], []).length, 0)
 })
 
 test('the reminder helpers mirror the Host arithmetic and the dictionary carries the reminder keys', async () => {
@@ -743,6 +750,40 @@ test('the pinned group, calendar, tags, import, and notes rendering are wired', 
   assert.match(source, /renderNotesInline/)
   assert.match(source, /weekStats/)
   assert.match(source, /dsh-plan-stats/)
+})
+
+test('the Stats tab, its period navigation, the review sheet, and the 5 key are wired', () => {
+  const { dict, reviewPoints } = { dict: captureLocale().dict, reviewPoints: loadHelpers().reviewPoints }
+  const required = ['tab.stats', 'stats.period.week', 'stats.period.month', 'stats.period.year', 'stats.kpi.completed', 'stats.kpi.completionRate',
+    'stats.trend.title', 'stats.streak.title', 'stats.quad.title', 'stats.hours.title', 'stats.health.title', 'stats.insights.label',
+    'stats.insight.plan-behind', 'stats.needmore.title', 'stats.review', 'review.title', 'review.good', 'review.note', 'review.next', 'review.agent', 'kbd.stats']
+  for (const key of required) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+  assert.match(source, /dsh-plan-st-kpis/)
+  assert.match(source, /'data-testid': 'plan-stats'/)
+  assert.match(source, /'data-testid': 'plan-stats-link'/)
+  assert.match(source, /'data-testid': 'plan-review-open'/)
+  assert.match(source, /if \(key === '5'\) \{ event\.preventDefault\(\); setTab\('stats'\); return; \}/)
+  assert.match(source, /api\/plan-assistant\/stats|replace\(\/items\$\/, 'stats'\)/)
+  assert.match(source, /action: 'review\.seen'/)
+  assert.match(source, /action: 'review\.agent'/)
+  // The review's sentences follow the facts: a peak day, a behind plan, a carry-over.
+  const stats = {
+    trend: [{ key: '2026-12-14', count: 9 }, { key: '2026-12-15', count: 3 }],
+    kpis: { completed: 12, lateCompleted: 2, carriedOver: 1, activeDays: 4, scheduledDays: 5, onTimeRate: { pct: 80 }, completionRate: { pct: 75 } },
+    quadrants: { q1: 5, q2: 4, q3: 2, q4: 1, none: 0 },
+    previous: null, streak: 2, planHealth: [{ status: 'behind', title: '冲刺' }], carryOver: { open: 3, overdue: 1 },
+  }
+  const points = reviewPoints(stats)
+  sameJson(points.good.map((point) => point.key), ['review.good.peak', 'review.good.ontime'])
+  assert.equal(points.note[0].key, 'review.note.behind')
+  assert.equal(points.next[0].params.count, 3)
+  const quiet = reviewPoints({ ...stats, planHealth: [], kpis: { ...stats.kpis, lateCompleted: 1 }, carryOver: { open: 0, overdue: 0 }, streak: 5 })
+  sameJson(quiet.good.map((point) => point.key), ['review.good.peak', 'review.good.streak'])
+  assert.equal(quiet.note[0].key, 'review.note.none')
+  assert.equal(quiet.next[0].key, 'review.next.none')
 })
 
 test('the 4.5 layout, quadrant-board, and inbox keys exist in both dictionaries', () => {
@@ -881,7 +922,7 @@ test('the plan-deletion confirmation offers all / plan only / cancel', () => {
   assert.match(source, /className: 'dsh-plan-confirm-btn',\s*autoFocus: true/)
   // The dialog swallows shortcuts and closes on Escape.
   assert.match(source, /if \(planRemoveAsk !== null\) \{ setPlanRemoveAsk\(null\); return; \}/)
-  assert.match(source, /prioPick !== null \|\| planRemoveAsk !== null\) return;/)
+  assert.match(source, /prioPick !== null \|\| planRemoveAsk !== null \|\| review !== null\) return;/)
   // The undo bar restores a plan before its cascaded steps, one request at a time.
   assert.match(source, /ids: \[plan\.id, \.\.\.stepIds\], title/)
   assert.match(source, /chain\.then\(\(\) => restoreItem\(one\)\)/)

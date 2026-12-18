@@ -42,7 +42,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { fileURLToPath } from 'node:url'
 import { createStore } from './store.js'
 import { planToolDefinition } from './tool.js'
-import { itemsRoute, eventsRoute } from './routes.js'
+import { itemsRoute, eventsRoute, statsRoute } from './routes.js'
 import { activityOfEvent, createStreamCounter } from './activity.js'
 import { mountQuickPage, mountQuickCompanion, createQuickStatus } from './quick-host.js'
 import { createReminderDispatcher, reminderConfig } from './reminders.js'
@@ -51,6 +51,8 @@ import { createReminderDispatcher, reminderConfig } from './reminders.js'
 const ITEMS_PATH = '/api/plan-assistant/items'
 /** Registered route below the shared `/api` channel: the revision stream. */
 const EVENTS_PATH = '/api/plan-assistant/events'
+/** Registered route below the shared `/api` channel: the statistics of one period. */
+const STATS_PATH = '/api/plan-assistant/stats'
 /** This package's directory: the quick page assets and the companion live beside it. */
 const PACKAGE_DIR = fileURLToPath(new URL('.', import.meta.url))
 
@@ -137,11 +139,15 @@ async function sendToSession(deps, sessionId, text) {
  * @param config - the Loader row's config: `{ hotkey?, companion?, companionExecutable? }`
  *   for the quick-capture window (see ./quick-host.js), plus the reminder
  *   settings `{ defaultRemindOffsetMin?, quietHours?, snoozeMinutes?, language?, reminderChannel? }`
- *   (see ./reminders.js `reminderConfig`).
+ *   (see ./reminders.js `reminderConfig`) and `defaultBlockMinutes` (the end
+ *   time a start-only todo gets; see ./store.js `defaultBlockMinutes`).
  */
 export function apply(ctx, config) {
   const reminders = reminderConfig(config)
-  const store = createStore(undefined, undefined, { defaultRemindOffsetMin: reminders.defaultRemindOffsetMin })
+  const store = createStore(undefined, undefined, {
+    defaultRemindOffsetMin: reminders.defaultRemindOffsetMin,
+    defaultBlockMinutes: config !== null && typeof config === 'object' ? config.defaultBlockMinutes : undefined,
+  })
   const deps = { schedule: undefined, sessionController: undefined, companionSend: undefined, dispatcher: undefined }
   const quickStatus = createQuickStatus(config)
   ctx.inject(['tools'], (scope) => {
@@ -232,6 +238,12 @@ export function apply(ctx, config) {
       requestBody: 'buffered',
       fetch: eventsRoute(store),
     }), 'plan-assistant: events stream')
+    scope.effect(() => scope.connection.fetch.register({
+      path: STATS_PATH,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: statsRoute(store),
+    }), 'plan-assistant: stats route')
   })
   ctx.inject(['schedule'], (scope) => {
     scope.effect(() => {

@@ -12,8 +12,9 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { planToolDefinition } from '../tool.js'
-import { itemsRoute, eventsRoute } from '../routes.js'
+import { itemsRoute, eventsRoute, statsRoute } from '../routes.js'
 import { createStore } from '../store.js'
+import { buildReviewPrompt } from '../prompt.js'
 
 const bundleDir = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 
@@ -229,6 +230,20 @@ test('remind writes the rule on a todo, and on every open step of a plan', async
   const cleared = await tool.execute({ action: 'remind', id: plan.id, clear: true })
   assert.match(cleared.message, /Reminder cleared on 1 open step/)
   assert.equal(ctx.store.listTodos().find((one) => one.id === s1.id).remind, undefined)
+  fs.rmSync(ctx.dir, { recursive: true, force: true })
+})
+
+test('add with a start and no due lands a one-hour block through the tool and the route', async () => {
+  const ctx = fresh()
+  const start = Date.now() + 3600 * 1000
+  const result = await ctx.tool.execute({ action: 'add', text: '晚上7点半提醒我吃饭', start: new Date(start).toISOString() })
+  const todo = result.items.find((one) => one.text === '晚上7点半提醒我吃饭')
+  assert.equal(todo.start, start)
+  assert.equal(todo.due, start + 60 * 60000, 'the store fills the end one hour later')
+  assert.match(result.message, /starts .* — due /)
+  const response = await post(ctx.store, { action: 'add', text: '路由时点', start })
+  assert.equal(response.status, 200)
+  assert.equal(ctx.store.listTodos().find((one) => one.text === '路由时点').due, start + 60 * 60000)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
 
@@ -719,4 +734,63 @@ test('package.json starts without a byte-order mark (the plugin manager JSON.par
     assert.ok(!(bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf), name + ' starts with a BOM')
     assert.doesNotThrow(() => JSON.parse(bytes.toString('utf8')), name + ' must parse as JSON')
   }
+})
+
+test('the stats action and the stats route serve the same numbers, and today carries the week line', async () => {
+  const ctx = fresh()
+  const plan = ctx.store.addPlan('统计计划')
+  const a = ctx.store.addTodo('done a', Date.now() + 3600000, plan.id, Date.now(), undefined, undefined, 'q1', ['功能'])
+  const b = ctx.store.addTodo('done b', Date.now() + 3600000, plan.id, undefined, undefined, undefined, 'q2', ['功能'])
+  ctx.store.addTodo('open c', Date.now() + 3600000)
+  ctx.store.addTodo('open step', Date.now() + 3600000, plan.id)
+  ctx.store.setDoneMany([a.id, b.id], true)
+  const result = await ctx.tool.execute({ action: 'stats', period: 'week', groupBy: 'tag' }, { resolve: () => undefined })
+  assert.equal(result.action, 'stats')
+  assert.equal(result.stats.completed, 2)
+  assert.equal(result.stats.completionRate.done, 2)
+  assert.equal(result.stats.completionRate.scheduled, 4)
+  assert.equal(result.stats.quadrants.q1, 1)
+  assert.deepEqual(result.stats.groups, [{ key: '#功能', count: 2 }])
+  assert.equal(result.stats.plans[0].title, '统计计划')
+  assert.match(result.message, /Completed 2 todos/)
+  assert.match(result.message, /Groups: #功能 2/)
+  const byPlan = await ctx.tool.execute({ action: 'stats', groupBy: 'plan' }, { resolve: () => undefined })
+  assert.deepEqual(byPlan.stats.groups, [{ key: '统计计划', count: 2 }])
+  const byPriority = await ctx.tool.execute({ action: 'stats', groupBy: 'priority' }, { resolve: () => undefined })
+  assert.deepEqual(byPriority.stats.groups, [{ key: 'q1', count: 1 }, { key: 'q2', count: 1 }])
+  const route = await statsRoute(ctx.store)(new Request('http://localhost/api/plan-assistant/stats?period=week'))
+  assert.equal(route.status, 200)
+  const body = await route.json()
+  assert.equal(body.kpis.completed, 2)
+  assert.equal(body.period, 'week')
+  assert.equal(body.planHealth.length, 1)
+  assert.equal(body.planHealth[0].status, 'starting')
+  const bad = await statsRoute(ctx.store)(new Request('http://localhost/api/plan-assistant/stats?period=decade'))
+  assert.equal(bad.status, 400)
+  const today = await ctx.tool.execute({ action: 'today' }, { resolve: () => undefined })
+  assert.match(today.message, /This week: 2 completed · streak \d+ days? · completion rate 2\/4\./)
+  // The items route carries the ledger and the prefs, and review.seen remembers a week.
+  const get = await itemsRoute(ctx.store)(new Request('http://localhost/api/plan-assistant/items'))
+  const state = await get.json()
+  assert.equal(state.completions.length, 2)
+  assert.deepEqual(state.prefs, {})
+  const seen = await post(ctx.store, { action: 'review.seen', week: '2026-W51' })
+  assert.equal(seen.status, 200)
+  assert.equal((await seen.json()).prefs.reviewSeenWeek, '2026-W51')
+  assert.equal(ctx.store.listPrefs().reviewSeenWeek, '2026-W51')
+  const badWeek = await post(ctx.store, { action: 'review.seen', week: 'nope' })
+  assert.equal(badWeek.status, 400)
+  // The review conversation: a launcher starts it; without one the prompt comes back for the clipboard.
+  const manual = await itemsRoute(ctx.store)(new Request('http://localhost/api/plan-assistant/items', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'review.agent', from: 1, to: 2 }),
+  }))
+  const manualBody = await manual.json()
+  assert.equal(manualBody.launched, false)
+  assert.match(manualBody.prompt, /action 为 "stats"/)
+  const launched = await itemsRoute(ctx.store, { launch: async (prompt, meta) => { assert.equal(meta.title, 'Weekly review'); return { sessionId: 's1' } } })(new Request('http://localhost/api/plan-assistant/items', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'review.agent', from: 1, to: 2, language: 'en', planId: plan.id }),
+  }))
+  assert.deepEqual(await launched.json(), { launched: true, sessionId: 's1' })
+  assert.match(buildReviewPrompt({ language: 'en', planId: 'p', planTitle: 'T', from: 1, to: 2 }), /plan "p" \(T\)/)
+  fs.rmSync(ctx.dir, { recursive: true, force: true })
 })

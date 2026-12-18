@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createStore, sanitizeTodo, sanitizeRepeat, nextOccurrence, remindAnchorsOf, MAX_TEXT, MAX_NOTES } from '../store.js'
+import { createStore, sanitizeTodo, sanitizeRepeat, nextOccurrence, remindAnchorsOf, defaultBlockMinutes, MAX_TEXT, MAX_NOTES } from '../store.js'
 
 /** One fresh store in its own temp directory. */
 function fresh() {
@@ -64,7 +64,7 @@ test('v3 files load without a trash list and upgrade on first write', () => {
   assert.equal(store.listPlans().length, 1)
   store.addTodo('新待办')
   const disk = JSON.parse(fs.readFileSync(file, 'utf8'))
-  assert.equal(disk.version, 11)
+  assert.equal(disk.version, 12)
   assert.deepEqual(disk.trash, [])
   assert.equal(disk.rev, 8)
   fs.rmSync(dir, { recursive: true, force: true })
@@ -394,7 +394,7 @@ test('rollover spawns every missed round and keeps clock times', () => {
   assert.equal(todos.filter((todo) => todo.id === added.id).length, 1)
   // The spawned flag and schema version persist.
   const disk = readDisk(ctx)
-  assert.equal(disk.version, 11)
+  assert.equal(disk.version, 12)
   assert.equal(disk.todos.filter((todo) => todo.spawned === true).length, 4)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
@@ -517,7 +517,7 @@ test('a recurring todo needs a due anchor and persists as schema v9', () => {
   const added = ctx.store.addTodo('每日阅读', 1799000000000, undefined, undefined, undefined, { freq: 'weekly', weekdays: [1, 5] })
   assert.equal(added.repeat.freq, 'weekly')
   const disk = readDisk(ctx)
-  assert.equal(disk.version, 11)
+  assert.equal(disk.version, 12)
   assert.deepEqual(disk.todos[0].repeat, { freq: 'weekly', weekdays: [1, 5] })
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
@@ -615,6 +615,46 @@ test('v7: tags, pinned, order, doneAt, and negative postpone', () => {
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
 
+test('a start without an end gets the default block length; the config turns it off', () => {
+  assert.equal(defaultBlockMinutes(undefined), 60)
+  assert.equal(defaultBlockMinutes(null), 0)
+  assert.equal(defaultBlockMinutes(0), 0)
+  assert.equal(defaultBlockMinutes('x'), 60)
+  assert.equal(defaultBlockMinutes(90), 90)
+  assert.equal(defaultBlockMinutes(2), 5, 'clamped to at least five minutes')
+  assert.equal(defaultBlockMinutes(1000), 720, 'clamped to at most twelve hours')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-store-'))
+  const ctx = createStore(path.join(dir, 'plans.json'), path.join(dir, 'no-legacy.json'), { defaultBlockMinutes: 60 })
+  const T = 1799000000000
+  const point = ctx.addTodo('晚上7点半提醒我吃饭', undefined, undefined, T)
+  assert.equal(point.start, T)
+  assert.equal(point.due, T + 60 * 60000, 'the end is one hour after the start')
+  assert.equal(point.due > point.start, true)
+  // Setting a start on a todo without any time fills the end too.
+  const plain = ctx.addTodo('无时间')
+  assert.equal(ctx.updateTodo(plain.id, { start: T }).due, T + 60 * 60000)
+  // Clearing the end while a start remains refills it; an existing end is
+  // kept when only the start moves (the default fills gaps, it never
+  // overrides a time the caller set).
+  assert.equal(ctx.updateTodo(point.id, { due: null }).due, T + 60 * 60000)
+  assert.equal(ctx.updateTodo(point.id, { start: T + 10 * 60000 }).due, T + 60 * 60000)
+  // A caller's explicit end always wins.
+  assert.equal(ctx.addTodo('两小时块', T + 2 * 3600 * 1000, undefined, T).due, T + 2 * 3600 * 1000)
+  // Postponing by minutes moves start and end together and re-arms the reminder.
+  const shifted = ctx.shiftMinutes([point.id], 10).shifted[0]
+  assert.equal(shifted.start, T + 20 * 60000)
+  assert.equal(shifted.due, T + 70 * 60000)
+  // defaultBlockMinutes: 0 keeps a start-only todo a point event.
+  const off = createStore(path.join(dir, 'off.json'), path.join(dir, 'no-legacy.json'), { defaultBlockMinutes: 0 })
+  const bare = off.addTodo('时点', undefined, undefined, T)
+  assert.equal(bare.start, T)
+  assert.equal(bare.due, undefined)
+  // Records load as they are: the default never rewrites existing data.
+  const asIs = sanitizeTodo({ id: 'old', text: '旧的时点', start: T }, 0)
+  assert.equal(asIs.due, undefined)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
 // ── Time reminders (schema v11): anchors, per-anchor stamps, the v10 migration ──
 
 test('a v10 file with remindedAt migrates to per-anchor stamps and persists as v11', () => {
@@ -636,7 +676,7 @@ test('a v10 file with remindedAt migrates to per-anchor stamps and persists as v
   assert.equal(c.snoozeUntil, 1799000000500)
   assert.equal(c.snoozeKind, 'due', 'a v10 snooze had one anchor, the due one')
   store.addTodo('触发写入')
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 11)
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 12)
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
@@ -650,11 +690,15 @@ test('the reminder anchor follows the todo: start for a block, due for a deadlin
   assert.deepEqual(remindAnchorsOf(block), ['start'], 'a block reminds when it starts')
   ctx.updateTodo(block.id, { remind: { offsetMin: 10, at: 'both' } })
   assert.deepEqual(remindAnchorsOf(byText('时间块')), ['start', 'due'])
-  // Clearing the due time keeps a rule that still has its start anchor; a
-  // "both" rule narrows to the anchor that remains.
+  // Clearing the end while the start remains refills it (the default block),
+  // so a "both" rule keeps both anchors; clearing the start instead leaves
+  // the due time, and "both" narrows to it.
   ctx.updateTodo(block.id, { due: null })
-  assert.deepEqual(byText('时间块').remind, { offsetMin: 10, at: 'start' })
+  assert.equal(byText('时间块').due, 1799003600000, 'the end comes back one hour after the start')
+  assert.deepEqual(byText('时间块').remind, { offsetMin: 10, at: 'both' })
   ctx.updateTodo(block.id, { start: null })
+  assert.deepEqual(byText('时间块').remind, { offsetMin: 10, at: 'due' })
+  ctx.updateTodo(block.id, { due: null })
   assert.equal(byText('时间块').remind, undefined, 'no anchor left, no rule')
   // Delivery stamps are per anchor; a moved anchor clears them.
   const second = ctx.addTodo('块二', 1799000900000, undefined, 1799000000000, undefined, undefined, undefined, undefined, { offsetMin: 0, at: 'both' })

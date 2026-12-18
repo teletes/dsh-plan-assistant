@@ -8,7 +8,7 @@
  * The data is shared with the Host and has two levels: plans are multi-day
  * goals with an optional deadline, todos are day-scoped tasks with an
  * optional start/due time block, notes, and an optional owning plan. The
- * panel offers four tabs:
+ * panel offers five tabs:
  *
  * - Today: a day agenda with date navigation — pinned group, overdue triage
  *   (folded to its first row behind a toggle; one click postpones to
@@ -33,6 +33,12 @@
  * - All: the full todo list with filters, inline text/notes editing, a
  *   recoverable recently-deleted section, markdown/JSON import, and ICS/JSON
  *   export.
+ * - Stats: the completion statistics of one week, month, or year, served by
+ *   the Host over GET /api/plan-assistant/stats from the schema-v12
+ *   completion ledger — completed count, planned minutes, completion and
+ *   on-time rates, the streak (scheduled days only), the daily trend or a
+ *   month heatmap, quadrant/tag/plan breakdowns, plan health, and up to
+ *   three insights; a weekly review sheet opens on Mondays and on request.
  *
  * The panel reads and writes through the plugin's authenticated routes on
  * the shared `/api` channel, so the user and the agent (the `plan` tool)
@@ -80,6 +86,7 @@ window.__ModuleLoader__.load({
       'tab.today': 'Today',
       'tab.plans': 'Plans',
       'tab.all': 'All',
+      'tab.stats': 'Stats',
       'add': 'Add',
       'add.open': 'New todo or plan',
       'composer.todo': 'Todo',
@@ -289,6 +296,152 @@ window.__ModuleLoader__.load({
       'pin.group': 'Pinned · {count}',
       'stats.week': '{count} done this week',
       'stats.streak': '{count}-day streak',
+      'stats.open': 'Open the statistics',
+      // ── The Stats tab ──
+      'stats.period.week': 'Week',
+      'stats.period.month': 'Month',
+      'stats.period.year': 'Year',
+      'stats.locale': 'en-US',
+      'stats.range.week': '{from} – {to}',
+      'stats.range.month': '{month} {year}',
+      'stats.range.year': '{year}',
+      'stats.dow.short': 'Mo,Tu,We,Th,Fr,Sa,Su',
+      'stats.legend.less': 'Less',
+      'stats.legend.more': 'More',
+      'stats.date.short': '{month} {day}',
+      'stats.date.full': '{month} {day}',
+      'stats.week.number': 'Week {number} · Monday start',
+      'stats.recorded': '{count} days recorded',
+      'stats.until.today': 'as of {date}',
+      'stats.back.week': 'Back to this week',
+      'stats.back.month': 'Back to this month',
+      'stats.back.year': 'Back to this year',
+      'stats.prev.week': 'Previous week',
+      'stats.prev.month': 'Previous month',
+      'stats.prev.year': 'Previous year',
+      'stats.next.week': 'Next week',
+      'stats.next.month': 'Next month',
+      'stats.next.year': 'Next year',
+      'stats.kpi.completed': 'Completed',
+      'stats.kpi.planned': 'Planned time completed',
+      'stats.kpi.planned.hint': 'The planned length (end − start) of the completed time blocks — not a focus timer.',
+      'stats.kpi.completionRate': 'Completion rate',
+      'stats.kpi.completionRate.hint': 'Done ÷ tasks first scheduled in this period. Catch-up from earlier periods stays out of the numerator, so old debts do not count as this week\'s result.',
+      'stats.kpi.onTimeRate': 'On-time rate',
+      'stats.kpi.onTimeRate.hint': 'Completed before the first due time that was set. Finishing after a postponement counts as late.',
+      'stats.unit.items': 'items',
+      'stats.unit.hours': 'hours',
+      'stats.unit.days': 'days',
+      'stats.delta.week': 'vs last week {delta}',
+      'stats.delta.month': 'vs the same days last month {delta}',
+      'stats.delta.year': 'vs last year {delta}',
+      'stats.delta.rate.week': 'last week {pct}%',
+      'stats.delta.rate.month': 'last month {pct}%',
+      'stats.delta.rate.year': 'last year {pct}%',
+      'stats.delta.planned': '{count} time blocks · {hours} h a day',
+      'stats.delta.rate.detail': '{done} of {scheduled} scheduled tasks',
+      'stats.delta.ontime.detail': '{onTime} of {of} finished before their first due time',
+      'stats.delta.avg': '{count} days · {avg} a day',
+      'stats.trend.title': 'Completed per day',
+      'stats.trend.sub': 'by completion time',
+      'stats.legend.ontime': 'On time',
+      'stats.legend.late': 'Late',
+      'stats.trend.avg': 'daily avg {count}',
+      'stats.trend.future': '{count} days have not come yet',
+      'stats.trend.peak': '{date} was the busiest with {count} items',
+      'stats.trend.tip': '{date} · {count} items · {onTime} on time · {late} late',
+      'stats.trend.none': 'No completions in this period yet.',
+      'stats.streak.title': 'Streak',
+      'stats.streak.longest': 'Best {count} days',
+      'stats.streak.value': '{count} days',
+      'stats.streak.streak': '{count}-day streak',
+      'stats.streak.days': 'Active {done} of {total} scheduled days',
+      'stats.streak.rest': 'Days without tasks do not break the streak',
+      'stats.quad.title': 'Where the completions come from',
+      'stats.quad.total': '{count} items',
+      'stats.quad.none': '{count} not ranked.',
+      'stats.quad.compare': 'Q2 share {now}%, previous period {before}%.',
+      'stats.quad.nocompare': 'The comparison with the previous period appears after a full week of records.',
+      'stats.tags.title': 'By tag',
+      'stats.plans.title': 'By plan',
+      'stats.groups.untagged': 'No tag',
+      'stats.groups.noplan': 'Not in a plan',
+      'stats.groups.viewall': 'Open in All',
+      'stats.hours.title': 'When things get done',
+      'stats.hours.hint': 'By the hour of completion; only this period\'s completions count.',
+      'stats.hours.peak': 'Peak {from}:00–{to}:00, {count} items',
+      'stats.hours.each': 'Each bar is 2 hours',
+      'stats.hours.none': 'Too little data for a time-of-day picture.',
+      'stats.health.title': 'Plan health',
+      'stats.health.sub': 'Progress vs time · {count} active plans',
+      'stats.health.goplans': 'Open Plans',
+      'stats.health.steps': '{done} / {total} steps',
+      'stats.health.meta': 'Started {start} · due {deadline} · {count} days left',
+      'stats.health.meta.nodeadline': 'Started {start} · no deadline',
+      'stats.health.starting': 'Just started · too early to tell',
+      'stats.health.ahead': 'Expected {date} · {count} days early',
+      'stats.health.behind': 'At this pace {date} · {count} days late',
+      'stats.health.ontrack': 'On track · expected {date}',
+      'stats.health.noprogress': 'No progress in the last two weeks',
+      'stats.insights.label': 'Insights',
+      'stats.insight.kind.plan': 'Plans',
+      'stats.insight.kind.quad': 'Quadrants',
+      'stats.insight.kind.rhythm': 'Rhythm',
+      'stats.insight.plan-behind': '"{title}" is due {deadline}; at this pace it finishes on {eta}, {days} days late.',
+      'stats.insight.plan-behind.reschedule': 'Reschedule',
+      'stats.insight.plan-behind.agent': 'Ask the agent',
+      'stats.insight.carry-over': '{late} completions were late, {carried} of them catch-up from earlier periods. More was planned than could be finished.',
+      'stats.insight.carry-over.act': 'Adjust the rest of the period',
+      'stats.insight.q1-heavy': 'Half of the completions came from Q1 ({q1}); Q2 only {q2}. Urgent work gets done while the important-but-not-urgent work waits.',
+      'stats.insight.q1-heavy.act': 'See the {count} open Q2 tasks',
+      'stats.insight.peak-day': '{date} was the busiest day with {count} items, {share}% of the period.',
+      'stats.insight.peak-day.act': 'See what got done that day',
+      'stats.insight.time-peak': 'The peak time is {from}:00–{to}:00 with {count} items.',
+      'stats.insight.time-peak.act': 'Schedule Q2 work in that slot',
+      'stats.insight.q2-up': 'The Q2 share of completions rose from {before}% to {after}%.',
+      'stats.insight.streak-best': '{count} days in a row — a new best.',
+      'stats.needmore.title': '{count} more days until a trend appears here',
+      'stats.needmore.body': 'Trends and the comparison with the previous period need a full week of records — small samples mislead. This period so far: {days}.',
+      'stats.needmore.goto': 'Back to today',
+      'stats.needmore.none': 'no completions yet',
+      'stats.method': 'Completion rate counts tasks first scheduled in the period; the streak only looks at days that had tasks.',
+      'stats.method.link': 'Method',
+      'stats.local': 'Statistics need the DSH host connection.',
+      'stats.review': 'Weekly review',
+      // ── The weekly review sheet ──
+      'review.eyebrow': 'Weekly review · {range}',
+      'review.title': 'This week you completed {count} items',
+      'review.completed': 'Completed',
+      'review.completed.more': '{count} more than last week',
+      'review.completed.fewer': '{count} fewer than last week',
+      'review.completed.same': 'Same as last week',
+      'review.rate': 'Completion rate · {scheduled} scheduled',
+      'review.rate.delta': 'Last week {pct}%',
+      'review.active': 'Active on scheduled days',
+      'review.active.rest': 'The other days had no tasks',
+      'review.active.none': 'No tasks were scheduled',
+      'review.good': 'What went well',
+      'review.note': 'Worth noting',
+      'review.next': 'For next week',
+      'review.good.peak': '{date} was the busiest day with {count} items',
+      'review.good.q2': 'The Q2 share rose from {before}% to {after}%',
+      'review.good.streak': '{count} days in a row',
+      'review.good.ontime': '{pct}% finished before their first due time',
+      'review.good.rate': 'Completion rate {pct}%, up from {before}%',
+      'review.note.late': '{late} completions were late; {carried} of them were catch-up from earlier periods. A little more was planned than could be finished.',
+      'review.note.behind': '{count} plans are behind schedule: {titles}',
+      'review.note.none': 'Nothing to flag this week.',
+      'review.next.carry': 'Move the {count} unfinished tasks into the first three days of next week; keep one open block a day for catch-up.',
+      'review.next.none': 'Keep the same rhythm — nothing carried over.',
+      'review.carry': '{open} tasks from this week are still open · {overdue} of them overdue',
+      'review.carry.view': 'View',
+      'review.carry.act': 'Move to next week',
+      'review.agent': 'Review with the agent',
+      'review.close': 'Close',
+      'review.auto': 'Shown once on Mondays · can be turned off in the settings',
+      'review.manual.notice': 'Review prompt copied — paste it into a conversation.',
+      'review.failed': 'The review could not be started.',
+      'kbd.stats': 'Statistics',
       'tab.calendar': 'Calendar',
       'cal.prev': 'Previous month',
       'cal.next': 'Next month',
@@ -432,6 +585,7 @@ window.__ModuleLoader__.load({
       'tab.today': '今天',
       'tab.plans': '计划',
       'tab.all': '全部',
+      'tab.stats': '统计',
       'add': '添加',
       'add.open': '新建待办或计划',
       'composer.todo': '待办',
@@ -641,6 +795,152 @@ window.__ModuleLoader__.load({
       'pin.group': '置顶 · {count}',
       'stats.week': '本周完成 {count} 项',
       'stats.streak': '连续 {count} 天',
+      'stats.open': '打开统计',
+      // ── 统计页签 ──
+      'stats.period.week': '周',
+      'stats.period.month': '月',
+      'stats.period.year': '年',
+      'stats.locale': 'zh-CN',
+      'stats.range.week': '{from} – {to}',
+      'stats.range.month': '{year} 年 {month} 月',
+      'stats.range.year': '{year} 年',
+      'stats.dow.short': '一,二,三,四,五,六,日',
+      'stats.legend.less': '少',
+      'stats.legend.more': '多',
+      'stats.date.short': '{month} 月 {day} 日',
+      'stats.date.full': '{month} 月 {day} 日',
+      'stats.week.number': '第 {number} 周 · 周一起算',
+      'stats.recorded': '已记录 {count} 天',
+      'stats.until.today': '截至 {date}',
+      'stats.back.week': '回到本周',
+      'stats.back.month': '回到本月',
+      'stats.back.year': '回到今年',
+      'stats.prev.week': '上一周',
+      'stats.prev.month': '上个月',
+      'stats.prev.year': '上一年',
+      'stats.next.week': '下一周',
+      'stats.next.month': '下个月',
+      'stats.next.year': '下一年',
+      'stats.kpi.completed': '完成',
+      'stats.kpi.planned': '完成的计划时长',
+      'stats.kpi.planned.hint': '已完成时间块的计划时长之和（结束 − 开始），不是专注计时。',
+      'stats.kpi.completionRate': '完成率',
+      'stats.kpi.completionRate.hint': '原定在本周期的任务里完成了多少。往期逾期后补完的不计入分子，旧账不算本周成绩。',
+      'stats.kpi.onTimeRate': '准时率',
+      'stats.kpi.onTimeRate.hint': '在最初设定的截止时间前完成。推迟之后再完成算延期。',
+      'stats.unit.items': '项',
+      'stats.unit.hours': '小时',
+      'stats.unit.days': '天',
+      'stats.delta.week': '较上周 {delta}',
+      'stats.delta.month': '比上月同期 {delta}',
+      'stats.delta.year': '较去年 {delta}',
+      'stats.delta.rate.week': '上周 {pct}%',
+      'stats.delta.rate.month': '上月同期 {pct}%',
+      'stats.delta.rate.year': '去年 {pct}%',
+      'stats.delta.planned': '{count} 个时间块 · 日均 {hours} 小时',
+      'stats.delta.rate.detail': '原定 {scheduled} 项 · 完成 {done} 项',
+      'stats.delta.ontime.detail': '{of} 项里 {onTime} 项在截止前完成',
+      'stats.delta.avg': '{count} 天 · 日均 {avg} 项',
+      'stats.trend.title': '每天完成',
+      'stats.trend.sub': '按完成时间',
+      'stats.legend.ontime': '按时',
+      'stats.legend.late': '延期完成',
+      'stats.trend.avg': '日均 {count}',
+      'stats.trend.future': '还有 {count} 天没到',
+      'stats.trend.peak': '{date} 最多，完成 {count} 项',
+      'stats.trend.tip': '{date} · {count} 项 · {onTime} 按时 · {late} 延期',
+      'stats.trend.none': '这个周期还没有完成。',
+      'stats.streak.title': '坚持',
+      'stats.streak.longest': '最长 {count} 天',
+      'stats.streak.value': '{count} 天',
+      'stats.streak.streak': '连续 {count} 天',
+      'stats.streak.days': '有安排的日子里活跃 {done} / {total} 天',
+      'stats.streak.rest': '没有安排的日子不打断',
+      'stats.quad.title': '完成来自哪个象限',
+      'stats.quad.total': '共 {count} 项',
+      'stats.quad.none': '另有 {count} 项未分级。',
+      'stats.quad.compare': 'Q2 占比 {now}%，上一周期 {before}%。',
+      'stats.quad.nocompare': '记录满一周后，会显示与上一周期的比较。',
+      'stats.tags.title': '按标签',
+      'stats.plans.title': '按计划',
+      'stats.groups.untagged': '无标签',
+      'stats.groups.noplan': '不属于计划',
+      'stats.groups.viewall': '在「全部」里查看',
+      'stats.hours.title': '什么时间完成',
+      'stats.hours.hint': '按完成时间的小时统计；只看本周期完成的项。',
+      'stats.hours.peak': '高峰 {from}–{to} 点，完成 {count} 项',
+      'stats.hours.each': '每格 2 小时',
+      'stats.hours.none': '数据还太少，看不出时段。',
+      'stats.health.title': '计划健康度',
+      'stats.health.sub': '进度 vs 时间 · {count} 个进行中的计划',
+      'stats.health.goplans': '去计划页',
+      'stats.health.steps': '{done} / {total} 步',
+      'stats.health.meta': '{start} 开始 · 截止 {deadline} · 还剩 {count} 天',
+      'stats.health.meta.nodeadline': '{start} 开始 · 没有截止',
+      'stats.health.starting': '刚起步 · 还看不出速度',
+      'stats.health.ahead': '预计 {date} 完成 · 提前 {count} 天',
+      'stats.health.behind': '按当前速度 {date} · 晚 {count} 天',
+      'stats.health.ontrack': '进度正常 · 预计 {date}',
+      'stats.health.noprogress': '近两周没有进展',
+      'stats.insights.label': '洞察',
+      'stats.insight.kind.plan': '计划',
+      'stats.insight.kind.quad': '象限',
+      'stats.insight.kind.rhythm': '节奏',
+      'stats.insight.plan-behind': '「{title}」截止 {deadline}，按当前速度要到 {eta}，晚 {days} 天。',
+      'stats.insight.plan-behind.reschedule': '重新排期',
+      'stats.insight.plan-behind.agent': '让 agent 给建议',
+      'stats.insight.carry-over': '{late} 项是延期后完成的，其中 {carried} 项是往期逾期补完的。排的比能做完的多一些。',
+      'stats.insight.carry-over.act': '调整本周期剩余安排',
+      'stats.insight.q1-heavy': '一半的完成来自 Q1（{q1} 项），Q2 只有 {q2} 项。紧急的事做得多，重要不紧急的还在排队。',
+      'stats.insight.q1-heavy.act': '看 Q2 里还没做的 {count} 项',
+      'stats.insight.peak-day': '{date} 完成最多，{count} 项，占 {share}%。',
+      'stats.insight.peak-day.act': '看看那天做了什么',
+      'stats.insight.time-peak': '高峰在 {from}–{to} 点，完成了 {count} 项。',
+      'stats.insight.time-peak.act': '把 Q2 排进这个时段',
+      'stats.insight.q2-up': '「重要不紧急」的完成占比从 {before}% 升到 {after}%。',
+      'stats.insight.streak-best': '连续 {count} 天，是新的最长纪录。',
+      'stats.needmore.title': '再记录 {count} 天，这里会出现每天的趋势',
+      'stats.needmore.body': '趋势和与上一周期的比较要等记录满一个完整周（7 天）才会显示，样本太少时画出来的柱子容易误导。本周期已完成：{days}。',
+      'stats.needmore.goto': '回到今天',
+      'stats.needmore.none': '还没有完成',
+      'stats.method': '完成率按「原定在本周期的任务」计算，连续天数只看有安排的日子。',
+      'stats.method.link': '详细口径',
+      'stats.local': '统计需要连接 DSH 宿主。',
+      'stats.review': '周报',
+      // ── 每周回顾弹层 ──
+      'review.eyebrow': '每周回顾 · {range}',
+      'review.title': '这一周，你完成了 {count} 项',
+      'review.completed': '完成',
+      'review.completed.more': '比上周多 {count} 项',
+      'review.completed.fewer': '比上周少 {count} 项',
+      'review.completed.same': '与上周持平',
+      'review.rate': '完成率 · 原定 {scheduled} 项',
+      'review.rate.delta': '上周 {pct}%',
+      'review.active': '有安排的日子里活跃',
+      'review.active.rest': '其余日子没有安排',
+      'review.active.none': '这一周没有安排任务',
+      'review.good': '做得好的',
+      'review.note': '值得注意的',
+      'review.next': '下周建议',
+      'review.good.peak': '{date} 完成最多，{count} 项',
+      'review.good.q2': '「重要不紧急」的完成占比从 {before}% 升到 {after}%',
+      'review.good.streak': '连续 {count} 天有完成',
+      'review.good.ontime': '{pct}% 在最初的截止时间前完成',
+      'review.good.rate': '完成率 {pct}%，上周 {before}%',
+      'review.note.late': '{late} 项是延期后完成的，其中 {carried} 项是往期逾期补完的。这一周排得比能做完的多一些。',
+      'review.note.behind': '{count} 个计划落后于进度：{titles}',
+      'review.note.none': '这一周没有什么要特别指出的。',
+      'review.next.carry': '把本周没做完的 {count} 项排进下周前三天，其余按原计划推进。每天留一个空的时间块给补做。',
+      'review.next.none': '保持这个节奏——本周没有结转。',
+      'review.carry': '本周还有 {open} 项没完成 · 其中 {overdue} 项已逾期',
+      'review.carry.view': '查看',
+      'review.carry.act': '排进下周',
+      'review.agent': '让 agent 帮我复盘',
+      'review.close': '关闭',
+      'review.auto': '每周一显示一次 · 可在设置里关闭',
+      'review.manual.notice': '复盘提示词已复制——粘贴到对话里即可。',
+      'review.failed': '没能发起复盘对话。',
+      'kbd.stats': '统计',
       'tab.calendar': '日历',
       'cal.prev': '上一月',
       'cal.next': '下一月',
@@ -778,14 +1078,14 @@ window.__ModuleLoader__.load({
     };
 
     /** Tab values in toolbar order. */
-    const TABS = ['today', 'calendar', 'plans', 'all'];
+    const TABS = ['today', 'calendar', 'plans', 'all', 'stats'];
     /** Filter values in toolbar order (the All tab). */
     const FILTERS = ['all', 'active', 'overdue', 'completed', 'important'];
     /** The shortcuts-help rows: key glyphs plus their locale label keys. */
     const KBD_HELP_ROWS = [
       ['N', 'kbd.new'],
       ['/', 'kbd.search'],
-      ['1 2 3 4', 'kbd.tabs'],
+      ['1 2 3 4 5', 'kbd.tabs'],
       ['V', 'kbd.layout'],
       ['↑ ↓ j k', 'kbd.move'],
       ['Space', 'kbd.toggle'],
@@ -889,6 +1189,17 @@ window.__ModuleLoader__.load({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error('http-' + response.status);
+      return await response.json();
+    }
+
+    /** GET the statistics of one period; resolves with the parsed body. */
+    async function apiStats(period, anchor) {
+      const query = 'period=' + encodeURIComponent(period) + (anchor !== null && anchor !== undefined ? '&anchor=' + encodeURIComponent(String(anchor)) : '');
+      const response = await fetch(API_PATH.replace(/items$/, 'stats') + '?' + query, {
+        credentials: 'same-origin',
+        headers: { accept: 'application/json' },
       });
       if (!response.ok) throw new Error('http-' + response.status);
       return await response.json();
@@ -1452,35 +1763,133 @@ window.__ModuleLoader__.load({
 
     /**
      * Completion stats for the Today heading: todos completed this
-     * Monday-start week, and the streak of consecutive days (ending today,
-     * or yesterday when today has none yet) with at least one completion.
-     * Pure and offline.
+     * Monday-start week, and the streak of consecutive days with a
+     * completion — counting back from today (or yesterday when today has
+     * none yet), skipping days nothing was scheduled on, stopping at the
+     * first scheduled day without a completion or at the oldest record. The
+     * same rule as shared.js `headingStats` (test/shared.test.js keeps them
+     * equal); the ledger is the store's, or the todos' own done stamps when
+     * no host is connected. Pure and offline.
      */
-    function weekStats(todos, now) {
-      const doneAt = todos
+    function weekStats(todos, completions, now) {
+      return headingStats(ledgerOf(todos, completions), now);
+    }
+
+    /** The completion ledger to count from: the store's when it has one, else the todos' done stamps. */
+    function ledgerOf(todos, completions) {
+      const list = Array.isArray(completions) ? completions : [];
+      if (list.length > 0) return list;
+      return (Array.isArray(todos) ? todos : [])
         .filter((todo) => todo.done === true && typeof todo.doneAt === 'number')
-        .map((todo) => todo.doneAt)
-        .sort((left, right) => left - right);
-      const nowDate = new Date(now);
-      const weekStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
-      weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 6) % 7);
-      const weekCount = doneAt.filter((at) => at >= weekStart.getTime()).length;
-      // Streak: walk day by day back from today (or yesterday) while each day
-      // holds at least one completion stamp.
-      let streak = 0;
-      const cursor = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
-      if (doneAt.length === 0 || doneAt[doneAt.length - 1] < startOfDayLocal(cursor)) {
-        cursor.setDate(cursor.getDate() - 1);
+        .map((todo) => ({ kind: 'complete', todoId: todo.id, at: todo.doneAt, firstDue: todo.firstDue ?? todo.due, start: todo.start }));
+    }
+
+    /** The heading's two numbers over a ledger (see weekStats). */
+    function headingStats(completions, now) {
+      const entries = Array.isArray(completions) ? completions : [];
+      const completes = entries.filter((entry) => entry.kind !== 'skip');
+      const todayStart = startOfDayLocal(now);
+      const week = periodRangeOf('week', now);
+      const weekCount = completes.filter((entry) => entry.at >= week.from && entry.at < week.to).length;
+      const active = new Set(completes.map((entry) => startOfDayLocal(entry.at)));
+      const scheduled = new Set();
+      for (const entry of entries) {
+        if (entry.firstDue !== undefined) scheduled.add(startOfDayLocal(entry.firstDue));
+        if (entry.start !== undefined) scheduled.add(startOfDayLocal(entry.start));
       }
-      while (streak < 366) {
-        const dayStart = startOfDayLocal(cursor);
-        const next = dayStart + 86400000;
-        if (doneAt.some((at) => at >= dayStart && at < next)) {
-          streak += 1;
-          cursor.setDate(cursor.getDate() - 1);
-        } else break;
+      const floor = completes.length > 0 ? startOfDayLocal(Math.min(...completes.map((entry) => entry.at))) : todayStart;
+      let cursor = todayStart;
+      if (!active.has(cursor)) cursor = addDays(cursor, -1);
+      let streak = 0;
+      while (cursor >= floor && streak < 3660) {
+        if (active.has(cursor)) streak += 1;
+        else if (scheduled.has(cursor)) break;
+        cursor = addDays(cursor, -1);
       }
       return { weekCount, streak };
+    }
+
+    /** `ms` moved by whole local calendar days (DST-safe). */
+    function addDays(ms, count) {
+      const date = new Date(ms);
+      date.setDate(date.getDate() + count);
+      return date.getTime();
+    }
+
+    /** [from, to) of one stats period in local time (Monday weeks, calendar months and years). */
+    function periodRangeOf(period, anchor) {
+      if (period === 'month') {
+        const date = new Date(anchor);
+        return { from: new Date(date.getFullYear(), date.getMonth(), 1).getTime(), to: new Date(date.getFullYear(), date.getMonth() + 1, 1).getTime() };
+      }
+      if (period === 'year') {
+        const date = new Date(anchor);
+        return { from: new Date(date.getFullYear(), 0, 1).getTime(), to: new Date(date.getFullYear() + 1, 0, 1).getTime() };
+      }
+      const from = addDays(anchor, -((new Date(anchor).getDay() + 6) % 7));
+      return { from: startOfDayLocal(from), to: startOfDayLocal(addDays(from, 7)) };
+    }
+
+    /** The anchor moved by whole periods, keeping the clock (the ‹ › navigation). */
+    function shiftAnchorOf(period, anchor, delta) {
+      if (period === 'week') return addDays(anchor, 7 * delta);
+      const date = new Date(anchor);
+      const day = date.getDate();
+      date.setDate(1);
+      if (period === 'month') date.setMonth(date.getMonth() + delta);
+      else date.setFullYear(date.getFullYear() + delta);
+      const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+      date.setDate(Math.min(day, lastDay));
+      return date.getTime();
+    }
+
+    /** ISO week key 'YYYY-Www' of a time (Monday weeks; the week with the year's first Thursday is W01). */
+    function isoWeekKey(ms) {
+      const date = new Date(ms);
+      const day = date.getDay() === 0 ? 7 : date.getDay();
+      const thursday = addDays(date.getTime(), 4 - day);
+      const year = new Date(thursday).getFullYear();
+      const january4 = new Date(year, 0, 4).getTime();
+      const week = Math.floor((thursday - periodRangeOf('week', january4).from) / (7 * 24 * 3600 * 1000)) + 1;
+      return year + '-W' + String(week).padStart(2, '0');
+    }
+
+    /**
+     * The weekly review's sentences, as locale keys with their numbers:
+     * up to two things that went well, one thing worth noting, and the
+     * suggestion for next week. Only facts; nothing here is a rebuke. Pure.
+     */
+    function reviewPoints(stats) {
+      const good = [];
+      const note = [];
+      const next = [];
+      const trend = stats.trend ?? [];
+      const peak = trend.reduce((best, point) => (point.count > best.count ? point : best), trend[0]);
+      if (peak !== undefined && peak.count > 0) good.push({ key: 'review.good.peak', params: { date: peak.key, count: peak.count } });
+      const rate = stats.kpis.completionRate;
+      const q2Now = Math.round((stats.quadrants.q2 / Math.max(1, stats.kpis.completed)) * 100);
+      if (stats.previous !== null && stats.previous.completed > 0) {
+        const q2Before = Math.round((stats.previous.quadrants.q2 / Math.max(1, stats.previous.completed)) * 100);
+        if (q2Now - q2Before >= 3) good.push({ key: 'review.good.q2', params: { before: q2Before, after: q2Now } });
+        else if (rate.pct !== undefined && stats.previous.completionRate.pct !== undefined && rate.pct > stats.previous.completionRate.pct) {
+          good.push({ key: 'review.good.rate', params: { pct: rate.pct, before: stats.previous.completionRate.pct } });
+        }
+      }
+      if (good.length < 2 && stats.streak >= 3) good.push({ key: 'review.good.streak', params: { count: stats.streak } });
+      if (good.length < 2 && stats.kpis.onTimeRate.pct !== undefined && stats.kpis.onTimeRate.pct >= 70) {
+        good.push({ key: 'review.good.ontime', params: { pct: stats.kpis.onTimeRate.pct } });
+      }
+      const behind = (stats.planHealth ?? []).filter((health) => health.status === 'behind');
+      if (behind.length > 0) {
+        note.push({ key: 'review.note.behind', params: { count: behind.length, titles: behind.map((health) => '「' + health.title + '」').join('、') } });
+      } else if (stats.kpis.completed >= 5 && stats.kpis.lateCompleted / stats.kpis.completed >= 0.3) {
+        note.push({ key: 'review.note.late', params: { late: stats.kpis.lateCompleted, carried: stats.kpis.carriedOver } });
+      } else {
+        note.push({ key: 'review.note.none', params: {} });
+      }
+      if (stats.carryOver.open > 0) next.push({ key: 'review.next.carry', params: { count: stats.carryOver.open } });
+      else next.push({ key: 'review.next.none', params: {} });
+      return { good: good.slice(0, 2), note: note.slice(0, 1), next };
     }
 
     /** Local midnight helper reused by weekStats. */
@@ -5719,6 +6128,189 @@ window.__ModuleLoader__.load({
   .dsh-plan-wiz-body { padding: 20px 20px 16px; }
   .dsh-plan-wiz-bar { padding: 12px 20px 14px; }
 }
+
+/* ── The Stats tab (schema v12): KPI strip, trend bars, heatmap, streak, quadrants, groups, plan health, insights ── */
+.dsh-plan-page { --plan-st-ok: light-dark(#17732f, #6fd67f); --plan-st-warn: light-dark(#7d5300, #f0c64a); --plan-st-track: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
+.dsh-plan-st { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; font-variant-numeric: tabular-nums; }
+.dsh-plan-st-muted { color: var(--dsw-alias-label-secondary); }
+.dsh-plan-link { min-height: 24px; padding: 2px 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--dsw-alias-brand-primary); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.dsh-plan-link:hover { text-decoration: underline; }
+.dsh-plan-st-range { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.dsh-plan-st-range-title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.dsh-plan-st-range-title small { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-range-nav { display: flex; align-items: center; gap: 6px; }
+.dsh-plan-st-range-nav .dsh-plan-ghostbtn { width: 28px; height: 28px; padding: 0; justify-content: center; }
+.dsh-plan-st-range-nav .dsh-plan-ghostbtn:disabled { opacity: .4; cursor: default; }
+.dsh-plan-st-seg { display: inline-flex; padding: 2px; border-radius: 10px; background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); }
+.dsh-plan-st-seg-btn { height: 24px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 13px; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.dsh-plan-st-seg-btn:hover { color: var(--dsw-alias-label-primary); }
+.dsh-plan-st-seg-on { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-weight: 500; box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent); }
+.dsh-plan-st-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2); border-radius: 16px; background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base)); overflow: hidden; }
+.dsh-plan-st-kpi { min-width: 0; padding: 12px 16px 11px; }
+.dsh-plan-st-kpi + .dsh-plan-st-kpi { border-left: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2); }
+.dsh-plan-st-kpi-label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsh-plan-st-hint { display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; font-size: 10px; font-weight: 600; background: var(--plan-st-track); color: var(--dsw-alias-label-secondary); cursor: help; flex: none; }
+.dsh-plan-st-kpi-value { display: flex; align-items: baseline; gap: 4px; margin-top: 4px; font-size: 28px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; }
+.dsh-plan-st-kpi-value small { font-size: 14px; font-weight: 500; color: var(--dsw-alias-label-secondary); letter-spacing: 0; }
+.dsh-plan-st-kpi-delta { margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-two { display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 10px; align-items: start; }
+.dsh-plan-st-side { display: flex; flex-direction: column; }
+.dsh-plan-st-side .dsh-plan-card { margin-bottom: 0; }
+.dsh-plan-st-side .dsh-plan-card + .dsh-plan-card { margin-top: 10px; }
+.dsh-plan-st-card { padding: 12px 14px 12px; }
+.dsh-plan-st-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.dsh-plan-st-card-title { font-size: 14px; font-weight: 600; }
+.dsh-plan-st-card-title small { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-legend { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+.dsh-plan-st-legend-ontime { background: var(--plan-accent); }
+.dsh-plan-st-legend-late { background: color-mix(in srgb, var(--plan-accent) 45%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-chart { display: block; width: 100%; height: auto; margin-top: 6px; }
+.dsh-plan-st-chart text { fill: var(--dsw-alias-label-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.dsh-plan-st-chart .dsh-plan-st-val { fill: var(--dsw-alias-label-primary); font-weight: 600; }
+.dsh-plan-st-chart .dsh-plan-st-today-label { fill: var(--dsw-alias-label-primary); font-weight: 600; }
+.dsh-plan-st-axis { stroke: var(--dsw-alias-border-l2); stroke-width: 1; }
+.dsh-plan-st-axis-dashed { stroke-dasharray: 2 4; }
+.dsh-plan-st-avg { stroke: var(--dsw-alias-label-secondary); stroke-width: 1; stroke-dasharray: 4 4; opacity: .7; }
+.dsh-plan-st-bar { fill: var(--plan-accent); }
+.dsh-plan-st-bar-late { fill: color-mix(in srgb, var(--plan-accent) 45%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-bar-future { fill: var(--plan-st-track); }
+.dsh-plan-st-today { fill: var(--plan-st-track); stroke: var(--plan-accent); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.dsh-plan-st-hit { fill: transparent; }
+.dsh-plan-st-hit:hover { fill: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent); }
+.dsh-plan-st-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 12px; line-height: 18px; }
+.dsh-plan-st-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 12px; }
+.dsh-plan-st-day { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-day i { width: 26px; height: 26px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent); display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 600; }
+.dsh-plan-st-day-done i { background: var(--plan-accent); border-color: var(--plan-accent); color: light-dark(#fff, #0f1115); }
+.dsh-plan-st-day-rest i { border-style: dashed; }
+.dsh-plan-st-day-rest i::before { content: ''; width: 4px; height: 4px; border-radius: 50%; background: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-day-today i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--plan-accent) 14%, transparent); border-color: var(--plan-accent); }
+.dsh-plan-st-day-done span { color: var(--dsw-alias-label-primary); }
+.dsh-plan-st-streak-foot { display: flex; justify-content: space-between; margin-top: 12px; padding-top: 10px; border-top: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-quad { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.dsh-plan-st-q { padding: 9px 11px 8px; border-radius: 10px; background: var(--plan-st-track); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
+.dsh-plan-st-q-q1 { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plan-q1) 40%, transparent); }
+.dsh-plan-st-q-q2 { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plan-q2) 45%, transparent); }
+.dsh-plan-st-q-q3 { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plan-q3) 40%, transparent); }
+.dsh-plan-st-q-q4 { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--plan-q4) 40%, transparent); }
+.dsh-plan-st-q-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-q-top b { font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dsh-plan-st-q-n { margin-top: 2px; font-size: 16px; line-height: 22px; font-weight: 600; }
+.dsh-plan-st-q-bar { height: 4px; margin-top: 6px; border-radius: 2px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); overflow: hidden; }
+.dsh-plan-st-q-bar i { display: block; height: 100%; border-radius: 2px; background: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-q-q1 .dsh-plan-st-q-bar i { background: var(--plan-q1); }
+.dsh-plan-st-q-q2 .dsh-plan-st-q-bar i { background: var(--plan-q2); }
+.dsh-plan-st-q-q3 .dsh-plan-st-q-bar i { background: var(--plan-q3); }
+.dsh-plan-st-q-q4 .dsh-plan-st-q-bar i { background: var(--plan-q4); }
+.dsh-plan-st-quad-note { margin-top: 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-hbars { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.dsh-plan-st-hbar { display: grid; grid-template-columns: 112px minmax(0, 1fr) 68px; align-items: center; gap: 10px; font-size: 14px; }
+.dsh-plan-st-hbar-label { min-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; text-align: left; padding: 0; }
+.dsh-plan-st-hbar-link { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.dsh-plan-st-hbar-link:hover { color: var(--dsw-alias-brand-primary); }
+.dsh-plan-st-hbar-track { height: 8px; border-radius: 4px; background: var(--plan-st-track); overflow: hidden; }
+.dsh-plan-st-hbar-track i { display: block; height: 100%; border-radius: 4px; background: var(--plan-accent); }
+.dsh-plan-st-hbar:nth-child(2) .dsh-plan-st-hbar-track i { background: color-mix(in srgb, var(--plan-accent) 70%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-hbar:nth-child(3) .dsh-plan-st-hbar-track i { background: color-mix(in srgb, var(--plan-accent) 50%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-hbar:nth-child(4) .dsh-plan-st-hbar-track i { background: color-mix(in srgb, var(--plan-accent) 34%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-hbar:nth-child(5) .dsh-plan-st-hbar-track i { background: color-mix(in srgb, var(--plan-accent) 22%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-hbar-n { text-align: right; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-hbar-n b { color: var(--dsw-alias-label-primary); font-weight: 500; }
+.dsh-plan-st-hours { display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; align-items: end; height: 92px; margin-top: 8px; }
+.dsh-plan-st-hour { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; height: 100%; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-hour i { display: block; width: 100%; max-width: 26px; border-radius: 4px; background: var(--plan-accent); opacity: .35; }
+.dsh-plan-st-hour-peak i { opacity: 1; }
+.dsh-plan-st-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 8px; }
+.dsh-plan-st-cal-dow { text-align: center; font-size: 12px; color: var(--dsw-alias-label-secondary); padding-bottom: 2px; }
+.dsh-plan-st-cal-cell { aspect-ratio: 1 / .82; border-radius: 8px; background: var(--plan-st-track); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.dsh-plan-st-cal-l1 { background: color-mix(in srgb, var(--plan-accent) 28%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-cal-l2 { background: color-mix(in srgb, var(--plan-accent) 52%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-cal-l3 { background: color-mix(in srgb, var(--plan-accent) 76%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-cal-l4 { background: light-dark(#2f5cc4, var(--plan-accent)); }
+.dsh-plan-st-cal-l4 .dsh-plan-st-cal-d, .dsh-plan-st-cal-l4 .dsh-plan-st-cal-n { color: light-dark(#fff, #0f1115); }
+.dsh-plan-st-cal-l1 .dsh-plan-st-cal-d, .dsh-plan-st-cal-l2 .dsh-plan-st-cal-d, .dsh-plan-st-cal-l3 .dsh-plan-st-cal-d { color: var(--dsw-alias-label-primary); }
+.dsh-plan-st-cal-today { box-shadow: 0 0 0 2px var(--plan-accent); }
+.dsh-plan-st-cal-future { opacity: .55; }
+.dsh-plan-st-cal-out { opacity: 0; }
+.dsh-plan-st-cal-rest { background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent) 4px 5px); }
+.dsh-plan-st-cal-d { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-cal-n { font-size: 14px; font-weight: 600; }
+.dsh-plan-st-legend { display: flex; align-items: center; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-legend i { width: 11px; height: 11px; border-radius: 3px; background: var(--plan-st-track); }
+.dsh-plan-st-legend i.dsh-plan-st-cal-l1 { background: color-mix(in srgb, var(--plan-accent) 28%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-legend i.dsh-plan-st-cal-l2 { background: color-mix(in srgb, var(--plan-accent) 52%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-legend i.dsh-plan-st-cal-l3 { background: color-mix(in srgb, var(--plan-accent) 76%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-legend i.dsh-plan-st-cal-l4 { background: light-dark(#2f5cc4, var(--plan-accent)); }
+.dsh-plan-st-legend-right { margin-left: auto; }
+.dsh-plan-st-plans { display: flex; flex-direction: column; margin-top: 4px; }
+.dsh-plan-st-plan { display: grid; grid-template-columns: minmax(0, 1fr) 150px 112px; align-items: center; gap: 14px; padding: 10px 0; }
+.dsh-plan-st-plan + .dsh-plan-st-plan { border-top: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2); }
+.dsh-plan-st-plan-title { display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 500; color: var(--dsw-alias-label-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; cursor: pointer; }
+.dsh-plan-st-plan-title:hover { color: var(--dsw-alias-brand-primary); }
+.dsh-plan-st-plan-meta { margin-top: 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-plan-progress-label { display: flex; justify-content: space-between; margin-bottom: 5px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-plan-progress-label b { color: var(--dsw-alias-label-primary); font-weight: 500; }
+.dsh-plan-st-progress { position: relative; height: 6px; border-radius: 3px; background: var(--plan-st-track); overflow: hidden; }
+.dsh-plan-st-progress i { display: block; height: 100%; border-radius: 3px; background: var(--plan-accent); }
+.dsh-plan-st-progress i.dsh-plan-st-progress-ahead { background: var(--plan-st-ok); }
+.dsh-plan-st-progress i.dsh-plan-st-progress-behind { background: light-dark(#9a6700, #e3b341); }
+.dsh-plan-st-progress-pace { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--dsw-alias-label-primary); opacity: .7; }
+.dsh-plan-st-plan-eta { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); text-align: right; }
+.dsh-plan-st-plan-eta-warn { color: var(--plan-st-warn); }
+.dsh-plan-st-plan-eta-ok { color: var(--plan-st-ok); }
+.dsh-plan-st-insights { padding: 0; }
+.dsh-plan-st-insight { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; }
+.dsh-plan-st-insight + .dsh-plan-st-insight { border-top: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2); }
+.dsh-plan-st-insight-kind { flex: none; width: 36px; padding-top: 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); letter-spacing: .04em; }
+.dsh-plan-st-insight-body { flex: 1; min-width: 0; font-size: 14px; line-height: 21px; }
+.dsh-plan-st-insight-acts { display: inline-flex; gap: 10px; margin-left: 6px; }
+.dsh-plan-st-insight-body .dsh-plan-link { margin-left: 6px; font-size: 14px; }
+.dsh-plan-st-empty { padding: 28px 24px; text-align: center; }
+.dsh-plan-st-empty h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.dsh-plan-st-empty p { margin: 8px 0 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-empty .dsh-plan-btn { margin-top: 14px; }
+.dsh-plan-st-method { padding: 0 2px 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.dsh-plan-stats { padding: 2px 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.dsh-plan-stats:hover { color: var(--dsw-alias-brand-primary); }
+/* The weekly review sheet */
+.dsh-plan-rv-overlay { position: absolute; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center; padding: 88px 24px 24px; box-sizing: border-box; background: color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent); }
+.dsh-plan-rv { width: 600px; max-width: 100%; max-height: 100%; overflow: auto; border-radius: 20px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base)); box-shadow: 0 24px 64px color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent), 0 0 0 1px var(--dsw-alias-border-l2); }
+.dsh-plan-rv-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 22px 24px 0; }
+.dsh-plan-rv-eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .05em; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-rv-title { margin: 4px 0 0; font-size: 22px; line-height: 30px; font-weight: 600; letter-spacing: -0.01em; }
+.dsh-plan-rv-head .dsh-plan-ghostbtn { width: 28px; height: 28px; padding: 0; justify-content: center; font-size: 18px; }
+.dsh-plan-rv-body { padding: 14px 24px 8px; }
+.dsh-plan-rv-recap { display: grid; grid-template-columns: repeat(3, 1fr); border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2); border-radius: 14px; overflow: hidden; }
+.dsh-plan-rv-recap > div { padding: 12px 14px; }
+.dsh-plan-rv-recap > div + div { border-left: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2); }
+.dsh-plan-rv-n { font-size: 28px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; }
+.dsh-plan-rv-n small { margin-left: 2px; font-size: 13px; font-weight: 400; color: var(--dsw-alias-label-secondary); letter-spacing: 0; }
+.dsh-plan-rv-l { margin-top: 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-rv-d { margin-top: 3px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-rv-section { margin-top: 16px; }
+.dsh-plan-rv-h { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-rv-h-ok::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--plan-st-ok); }
+.dsh-plan-rv-h-warn::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: light-dark(#9a6700, #e3b341); }
+.dsh-plan-rv-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 21px; }
+.dsh-plan-rv-list li { display: flex; align-items: flex-start; gap: 10px; }
+.dsh-plan-rv-list li::before { content: ''; flex: none; width: 6px; height: 6px; margin-top: 7px; border-radius: 50%; background: var(--plan-accent); }
+.dsh-plan-rv-list li.dsh-plan-rv-ok::before { background: var(--plan-st-ok); }
+.dsh-plan-rv-carry { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1)); font-size: 14px; }
+.dsh-plan-rv-carry-acts { display: inline-flex; align-items: center; gap: 10px; }
+.dsh-plan-rv-carry-acts .dsh-plan-ghostbtn { height: 28px; }
+.dsh-plan-rv-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 24px 18px; }
+.dsh-plan-rv-foot-r { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 760px) {
+  .dsh-plan-st-two { grid-template-columns: minmax(0, 1fr); }
+  .dsh-plan-st-kpis { grid-template-columns: 1fr 1fr; }
+  .dsh-plan-st-kpi:nth-child(3) { border-left: 0; border-top: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2); }
+  .dsh-plan-st-kpi:nth-child(4) { border-top: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2); }
+  .dsh-plan-st-plan { grid-template-columns: minmax(0, 1fr) 120px; }
+  .dsh-plan-st-plan-eta { display: none; }
+  .dsh-plan-rv-recap { grid-template-columns: 1fr; }
+  .dsh-plan-rv-recap > div + div { border-left: 0; border-top: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2); }
+}
 `;
 
     // ── Plan generator (the wizard; see GENERATOR-SPEC §6) ──
@@ -6536,6 +7128,481 @@ window.__ModuleLoader__.load({
      * @param props - framework locale seat (`t`).
      * @returns the panel section.
      */
+    // ── The Stats tab ──
+
+    /** A left- or right-pointing chevron for the period navigation. */
+    function StatsChevron(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16', width: 12, height: 12, 'aria-hidden': true,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+        style: props.dir === 'left' ? { transform: 'scaleX(-1)' } : undefined,
+      }, h('path', { d: 'm6 4 4 4-4 4' }));
+    }
+
+    /** Format one time with the panel's locale (the dictionaries carry it). */
+    function fmtDate(t, ms, options) {
+      try {
+        return new Intl.DateTimeFormat(t('stats.locale'), options).format(ms);
+      } catch (_error) {
+        return new Date(ms).toDateString();
+      }
+    }
+
+    /** The Stats tab's range title: "Dec 14 – 20" / "December 2026" / "2026". */
+    function statsRangeLabel(t, stats) {
+      if (stats.period === 'month') {
+        return t('stats.range.month', { year: new Date(stats.from).getFullYear(), month: fmtDate(t, stats.from, { month: 'long' }) });
+      }
+      if (stats.period === 'year') return t('stats.range.year', { year: new Date(stats.from).getFullYear() });
+      return t('stats.range.week', {
+        from: fmtDate(t, stats.from, { month: 'short', day: 'numeric' }),
+        to: fmtDate(t, stats.to - 1, { month: 'short', day: 'numeric' }),
+      });
+    }
+
+    /** The KPI cell's third line: the comparison with the previous period, or the raw detail. */
+    function kpiDetail(t, stats, kind) {
+      const kpis = stats.kpis;
+      const previous = stats.previous;
+      const compared = previous !== null && stats.recordedDays >= 7;
+      if (kind === 'completed') {
+        if (!compared) return t('stats.delta.avg', { count: Math.max(1, kpis.activeDays), avg: kpis.avgPerActiveDay });
+        const delta = kpis.completed - previous.completed;
+        const sign = delta > 0 ? '+' : '';
+        return t('stats.delta.' + stats.period, { delta: sign + delta });
+      }
+      if (kind === 'planned') {
+        const hours = Math.round((kpis.plannedMinutes / 60 / Math.max(1, kpis.activeDays)) * 10) / 10;
+        return t('stats.delta.planned', { count: stats.blocks ?? 0, hours });
+      }
+      if (kind === 'completionRate') {
+        return compared ? t('stats.delta.rate.' + stats.period, { pct: previous.completionRate.pct ?? '—' })
+          : t('stats.delta.rate.detail', { done: kpis.completionRate.done, scheduled: kpis.completionRate.scheduled });
+      }
+      return compared ? t('stats.delta.rate.' + stats.period, { pct: previous.onTimeRate.pct ?? '—' })
+        : t('stats.delta.ontime.detail', { onTime: kpis.onTimeRate.onTime, of: kpis.onTimeRate.of });
+    }
+
+    /** One KPI cell of the strip: label (with its method hint), the number, the detail line. */
+    function StatsKpi(props) {
+      const { t, label, hint, value, unit, detail, detailClass } = props;
+      return h('div', { className: 'dsh-plan-st-kpi' },
+        h('div', { className: 'dsh-plan-st-kpi-label' }, label, hint !== undefined ? h('span', { className: 'dsh-plan-st-hint', title: hint, 'aria-label': hint }, '?') : null),
+        h('div', { className: 'dsh-plan-st-kpi-value' }, value, unit !== undefined ? h('small', null, unit) : null),
+        h('div', { className: 'dsh-plan-st-kpi-delta' + (detailClass !== undefined ? ' ' + detailClass : '') }, detail),
+      );
+    }
+
+    /** The weekly bars: on-time and late completions per day, today outlined, future days as tracks. */
+    function TrendChart(props) {
+      const { t, stats, now } = props;
+      const points = stats.trend;
+      const todayKey = dateKeyOf(now);
+      const width = 540;
+      const height = 184;
+      const left = 28;
+      const right = 540;
+      const base = 140;
+      const plot = 110;
+      const max = Math.max(1, ...points.map((point) => point.count));
+      const step = (right - left) / points.length;
+      const barWidth = Math.min(36, step * 0.5);
+      const total = stats.kpis.completed;
+      const activeDays = Math.max(1, points.filter((point) => point.key <= todayKey).length);
+      const average = Math.round((total / activeDays) * 10) / 10;
+      const ticks = [0, Math.ceil(max / 2), max].filter((value, index, all) => all.indexOf(value) === index);
+      let peak = points[0];
+      for (const point of points) if (point.count > peak.count) peak = point;
+      const future = points.filter((point) => point.key > todayKey).length;
+      return h('div', null,
+        h('svg', { className: 'dsh-plan-st-chart', viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-labelledby': 'st-trend-title st-trend-desc' },
+          h('title', { id: 'st-trend-title' }, t('stats.trend.title')),
+          h('desc', { id: 'st-trend-desc' }, points.map((point) => point.key + ' ' + point.count).join(', ')),
+          ticks.map((tick) => h('line', { key: 'tick' + tick, className: 'dsh-plan-st-axis' + (tick === 0 ? '' : ' dsh-plan-st-axis-dashed'), x1: left, y1: base - (tick / max) * plot, x2: right, y2: base - (tick / max) * plot })),
+          ticks.map((tick) => h('text', { key: 'label' + tick, x: left - 6, y: base - (tick / max) * plot + 4, textAnchor: 'end' }, String(tick))),
+          h('line', { className: 'dsh-plan-st-avg', x1: left, y1: base - (average / max) * plot, x2: right, y2: base - (average / max) * plot }),
+          h('text', { x: right, y: base - (average / max) * plot - 6, textAnchor: 'end' }, t('stats.trend.avg', { count: average })),
+          points.map((point, index) => {
+            const center = left + step * index + step / 2;
+            const onTimeHeight = (point.onTime / max) * plot;
+            const lateHeight = (point.late / max) * plot;
+            const isToday = point.key === todayKey;
+            const isFuture = point.key > todayKey;
+            const date = new Date(point.key + 'T12:00:00');
+            const tip = t('stats.trend.tip', { date: fmtDate(t, date.getTime(), { month: 'short', day: 'numeric' }), count: point.count, onTime: point.onTime, late: point.late });
+            return h('g', { key: point.key },
+              h('rect', { className: 'dsh-plan-st-hit', x: left + step * index, y: 10, width: step, height: base - 10 }, h('title', null, tip)),
+              isToday ? h('rect', { className: 'dsh-plan-st-today', x: center - barWidth / 2 - 12, y: 12, width: barWidth + 24, height: base - 12, rx: 6 }) : null,
+              isFuture ? h('rect', { className: 'dsh-plan-st-bar dsh-plan-st-bar-future', x: center - barWidth / 2, y: base - 4, width: barWidth, height: 4, rx: 2 }) : null,
+              !isFuture && point.count > 0 ? h('rect', { className: 'dsh-plan-st-bar', x: center - barWidth / 2, y: base - onTimeHeight, width: barWidth, height: Math.max(0, onTimeHeight), rx: 3 }) : null,
+              !isFuture && point.late > 0 ? h('rect', { className: 'dsh-plan-st-bar dsh-plan-st-bar-late', x: center - barWidth / 2, y: base - onTimeHeight - lateHeight, width: barWidth, height: lateHeight }) : null,
+              !isFuture && point.count > 0 ? h('text', { className: 'dsh-plan-st-val', x: center, y: base - onTimeHeight - lateHeight - 6, textAnchor: 'middle' }, String(point.count)) : null,
+              h('text', { x: center, y: base + 18, textAnchor: 'middle', className: isToday ? 'dsh-plan-st-today-label' : '' }, t('stats.dow.short').split(',')[date.getDay() === 0 ? 6 : date.getDay() - 1]),
+              h('text', { x: center, y: base + 33, textAnchor: 'middle' }, String(date.getDate())),
+            );
+          }),
+        ),
+        h('div', { className: 'dsh-plan-st-foot' },
+          h('span', null, peak.count > 0 ? t('stats.trend.peak', { date: fmtDate(t, new Date(peak.key + 'T12:00:00').getTime(), { month: 'short', day: 'numeric' }), count: peak.count }) : t('stats.trend.none')),
+          future > 0 ? h('span', { className: 'dsh-plan-st-muted' }, t('stats.trend.future', { count: future })) : null,
+        ),
+      );
+    }
+
+    /** The month heatmap: one cell per day, shaded by completions, hatched when nothing was scheduled. */
+    function HeatCalendar(props) {
+      const { t, stats, now } = props;
+      const counts = new Map(stats.trend.map((point) => [point.key, point.count]));
+      const first = new Date(stats.from);
+      const offset = (first.getDay() + 6) % 7;
+      const days = Math.round((stats.to - stats.from) / (24 * 3600 * 1000));
+      const todayKey = dateKeyOf(now);
+      const cells = [];
+      for (let index = 0; index < offset; index += 1) cells.push(h('div', { key: 'out' + index, className: 'dsh-plan-st-cal-cell dsh-plan-st-cal-out' }));
+      for (let index = 0; index < days; index += 1) {
+        const day = addDays(stats.from, index);
+        const key = dateKeyOf(day);
+        const count = counts.get(key) ?? 0;
+        const level = count >= 12 ? 4 : count >= 8 ? 3 : count >= 4 ? 2 : count > 0 ? 1 : 0;
+        // A past day nothing was scheduled on is hatched as a rest day.
+        const rest = count === 0 && key <= todayKey && !(stats.scheduledKeys ?? []).includes(key);
+        const classes = 'dsh-plan-st-cal-cell' + (level > 0 ? ' dsh-plan-st-cal-l' + level : '') + (key === todayKey ? ' dsh-plan-st-cal-today' : '') + (key > todayKey ? ' dsh-plan-st-cal-future' : '') + (rest ? ' dsh-plan-st-cal-rest' : '');
+        cells.push(h('div', {
+          key,
+          className: classes,
+          role: 'gridcell',
+          'aria-label': fmtDate(t, day, { month: 'short', day: 'numeric' }) + ' · ' + count,
+          title: fmtDate(t, day, { month: 'short', day: 'numeric' }) + ' · ' + count,
+        }, h('span', { className: 'dsh-plan-st-cal-d' }, String(new Date(day).getDate())), count > 0 ? h('span', { className: 'dsh-plan-st-cal-n' }, String(count)) : null));
+      }
+      return h('div', { role: 'grid', 'aria-label': t('stats.trend.title') },
+        h('div', { className: 'dsh-plan-st-cal' },
+          t('stats.dow.short').split(',').map((label, index) => h('div', { key: 'dow' + index, className: 'dsh-plan-st-cal-dow' }, label)),
+          cells,
+        ),
+        h('div', { className: 'dsh-plan-st-legend' },
+          h('span', null, t('stats.legend.less')),
+          [0, 1, 2, 3, 4].map((level) => h('i', { key: level, className: 'dsh-plan-st-cal-l' + level })),
+          h('span', null, t('stats.legend.more')),
+          h('span', { className: 'dsh-plan-st-legend-right' }, t('stats.streak.days', { done: stats.kpis.activeDays, total: stats.kpis.scheduledDays })),
+        ),
+      );
+    }
+
+    /** The 2-hour histogram of completion times (6–24). */
+    function HoursChart(props) {
+      const { t, stats } = props;
+      const bars = stats.hours.map((count, index) => ({ count, from: index * 2 })).filter((bar) => bar.from >= 6);
+      const max = Math.max(1, ...bars.map((bar) => bar.count));
+      const peakIndex = stats.hours.indexOf(Math.max(...stats.hours));
+      return h('div', null,
+        h('div', { className: 'dsh-plan-st-hours', role: 'img', 'aria-label': t('stats.hours.peak', { from: peakIndex * 2, to: peakIndex * 2 + 2, count: stats.hours[peakIndex] }) },
+          bars.map((bar) => h('div', { key: bar.from, className: 'dsh-plan-st-hour' + (Math.max(...stats.hours) > 0 && bar.count === Math.max(...stats.hours) ? ' dsh-plan-st-hour-peak' : '') },
+            h('i', { style: { height: Math.max(3, Math.round((bar.count / max) * 100)) + '%' } }),
+            h('span', null, String(bar.from)),
+          )),
+        ),
+        h('div', { className: 'dsh-plan-st-foot' },
+          h('span', null, Math.max(...stats.hours) > 0 ? t('stats.hours.peak', { from: peakIndex * 2, to: peakIndex * 2 + 2, count: stats.hours[peakIndex] }) : t('stats.hours.none')),
+          h('span', { className: 'dsh-plan-st-muted' }, t('stats.hours.each')),
+        ),
+      );
+    }
+
+    /** One horizontal bar row (tags, plans). */
+    function BarRow(props) {
+      const { label, count, max, onClick } = props;
+      return h('div', { className: 'dsh-plan-st-hbar' },
+        onClick !== undefined
+          ? h('button', { type: 'button', className: 'dsh-plan-st-hbar-label dsh-plan-st-hbar-link', onClick }, label)
+          : h('span', { className: 'dsh-plan-st-hbar-label dsh-plan-st-muted' }, label),
+        h('div', { className: 'dsh-plan-st-hbar-track' }, h('i', { style: { width: Math.round((count / Math.max(1, max)) * 100) + '%' } })),
+        h('span', { className: 'dsh-plan-st-hbar-n' }, h('b', null, String(count)), ' · ' + Math.round((count / Math.max(1, props.total)) * 100) + '%'),
+      );
+    }
+
+    /** The quadrant card: a 2×2 matrix of completion counts. */
+    function QuadCard(props) {
+      const { t, stats, lowData } = props;
+      const total = Math.max(1, stats.kpis.completed);
+      const cells = ['q1', 'q2', 'q3', 'q4'];
+      const share = (count) => Math.round((count / total) * 100);
+      const q2Now = share(stats.quadrants.q2);
+      const compare = !lowData && stats.previous !== null && stats.previous.completed > 0;
+      return h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+        h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.quad.title')), h('span', { className: 'dsh-plan-st-muted' }, t('stats.quad.total', { count: stats.kpis.completed }))),
+        h('div', { className: 'dsh-plan-st-quad' },
+          cells.map((key) => h('div', { key, className: 'dsh-plan-st-q dsh-plan-st-q-' + key },
+            h('div', { className: 'dsh-plan-st-q-top' }, h('span', null, t('priority.' + key)), h('b', null, String(stats.quadrants[key]))),
+            h('div', { className: 'dsh-plan-st-q-n' }, share(stats.quadrants[key]) + '%'),
+            h('div', { className: 'dsh-plan-st-q-bar' }, h('i', { style: { width: share(stats.quadrants[key]) + '%' } })),
+          )),
+        ),
+        h('div', { className: 'dsh-plan-st-quad-note' },
+          stats.quadrants.none > 0 ? t('stats.quad.none', { count: stats.quadrants.none }) : null,
+          compare ? t('stats.quad.compare', { now: q2Now, before: Math.round((stats.previous.quadrants.q2 / Math.max(1, stats.previous.completed)) * 100) }) : t('stats.quad.nocompare'),
+        ),
+      );
+    }
+
+    /** The streak card: seven dots for the week, the streak and the best. */
+    function StreakCard(props) {
+      const { t, stats, now } = props;
+      const todayKey = dateKeyOf(now);
+      const counts = new Map(stats.trend.map((point) => [point.key, point.count]));
+      const scheduled = new Set((stats.scheduledKeys ?? []).map((key) => key));
+      const from = new Date(stats.from);
+      const days = [];
+      for (let index = 0; index < 7; index += 1) {
+        const day = addDays(stats.from, index);
+        const key = dateKeyOf(day);
+        const count = counts.get(key) ?? 0;
+        const rest = count === 0 && !scheduled.has(key) && key <= todayKey;
+        days.push(h('div', { key, className: 'dsh-plan-st-day' + (count > 0 ? ' dsh-plan-st-day-done' : '') + (rest ? ' dsh-plan-st-day-rest' : '') + (key === todayKey ? ' dsh-plan-st-day-today' : '') },
+          h('i', null, count > 0 ? String(count) : ''), h('span', null, t('stats.dow.short').split(',')[(from.getDay() + 6 + index) % 7])));
+      }
+      return h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+        h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.streak.title')), h('span', { className: 'dsh-plan-st-muted' }, t('stats.streak.longest', { count: stats.longestStreak }))),
+        h('div', { className: 'dsh-plan-st-days' }, days),
+        h('div', { className: 'dsh-plan-st-streak-foot' },
+          h('span', null, stats.streak >= 2 ? t('stats.streak.streak', { count: stats.streak }) + ' · ' : '', t('stats.streak.days', { done: stats.kpis.activeDays, total: stats.kpis.scheduledDays })),
+        ),
+      );
+    }
+
+    /** The plan health list (month view): progress against time, projected finish. */
+    function PlanHealth(props) {
+      const { t, stats, now } = props;
+      const rows = stats.planHealth;
+      if (rows.length === 0) return null;
+      return h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+        h('div', { className: 'dsh-plan-st-card-head' },
+          h('span', { className: 'dsh-plan-st-card-title' }, t('stats.health.title'), h('small', null, t('stats.health.sub', { count: rows.length }))),
+          h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onOpenPlans }, t('stats.health.goplans')),
+        ),
+        h('div', { className: 'dsh-plan-st-plans' }, rows.map((health) => {
+          const pct = Math.round(health.progress * 100);
+          const elapsed = health.elapsed !== undefined ? Math.round(health.elapsed * 100) : undefined;
+          const daysLeft = health.deadline !== undefined ? Math.ceil((health.deadline - now) / (24 * 3600 * 1000)) : undefined;
+          let eta;
+          if (health.status === 'starting') eta = t('stats.health.starting');
+          else if (health.eta === undefined) eta = t('stats.health.noprogress');
+          else {
+            const late = Math.round((health.eta - health.deadline) / (24 * 3600 * 1000));
+            const date = fmtDate(t, health.eta, { month: 'short', day: 'numeric' });
+            eta = health.deadline === undefined ? t('stats.health.ontrack', { date })
+              : late > 0 ? t('stats.health.behind', { date, count: late })
+                : late < 0 ? t('stats.health.ahead', { date, count: -late })
+                  : t('stats.health.ontrack', { date });
+          }
+          const start = fmtDate(t, Math.min(health.started ?? now, now), { month: 'short', day: 'numeric' });
+          return h('div', { key: health.planId, className: 'dsh-plan-st-plan' },
+            h('div', { className: 'dsh-plan-st-plan-main' },
+              h('button', { type: 'button', className: 'dsh-plan-st-plan-title', onClick: () => props.onOpenPlan(health.planId) }, health.title),
+              h('div', { className: 'dsh-plan-st-plan-meta' }, health.deadline !== undefined
+                ? t('stats.health.meta', { start, deadline: fmtDate(t, health.deadline, { month: 'short', day: 'numeric' }), count: daysLeft })
+                : t('stats.health.meta.nodeadline', { start })),
+            ),
+            h('div', { className: 'dsh-plan-st-plan-progress' },
+              h('div', { className: 'dsh-plan-st-plan-progress-label' }, h('span', null, t('stats.health.steps', { done: health.done, total: health.total })), h('b', null, pct + '%')),
+              h('div', { className: 'dsh-plan-st-progress' },
+                h('i', { className: health.status === 'ahead' ? 'dsh-plan-st-progress-ahead' : health.status === 'behind' ? 'dsh-plan-st-progress-behind' : '', style: { width: pct + '%' } }),
+                elapsed !== undefined ? h('span', { className: 'dsh-plan-st-progress-pace', style: { left: elapsed + '%' } }) : null,
+              ),
+            ),
+            h('div', { className: 'dsh-plan-st-plan-eta' + (health.status === 'behind' ? ' dsh-plan-st-plan-eta-warn' : health.status === 'ahead' ? ' dsh-plan-st-plan-eta-ok' : '') }, eta),
+          );
+        })),
+      );
+    }
+
+    /** The insight list: at most three sentences, each with its action. */
+    function Insights(props) {
+      const { t, stats } = props;
+      const list = stats.insights.slice(0, 3);
+      if (list.length === 0) return null;
+      const kindOf = (id) => (id === 'plan-behind' || id === 'carry-over' ? 'plan' : id === 'q1-heavy' || id === 'q2-up' ? 'quad' : 'rhythm');
+      return h('div', { className: 'dsh-plan-card dsh-plan-st-card dsh-plan-st-insights', 'aria-label': t('stats.insights.label') },
+        list.map((insight) => {
+          const raw = insight.params;
+          const days = raw.eta !== undefined && raw.deadline !== undefined ? Math.max(0, Math.round((raw.eta - raw.deadline) / (24 * 3600 * 1000))) : 0;
+          const params = { ...raw, days, deadline: raw.deadline !== undefined ? fmtDate(t, raw.deadline, { month: 'short', day: 'numeric' }) : undefined, eta: raw.eta !== undefined ? fmtDate(t, raw.eta, { month: 'short', day: 'numeric' }) : undefined };
+          if (raw.key !== undefined && insight.id === 'peak-day') params.date = fmtDate(t, new Date(raw.key + 'T12:00:00').getTime(), { month: 'short', day: 'numeric' });
+          return h('div', { key: insight.id, className: 'dsh-plan-st-insight' },
+            h('span', { className: 'dsh-plan-st-insight-kind' }, t('stats.insight.kind.' + kindOf(insight.id))),
+            h('div', { className: 'dsh-plan-st-insight-body' },
+              t('stats.insight.' + insight.id, params),
+              insight.id === 'plan-behind' ? h('span', { className: 'dsh-plan-st-insight-acts' },
+                h('button', { type: 'button', className: 'dsh-plan-link', onClick: () => props.onOpenPlan(raw.planId) }, t('stats.insight.plan-behind.reschedule')),
+                h('button', { type: 'button', className: 'dsh-plan-link', onClick: () => props.onAgent(raw.planId) }, t('stats.insight.plan-behind.agent')),
+              ) : null,
+              insight.id === 'carry-over' ? h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onToday }, t('stats.insight.carry-over.act')) : null,
+              insight.id === 'q1-heavy' ? h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onOpenActive }, t('stats.insight.q1-heavy.act', { count: raw.q2Open })) : null,
+              insight.id === 'peak-day' ? h('button', { type: 'button', className: 'dsh-plan-link', onClick: () => props.onOpenDay(raw.key) }, t('stats.insight.peak-day.act')) : null,
+              insight.id === 'time-peak' ? h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onToday }, t('stats.insight.time-peak.act')) : null,
+            ),
+          );
+        }),
+      );
+    }
+
+    /** The Stats tab: KPI strip, trend or heatmap, streak, quadrants, groups, health, insights. */
+    function StatsTab(props) {
+      const { t, stats, state, period, now } = props;
+      if (state === 'local') return h('p', { className: 'dsh-plan-note', role: 'status' }, t('stats.local'));
+      if (state === 'error') return h('p', { className: 'dsh-plan-note', role: 'status' }, t('error.action'));
+      if (state !== 'ready' || stats === null) return h('p', { className: 'dsh-plan-note', role: 'status' }, t('loading'));
+      const lowData = stats.recordedDays < 7;
+      const isCurrent = statsAnchorIsCurrent(period, stats.anchor, now);
+      const weekNumber = period === 'week' ? Number(isoWeekKey(stats.from).slice(6)) : undefined;
+      const unit = (kind) => kind === 'planned' ? t('stats.unit.hours') : kind === 'completed' ? t('stats.unit.items') : '%';
+      const valueOf = (kind) => kind === 'completed' ? String(stats.kpis.completed)
+        : kind === 'planned' ? String(Math.round((stats.kpis.plannedMinutes / 60) * 10) / 10)
+          : String(kind === 'completionRate' ? stats.kpis.completionRate.pct : stats.kpis.onTimeRate.pct);
+      const kpi = (kind, label, hint) => h(StatsKpi, {
+        key: kind, t, label, hint,
+        value: valueOf(kind) === 'undefined' ? '—' : valueOf(kind),
+        unit: valueOf(kind) === 'undefined' ? undefined : unit(kind),
+        detail: kpiDetail(t, stats, kind),
+      });
+      const tagMax = Math.max(1, ...stats.tags.map((one) => one.count));
+      const planMax = Math.max(1, ...stats.plans.map((one) => one.count));
+      const trend = stats.trend.filter((point) => point.key <= dateKeyOf(now) && point.count > 0);
+      return h('div', { className: 'dsh-plan-st', 'data-testid': 'plan-stats' },
+        h('div', { className: 'dsh-plan-st-range' },
+          h('div', { className: 'dsh-plan-st-range-title' }, statsRangeLabel(t, stats),
+            period === 'week' ? h('small', null, t('stats.week.number', { number: weekNumber })) : null,
+            h('small', null, isCurrent ? t('stats.until.today', { date: fmtDate(t, now, { month: 'short', day: 'numeric' }) }) : t('stats.recorded', { count: stats.recordedDays })),
+          ),
+          h('div', { className: 'dsh-plan-st-range-nav' },
+            !isCurrent ? h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onBack }, t('stats.back.' + period)) : null,
+            h('button', { type: 'button', className: 'dsh-plan-ghostbtn', 'aria-label': t('stats.prev.' + period), title: t('stats.prev.' + period), onClick: () => props.onShift(-1) }, h(StatsChevron, { dir: 'left' })),
+            h('button', { type: 'button', className: 'dsh-plan-ghostbtn', 'aria-label': t('stats.next.' + period), title: t('stats.next.' + period), disabled: isCurrent, onClick: () => props.onShift(1) }, h(StatsChevron, { dir: 'right' })),
+          ),
+        ),
+        h('div', { className: 'dsh-plan-st-kpis' },
+          kpi('completed', t('stats.kpi.completed')),
+          kpi('planned', t('stats.kpi.planned'), t('stats.kpi.planned.hint')),
+          kpi('completionRate', t('stats.kpi.completionRate'), t('stats.kpi.completionRate.hint')),
+          kpi('onTimeRate', t('stats.kpi.onTimeRate'), t('stats.kpi.onTimeRate.hint')),
+        ),
+        h('div', { className: 'dsh-plan-st-two' },
+          lowData
+            ? h('div', { className: 'dsh-plan-card dsh-plan-st-card dsh-plan-st-empty' },
+              h('h3', null, t('stats.needmore.title', { count: 7 - stats.recordedDays })),
+              h('p', null, t('stats.needmore.body', { days: trend.length > 0 ? trend.map((point) => fmtDate(t, new Date(point.key + 'T12:00:00').getTime(), { month: 'short', day: 'numeric' }) + ' ' + point.count).join('、') : t('stats.needmore.none') })),
+              h('button', { type: 'button', className: 'dsh-plan-btn', onClick: props.onBackToToday }, t('stats.needmore.goto')),
+            )
+            : period === 'week'
+              ? h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+                h('div', { className: 'dsh-plan-st-card-head' },
+                  h('span', { className: 'dsh-plan-st-card-title' }, t('stats.trend.title'), h('small', null, t('stats.trend.sub'))),
+                  h('span', { className: 'dsh-plan-st-legend' }, h('span', null, h('i', { className: 'dsh-plan-st-legend-ontime' }), t('stats.legend.ontime')), h('span', null, h('i', { className: 'dsh-plan-st-legend-late' }), t('stats.legend.late'))),
+                ),
+                h(TrendChart, { t, stats, now }),
+              )
+              : h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+                h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.trend.title'), h('small', null, statsRangeLabel(t, stats)))),
+                h(HeatCalendar, { t, stats, now }),
+              ),
+          h('div', { className: 'dsh-plan-st-side' },
+            period === 'week' ? h(StreakCard, { t, stats, now }) : null,
+            h(QuadCard, { t, stats, lowData }),
+            period !== 'week' && !lowData ? h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+              h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.hours.title'), h('span', { className: 'dsh-plan-st-hint', title: t('stats.hours.hint') }, '?'))),
+              h(HoursChart, { t, stats }),
+            ) : null,
+          ),
+        ),
+        !lowData && period === 'week' ? h('div', { className: 'dsh-plan-st-two' },
+          h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+            h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.tags.title')), h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onViewAll }, t('stats.groups.viewall'))),
+            h('div', { className: 'dsh-plan-st-hbars' }, stats.tags.slice(0, 5).map((one) => h(BarRow, {
+              key: one.key, label: one.key === '' ? t('stats.groups.untagged') : '#' + one.key, count: one.count, max: tagMax, total: stats.kpis.completed,
+              onClick: one.key === '' ? undefined : () => props.onTag(one.key),
+            }))),
+          ),
+          h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+            h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.plans.title'))),
+            h('div', { className: 'dsh-plan-st-hbars' }, stats.plans.slice(0, 5).map((one) => h(BarRow, {
+              key: one.planId ?? 'none', label: one.planId === undefined ? t('stats.groups.noplan') : one.title, count: one.count, max: planMax, total: stats.kpis.completed,
+              onClick: one.planId === undefined ? undefined : () => props.onOpenPlan(one.planId),
+            }))),
+          ),
+        ) : null,
+        period !== 'week' ? h(PlanHealth, { t, stats, now, onOpenPlans: props.onOpenPlans, onOpenPlan: props.onOpenPlan }) : null,
+        h(Insights, { t, stats, onOpenPlan: props.onOpenPlan, onAgent: props.onAgent, onToday: props.onToday, onOpenActive: props.onOpenActive, onOpenDay: props.onOpenDay }),
+        h('div', { className: 'dsh-plan-st-foot dsh-plan-st-method' },
+          h('span', null, t('stats.method'), ' ', h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onMethod }, t('stats.method.link'))),
+          h('span', { className: 'dsh-plan-kbd' }, '5'),
+        ),
+      );
+    }
+
+    /** Whether a viewed period holds `now` (the › arrow is disabled and "back" hidden then). */
+    function statsAnchorIsCurrent(period, anchor, now) {
+      const range = periodRangeOf(period, anchor);
+      return now >= range.from && now < range.to;
+    }
+
+    /** The weekly review sheet: three numbers, what went well, worth noting, next week, carry-over. */
+    function ReviewSheet(props) {
+      const { t, stats } = props;
+      const points = reviewPoints(stats);
+      const rate = stats.kpis.completionRate;
+      const previous = stats.previous;
+      const delta = previous !== null ? stats.kpis.completed - previous.completed : 0;
+      const scheduledDays = Math.max(stats.kpis.activeDays, stats.kpis.scheduledDays);
+      return h('div', { className: 'dsh-plan-rv-overlay', role: 'presentation', onClick: props.onClose },
+        h('section', { className: 'dsh-plan-rv', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'plan-review-title', onClick: (event) => event.stopPropagation() },
+          h('div', { className: 'dsh-plan-rv-head' },
+            h('div', null,
+              h('div', { className: 'dsh-plan-rv-eyebrow' }, t('review.eyebrow', { range: statsRangeLabel(t, stats) })),
+              h('h2', { className: 'dsh-plan-rv-title', id: 'plan-review-title' }, t('review.title', { count: stats.kpis.completed })),
+            ),
+            h('button', { type: 'button', className: 'dsh-plan-ghostbtn', 'aria-label': t('review.close'), onClick: props.onClose }, '×'),
+          ),
+          h('div', { className: 'dsh-plan-rv-body' },
+            h('div', { className: 'dsh-plan-rv-recap' },
+              h('div', null, h('div', { className: 'dsh-plan-rv-n' }, String(stats.kpis.completed), h('small', null, t('stats.unit.items'))), h('div', { className: 'dsh-plan-rv-l' }, t('review.completed')),
+                h('div', { className: 'dsh-plan-rv-d' }, previous === null ? '' : delta > 0 ? t('review.completed.more', { count: delta }) : delta < 0 ? t('review.completed.fewer', { count: -delta }) : t('review.completed.same'))),
+              h('div', null, h('div', { className: 'dsh-plan-rv-n' }, rate.pct !== undefined ? String(rate.pct) : rate.done + '/' + rate.scheduled, h('small', null, rate.pct !== undefined ? '%' : '')), h('div', { className: 'dsh-plan-rv-l' }, t('review.rate', { scheduled: rate.scheduled })),
+                h('div', { className: 'dsh-plan-rv-d' }, previous !== null && previous.completionRate.pct !== undefined ? t('review.rate.delta', { pct: previous.completionRate.pct }) : '')),
+              h('div', null, h('div', { className: 'dsh-plan-rv-n' }, String(stats.kpis.activeDays), h('small', null, t('stats.unit.days'))), h('div', { className: 'dsh-plan-rv-l' }, t('review.active')),
+                h('div', { className: 'dsh-plan-rv-d' }, scheduledDays > stats.kpis.activeDays ? t('review.active.rest') : t('review.active.none'))),
+            ),
+            h('div', { className: 'dsh-plan-rv-section' },
+              h('div', { className: 'dsh-plan-rv-h dsh-plan-rv-h-ok' }, t('review.good')),
+              h('ul', { className: 'dsh-plan-rv-list' }, points.good.map((point) => h('li', { key: point.key, className: 'dsh-plan-rv-ok' }, t(point.key, point.params)))),
+            ),
+            h('div', { className: 'dsh-plan-rv-section' },
+              h('div', { className: 'dsh-plan-rv-h dsh-plan-rv-h-warn' }, t('review.note')),
+              h('ul', { className: 'dsh-plan-rv-list' }, points.note.map((point) => h('li', { key: point.key }, t(point.key, point.params)))),
+            ),
+            h('div', { className: 'dsh-plan-rv-section' },
+              h('div', { className: 'dsh-plan-rv-h' }, t('review.next')),
+              h('ul', { className: 'dsh-plan-rv-list' }, points.next.map((point) => h('li', { key: point.key }, t(point.key, point.params)))),
+              stats.carryOver.open > 0 ? h('div', { className: 'dsh-plan-rv-carry' },
+                h('span', null, t('review.carry', { open: stats.carryOver.open, overdue: stats.carryOver.overdue })),
+                h('span', { className: 'dsh-plan-rv-carry-acts' },
+                  h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onViewCarry }, t('review.carry.view')),
+                  h('button', { type: 'button', className: 'dsh-plan-ghostbtn', onClick: props.onCarry }, t('review.carry.act')),
+                ),
+              ) : null,
+            ),
+          ),
+          h('div', { className: 'dsh-plan-rv-foot' },
+            h('span', { className: 'dsh-plan-st-muted' }, t('review.auto')),
+            h('span', { className: 'dsh-plan-rv-foot-r' },
+              h('button', { type: 'button', className: 'dsh-plan-ghostbtn', onClick: props.onClose }, t('review.close')),
+              h('button', { type: 'button', className: 'dsh-plan-btn', onClick: props.onAgent }, t('review.agent')),
+            ),
+          ),
+        ),
+      );
+    }
+
     function PlanPanel(props) {
       const { t } = props;
       // The legacy copy paints instantly; the shared list replaces it on load.
@@ -6567,6 +7634,15 @@ window.__ModuleLoader__.load({
       const [trash, setTrash] = React.useState([]);
       // The plan generator's records, newest first; the wizard follows one by id.
       const [generations, setGenerations] = React.useState([]);
+      // The completion ledger (schema v12) and the panel's durable preferences.
+      const [completions, setCompletions] = React.useState([]);
+      const [prefs, setPrefs] = React.useState({});
+      // The Stats tab: period, viewed period (null = the current one), its numbers, and the review sheet.
+      const [statsPeriod, setStatsPeriod] = React.useState('week');
+      const [statsAnchor, setStatsAnchor] = React.useState(null);
+      const [statsData, setStatsData] = React.useState(null);
+      const [statsState, setStatsState] = React.useState('loading');
+      const [review, setReview] = React.useState(null);
       const [wizardId, setWizardId] = React.useState(null);
       // The day the Today tab is viewing: null means today itself.
       const [viewDay, setViewDay] = React.useState(null);
@@ -6650,6 +7726,8 @@ window.__ModuleLoader__.load({
         if (Array.isArray(body.plans)) setPlans(body.plans);
         setTrash(Array.isArray(body.trash) ? body.trash : []);
         if (Array.isArray(body.generations)) setGenerations(body.generations);
+        setCompletions(Array.isArray(body.completions) ? body.completions : []);
+        if (body.prefs !== null && typeof body.prefs === 'object') setPrefs(body.prefs);
       }
 
       /** Move this browser's legacy items into the shared list, once. */
@@ -6700,6 +7778,35 @@ window.__ModuleLoader__.load({
       }
 
       React.useEffect(() => { void syncFromApi(true); }, []);
+      // The Stats tab's numbers come from the host route whenever the tab is
+      // open, the viewed period changes, or the shared state was revised.
+      React.useEffect(() => {
+        if (tab !== 'stats') return;
+        if (mode !== 'api') { setStatsState(mode === 'local' ? 'local' : 'loading'); return; }
+        let cancelled = false;
+        if (statsData === null) setStatsState('loading');
+        void apiStats(statsPeriod, statsAnchor).then((body) => {
+          if (cancelled) return;
+          setStatsData(body);
+          setStatsState('ready');
+        }).catch(() => { if (!cancelled) setStatsState('error'); });
+        return () => { cancelled = true; };
+      }, [tab, mode, statsPeriod, statsAnchor, completions, plans, todos]);
+      // Monday morning: last week's review pops up once, when that week has
+      // at least five recorded days and was not shown yet.
+      React.useEffect(() => {
+        if (mode !== 'api' || review !== null) return;
+        const today = new Date();
+        if (today.getDay() !== 1) return;
+        const lastWeek = shiftAnchorOf('week', today.getTime(), -1);
+        const week = isoWeekKey(lastWeek);
+        if (prefs.reviewSeenWeek === week) return;
+        void apiStats('week', lastWeek).then((body) => {
+          if (body.recordedDays < 5 || body.kpis.completed === 0) return;
+          setReview({ stats: body, week, auto: true });
+          setTab('stats');
+        }).catch(() => {});
+      }, [mode, prefs.reviewSeenWeek]);
       // Focus and a light visible poll re-check the shared list: they upgrade
       // a legacy-mode page once the route answers and pick up changes the
       // agent made meanwhile — including while this window stays focused.
@@ -6937,7 +8044,7 @@ window.__ModuleLoader__.load({
       });
       const emptyKey = todos.length === 0 ? 'empty.all' : 'empty.' + filter;
       // Completion stats for the Today heading line.
-      const stats = weekStats(todos, now);
+      const stats = weekStats(todos, completions, now);
 
       /**
        * Run one todo mutation against the active store, reporting failures
@@ -7792,6 +8899,7 @@ window.__ModuleLoader__.load({
           if (planRemoveAsk !== null) { setPlanRemoveAsk(null); return; }
           if (selection.size > 0) { setSelection(new Set()); return; }
           if (kbdHelpOpen) { setKbdHelpOpen(false); return; }
+          if (review !== null) { closeReview(); return; }
           if (importOpen) { setImportOpen(false); return; }
           if (prioPick !== null) { setPrioPick(null); return; }
           if (kbdId !== null) { setKbdId(null); return; }
@@ -7799,7 +8907,7 @@ window.__ModuleLoader__.load({
           return;
         }
         // An open dialog or popover keeps every other shortcut.
-        if (composerOpen || kbdHelpOpen || importOpen || prioPick !== null || planRemoveAsk !== null) return;
+        if (composerOpen || kbdHelpOpen || importOpen || prioPick !== null || planRemoveAsk !== null || review !== null) return;
         if (key === '?') { event.preventDefault(); setKbdHelpOpen(true); return; }
         if (key === 'n' || key === 'N') { event.preventDefault(); setComposerOpen(true); return; }
         if (key === '/') {
@@ -7812,6 +8920,7 @@ window.__ModuleLoader__.load({
         if (key === '2') { event.preventDefault(); setTab('calendar'); return; }
         if (key === '3') { event.preventDefault(); setTab('plans'); return; }
         if (key === '4') { event.preventDefault(); setTab('all'); return; }
+        if (key === '5') { event.preventDefault(); setTab('stats'); return; }
         if (key === 'v' || key === 'V') {
           event.preventDefault();
           if (tab === 'today') switchLayout(todayLayout === 'timeline' ? 'quadrant' : 'timeline');
@@ -9289,6 +10398,85 @@ window.__ModuleLoader__.load({
         }
       }
 
+      // ── The Stats tab and the weekly review ──
+
+      /** Move the viewed period by one; the anchor stays inside the new period. */
+      const shiftStats = (delta) => {
+        const base = statsAnchor === null ? now : statsAnchor;
+        setStatsAnchor(shiftAnchorOf(statsPeriod, base, delta));
+      };
+
+      /** Show last week's review: its numbers first, marked seen when it closes. */
+      const openReview = async () => {
+        const lastWeek = shiftAnchorOf('week', statsAnchor === null ? now : statsAnchor, -1);
+        try {
+          const body = await apiStats('week', lastWeek);
+          setReview({ stats: body, week: isoWeekKey(lastWeek) });
+        } catch (_error) {
+          setActionError(true);
+        }
+      };
+
+      /** Close the review and remember the week it covered. */
+      const closeReview = () => {
+        const week = review !== null ? review.week : null;
+        setReview(null);
+        if (week !== null && prefs.reviewSeenWeek !== week) {
+          setPrefs({ ...prefs, reviewSeenWeek: week });
+          void apiPost({ action: 'review.seen', week }).then(applyResponse).catch(() => {});
+        }
+      };
+
+      /**
+       * Ask the agent for a review (or, with a plan id, scheduling advice for
+       * that plan): the host starts a conversation with the prompt, or hands
+       * the prompt back for the clipboard when it cannot.
+       */
+      const agentReview = async (planId) => {
+        const period = review !== null ? review.stats : statsData;
+        if (mode !== 'api' || period === null) return;
+        try {
+          const body = await apiPost({ action: 'review.agent', from: period.from, to: period.to, ...(planId !== undefined ? { planId } : {}) });
+          if (body !== null && typeof body === 'object' && body.launched !== true && typeof body.prompt === 'string') {
+            await navigator.clipboard.writeText(body.prompt);
+            setNotice({ text: t('review.manual.notice'), tag: 'gen' });
+          }
+          if (review !== null) closeReview();
+        } catch (_error) {
+          setActionError(true);
+        }
+      };
+
+      /** "Move to next week": the period's open, due tasks shift to next week's Monday, clock times kept. */
+      const carryToNextWeek = () => {
+        if (review === null) return;
+        const ids = todos.filter((todo) => !todo.done && todo.firstDue !== undefined && todo.firstDue < review.stats.to && todo.due !== undefined).map((todo) => todo.id);
+        if (ids.length === 0) return;
+        const nextMonday = periodRangeOf('week', now).to;
+        const days = Math.max(1, Math.round((nextMonday - startOfDayLocal(now)) / (24 * 3600 * 1000)));
+        void run(() => apiPost({ action: 'postpone', ids, days }), (list) => list);
+      };
+
+      const statsBlock = h(StatsTab, {
+        t,
+        stats: statsData,
+        state: statsState,
+        period: statsPeriod,
+        now,
+        onShift: shiftStats,
+        onBack: () => { setStatsAnchor(null); },
+        onBackToToday: () => { setViewDay(null); setTab('today'); },
+        onToday: () => { setViewDay(null); setTab('today'); },
+        onOpenPlans: () => { setTab('plans'); },
+        onOpenPlan: (planId) => { setExpandedPlanId(planId); setTab('plans'); },
+        onViewAll: () => { setTab('all'); },
+        onTag: (tag) => { setSearch('#' + tag); setTab('all'); },
+        onOpenActive: () => { setFilter('active'); setSearch(''); setTab('all'); },
+        onOpenDay: (key) => { setViewDay(new Date(key + 'T12:00:00').getTime()); setTab('today'); },
+        onAgent: (planId) => { void agentReview(planId); },
+        onMethod: () => { setKbdHelpOpen(true); },
+      });
+
       const allBlock = h('div', null,
         errorLine,
         h('div', { className: 'dsh-plan-search' },
@@ -9508,12 +10696,35 @@ window.__ModuleLoader__.load({
               h('div', null,
                 h('div', { className: 'dsh-plan-eyebrow' }, t('title')),
                 h('h1', { className: 'dsh-plan-title' }, t('tab.' + tab)),
-                stats.weekCount > 0 ? h('div', { className: 'dsh-plan-stats' },
+                stats.weekCount > 0 || stats.streak >= 2 ? h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-stats',
+                  title: t('stats.open'),
+                  'aria-label': t('stats.open'),
+                  'data-testid': 'plan-stats-link',
+                  onClick: () => { setStatsPeriod('week'); setStatsAnchor(null); setTab('stats'); },
+                },
                   h('span', null, t('stats.week', { count: stats.weekCount })),
                   stats.streak >= 2 ? h('span', { className: 'dsh-plan-stats-streak' }, t('stats.streak', { count: stats.streak })) : null,
                 ) : null,
               ),
               h('div', { className: 'dsh-plan-heading-right' },
+                tab === 'stats' ? h('div', { className: 'dsh-plan-st-seg', role: 'tablist', 'aria-label': t('tab.stats') },
+                  ['week', 'month', 'year'].map((value) => h('button', {
+                    key: value,
+                    type: 'button',
+                    role: 'tab',
+                    'aria-selected': statsPeriod === value,
+                    className: 'dsh-plan-st-seg-btn' + (statsPeriod === value ? ' dsh-plan-st-seg-on' : ''),
+                    onClick: () => { setStatsPeriod(value); setStatsAnchor(null); },
+                  }, t('stats.period.' + value))),
+                ) : null,
+                tab === 'stats' ? h('button', {
+                  type: 'button',
+                  className: 'dsh-plan-ghostbtn',
+                  'data-testid': 'plan-review-open',
+                  onClick: () => { void openReview(); },
+                }, t('stats.review')) : null,
                 h('span', { className: 'dsh-plan-count', 'aria-live': 'polite' },
                   t('count.remaining', { count: headingRemaining }),
                   headingOverdue > 0 ? h('span', { className: 'dsh-plan-count-overdue' }, t('count.overdue', { count: headingOverdue })) : null,
@@ -9624,7 +10835,16 @@ window.__ModuleLoader__.load({
                 onCopyPrompt: (stage) => { void copyGenerationPrompt(activeGen.id, stage); },
               })
               : null,
-            tab === 'today' ? todayBlock : tab === 'calendar' ? calendarBlock : tab === 'plans' ? plansBlock : allBlock,
+            tab === 'today' ? todayBlock : tab === 'calendar' ? calendarBlock : tab === 'plans' ? plansBlock : tab === 'all' ? allBlock : statsBlock,
+            review !== null ? h(ReviewSheet, {
+              key: 'review',
+              t,
+              stats: review.stats,
+              onClose: closeReview,
+              onAgent: () => { void agentReview(); },
+              onCarry: carryToNextWeek,
+              onViewCarry: () => { setFilter('overdue'); setSearch(''); closeReview(); setTab('all'); },
+            }) : null,
             undoState !== null ? h('div', { className: 'dsh-plan-undo', role: 'status' },
               h('span', { className: 'dsh-plan-undo-text' },
                 undoState.ids !== undefined
@@ -9790,7 +11010,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       // Pure helpers exposed for the bundled tests; the loader ignores them.
-      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, groupSchedule, draftSummary, budgetHours, manualPromptStage, researchRoundOf, generationPicks, GEN_MAX_ROUNDS, QuickStepForm, SmartTodoForm, remindTriggerOf, nextReminderOf, remindOffsetLabel, remindAnchorsOf, anchorTimeOf, upcomingReminders, freshReminders, REMIND_OFFSETS },
+      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, headingStats, ledgerOf, addDays, periodRangeOf, shiftAnchorOf, isoWeekKey, reviewPoints, kpiDetail, statsRangeLabel, StatsTab, ReviewSheet, groupSchedule, draftSummary, budgetHours, manualPromptStage, researchRoundOf, generationPicks, GEN_MAX_ROUNDS, QuickStepForm, SmartTodoForm, remindTriggerOf, nextReminderOf, remindOffsetLabel, remindAnchorsOf, anchorTimeOf, upcomingReminders, freshReminders, REMIND_OFFSETS },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'plan-assistant: dictionaries');
         const t = ctx.locale.bind(NS);
