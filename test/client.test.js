@@ -922,7 +922,7 @@ test('the plan-deletion confirmation offers all / plan only / cancel', () => {
   assert.match(source, /className: 'dsh-plan-confirm-btn',\s*autoFocus: true/)
   // The dialog swallows shortcuts and closes on Escape.
   assert.match(source, /if \(planRemoveAsk !== null\) \{ setPlanRemoveAsk\(null\); return; \}/)
-  assert.match(source, /prioPick !== null \|\| planRemoveAsk !== null \|\| review !== null\) return;/)
+  assert.match(source, /prioPick !== null \|\| planRemoveAsk !== null \|\| review !== null \|\| methodOpen\) return;/)
   // The undo bar restores a plan before its cascaded steps, one request at a time.
   assert.match(source, /ids: \[plan\.id, \.\.\.stepIds\], title/)
   assert.match(source, /chain\.then\(\(\) => restoreItem\(one\)\)/)
