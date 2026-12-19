@@ -4,58 +4,56 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-%E2%89%A5%200.2.2--rc.5-4176e6)](https://github.com/deepseek-ai/deepseek-harness)
 
-DeepSeek Harness 侧栏里的计划助手：一个**计划**面板，包含今天的议程、可拖拽改期的日历、多天计划、循环任务、统计与提醒；同时提供 `plan` agent 工具，agent 读写的就是你看到的同一份列表。输入一句话目标，agent 会替你起草整份计划——预览确认之前不会写入任何内容。
+**装在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 侧栏里的计划与待办面板，还有一个和你一起做计划的 agent。** 一行话排好一件事，拖一下就改期，一句话目标拆成一步步的计划，窗口关着也能准时提醒。
 
 [English](README.md) · [完整功能说明](docs/DETAIL.zh.md) · [更新日志](CHANGELOG.md)
 
-![左侧栏入口与计划面板](docs/preview.svg)
+![左侧栏的「计划」入口与计划面板](docs/screenshots/hero.png)
 
-## 亮点
+## 先看图
 
-面板有五个页签——**今天**、**日历**、**计划**、**全部**、**统计**；可选的快速记录悬浮窗与 `plan` agent 工具共享同一份数据，一处改动即时同步到其他各处。
+| **今天 · 时间轴** | **今天 · 四象限** |
+|---|---|
+| [![今天页签的时间轴布局](docs/screenshots/today-timeline.png)](docs/screenshots/today-timeline.png) | [![今天页签的四象限布局](docs/screenshots/today-quadrant.png)](docs/screenshots/today-quadrant.png) |
+| 当天的时间块挂在时刻轴上，顶部是周条，逾期的事收进带「→ 明天」的分诊卡，置顶的排在最上面。 | 同一天的 2×2 艾森豪威尔矩阵——把一行拖进某个象限，就设好了它的优先级。 |
 
-- **今天** — 周条与时间轴 / 2×2 四象限双布局（一键或按 `V` 切换）、置顶组、带「→ 明天」的逾期分诊卡、已完成折叠。
-- **日历** — 月视图；把待办拖到另一天即改期（保留钟点），拖到底部未排期区即清除时间。
-- **计划** — 带截止时间与定时步骤的多天目标；拥有步骤的计划由步骤决定完成状态。
-- **计划生成器** — 输入一句话目标，后台对话中的 agent 调研并起草计划，只问会改变计划的问题；你确认预览后，面板才一次写入计划与带时间的步骤。
-- **循环待办** — 每天 / 每周指定日 / 每 N 天 / 每月，固定日程滚动；可跳过某一期而不终止系列。
-- **到期提醒** — 由 DSH 宿主进程调度，窗口关闭也能触发：面板横幅提醒，配合可选的 companion 以桌面通知卡片呈现，带完成 / 稍后 / 推到明天按钮。
-- **统计** — 基于只增不删的完成账本的周 / 月 / 年统计：完成数、计划时长、完成率与准时率、连续天数、趋势、分布、计划健康度、至多三条洞察，以及周一的每周回顾。
-- **智能输入** — 一行解析日期、时间段、循环规则、优先级（`p1`–`p4`）、`#标签`、所属计划与内容。
-- **`plan` agent 工具** — 30 个操作共享同一份数据：增删改、批量步骤、循环、提醒、统计、回收站，以及生成器的 `gen_*` 协议；agent 的每处改动通过推送即时出现在已打开的面板。
-- **快速捕获** — 可选的 `Alt+Space` 置顶小窗，同样的智能输入，并实时显示正在进行的计划生成。
-- **导入与导出** — 带实时预览的 markdown / JSON 导入、ICS / JSON 导出，以及可恢复的回收站。
+| **日历** | **计划** |
+|---|---|
+| [![日历页签](docs/screenshots/calendar.png)](docs/screenshots/calendar.png) | [![计划页签](docs/screenshots/plans.png)](docs/screenshots/plans.png) |
+| 月视图。把待办拖到另一天就改了期，钟点保持不变。 | 带截止时间和定时步骤的多天目标；步骤全部完成，计划才算完成。 |
+
+| **统计** | **全部** |
+|---|---|
+| [![统计页签](docs/screenshots/stats.png)](docs/screenshots/stats.png) | [![全部页签](docs/screenshots/all.png)](docs/screenshots/all.png) |
+| 周 / 月 / 年的完成统计：完成率、准时率、连续天数、趋势和洞察。 | 全部待办，带搜索、筛选、markdown / JSON 导入、ICS / JSON 导出和可恢复的回收站。 |
+
+## 它能帮你做什么
+
+- **一行话安排今天。** 按 `N`，输入 `明天 15:00-16:00 整理 Redis 缓存穿透笔记 p1 #面试 备注：带上那篇文章`——日期、时间块、优先级、标签和备注会解析成一个个 chip，保存前可以逐个改正。数字日期和时刻不限语言：`12/26 15:00-16:00 Sort Redis notes p1 #interview note: bring the article`。
+- **拖着改期。** 在日历里把待办拖到另一天就改期，拖到底部的未排期区就清除时间；逾期的事一键全部推到明天。
+- **把目标拆成步骤。** 新建一个带截止时间和定时步骤的计划——或者在「计划」页顶部输入一句话目标，让计划生成器在后台对话里调研并起草。它只问会改变计划的问题，你确认预览之前不会写入任何内容。
+- **让 agent 管理你的清单。** 在任意对话里说「新建一个一周内完成插件发布的计划，每天一步」或「这周完成了多少？」——`plan` 工具（30 个操作）读写的就是同一份列表，面板即时更新。
+- **到点就提醒。** 提醒由 DSH 宿主进程调度，窗口关着也会触发：面板里弹出横幅；装了可选的 companion 后，桌面右下角还会弹出带「完成 / 稍后 / 推到明天」按钮的卡片。
+- **重复、回顾、随手记。** 循环待办（每天 / 每周 / 每 N 天 / 每月）、周一的每周回顾与周 / 月 / 年统计，以及可选的 `Alt+Space` 快速捕获悬浮窗。
 
 ## 快速开始
 
-1. [安装](#安装)插件，然后从左侧栏打开**计划**。
-2. 按 `N`，输入一行，回车：
-
-   ```text
-   明天 15:00-16:00 整理 Redis 缓存穿透笔记 p1 #面试 备注：带上网上的那篇文章
-   12/26 15:00-16:00 Sort Redis cache notes p1 #interview note: bring the article
-   ```
-
-   两行都会变成当天 15:00–16:00 的时间块，归入 q1 象限、带上标签，`备注：` / `note:` 之后的文字作为内容。日期与循环关键词是中文（`明天`、`每周三`、`重要且紧急`）；数字日期、时刻、`p1`–`p4`、`#标签` 与 `note:` 则不限语言。每个解析出的字段都以 chip 显示，保存前可以逐项修正。
-
-3. 在任意对话里直接让 agent 操作——它通过 `plan` 工具使用同一份列表：
-
-   > 新建一个计划「一周内完成插件开发并上线插件市场」，截止一周后，每天一个步骤。
-   > 这周完成了多少？我的计划排得准吗？
-
-   或者在**计划**页顶部输入一句话目标，让计划生成器和你一起调研、起草。
-
-[完整功能说明](docs/DETAIL.zh.md)描述了每个页签、30 个工具操作与各项边界。
+1. **安装**：`dsh plugin add dsh-plan-assistant`，或从插件市场安装（见[安装](#安装)）。
+2. **打开**：点击左侧栏的**计划**。
+3. **添加**：按 `N`，输入一行，回车。按 `?` 查看全部快捷键。
 
 ## 安装
-
-**从插件市场。** 在 dshmarket 的「发现」页（即 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 精选列表）搜索「计划助手」或 "plan assistant"，点击卡片安装。
-
-**从命令行。**
 
 ```sh
 dsh plugin add dsh-plan-assistant
 ```
+
+或在 dshmarket 的「发现」页搜索「计划助手」/ "plan assistant"。更多方式：
+
+<details>
+<summary><strong>插件市场、让 agent 安装、tgz、本地目录、可选 companion</strong></summary>
+
+**从插件市场。** 在 dshmarket 的「发现」页（即 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 精选列表）搜索「计划助手」或 "plan assistant"，点击卡片安装。
 
 **让 agent 安装。** 直接让 agent 安装 `dsh-plan-assistant`，它会通过 `plugin_manager` 的 `install_bundle` 完成。
 
@@ -63,21 +61,24 @@ dsh plugin add dsh-plan-assistant
 
 发布不到 24 小时的版本可能还解析不到；请写明版本号，例如 `dsh plugin add dsh-plan-assistant@1.5.0`。
 
-安装后从左侧栏的**计划**入口打开。
+**可选：快速捕获与桌面通知卡片。** 悬浮窗与通知卡片需要 Electron companion。在已安装包的 `companion/` 目录里执行一次 `npm install`（会下载 Electron，约 270 MB），然后重启 DSH。不安装 companion 时其余功能照常可用，提醒仍以面板横幅显示。
 
-### 可选：快速捕获与桌面通知卡片
-
-悬浮窗与通知卡片需要 Electron companion。在已安装包的 `companion/` 目录里执行一次（会下载 Electron，约 270 MB），然后重启 DSH：
-
-```sh
-npm install
-```
-
-不安装 companion 时其余功能照常可用，提醒仍以面板横幅显示。
+</details>
 
 ## 配置
 
-在插件行配置中设置（**插件 › 计划助手**）。
+在插件行配置中设置（**插件 › 计划助手**）。常用项与默认值：
+
+| 键 | 默认值 | 含义 |
+|---|---|---|
+| `hotkey` | `Alt+Space` | 快速捕获窗口的全局快捷键。 |
+| `companion` | `true` | 启动 Electron companion（快速捕获与通知卡片）。 |
+| `defaultRemindOffsetMin` | `0` | 新建带时间待办的默认提醒提前量；`0` = 到时提醒，`null` = 不默认提醒。 |
+| `snoozeMinutes` | `10` | 「推迟 10 分钟」实际推迟的分钟数。 |
+| `defaultBlockMinutes` | `60` | 只填开始时间的待办默认的结束时长；`0` 保持为纯时点。 |
+
+<details>
+<summary><strong>全部配置项</strong></summary>
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
@@ -91,9 +92,14 @@ npm install
 | `language` | `zh` | 通知文案语言，`zh` 或 `en`。 |
 | `defaultBlockMinutes` | `60` | 只填开始时间的待办默认的结束时长；`0` 保持为纯时点。 |
 
-## 键盘快捷键
+</details>
+
+<details>
+<summary><strong>键盘快捷键</strong></summary>
 
 `N` 新建 · `/` 搜索 · `1`–`5` 切换页签 · `V` 时间轴 / 四象限 · `↑` `↓`（或 `j` `k`）移动焦点 · `Space` 完成 / 重开 · `E` 行内编辑 · `P` 循环优先级 · `Shift+P` 置顶 · `X` 加入多选 · `A` 全选当前视图 · `Del` 删除（可撤销）· `Esc` 清除或关闭 · `?` 完整列表
+
+</details>
 
 ## 数据
 
@@ -113,6 +119,7 @@ npm test                            # node --test — 188 项检查
 node testkit/stats-render-smoke.mjs # 渲染统计页的各个视图
 node testkit/quick-smoke.mjs        # 用真实 companion 与假宿主跑通快速捕获窗口
 node testkit/toast-smoke.mjs        # 提醒通知卡片
+python testkit/readme-shots.py tour # 从正在运行的 DSH 重新截取 README 截图
 ```
 
 两个 companion 冒烟测试需要 `companion/` 里的 Electron（即上面的 `npm install`）。
