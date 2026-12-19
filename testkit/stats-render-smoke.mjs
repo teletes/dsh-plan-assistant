@@ -65,8 +65,8 @@ const stats = computeStats({ plans, todos, completions }, { period: 'week', anch
 const month = computeStats({ plans, todos, completions }, { period: 'month', anchor: NOW, now: NOW })
 
 const noop = () => {}
-const props = { t, now: NOW, state: 'ready', onShift: noop, onBack: noop, onBackToToday: noop, onToday: noop, onOpenPlans: noop, onOpenPlan: noop, onViewAll: noop, onTag: noop, onOpenActive: noop, onOpenDay: noop, onAgent: noop, onMethod: noop }
-for (const [label, period, data] of [['week', 'week', stats], ['month', 'month', month]]) {
+const props = { t, now: NOW, state: 'ready', onShift: noop, onBack: noop, onBackToToday: noop, onToday: noop, onOpenPlans: noop, onOpenPlan: noop, onViewAll: noop, onTag: noop, onOpenActive: noop, onOpenDay: noop, onOpenMonth: noop, onAgent: noop, onMethod: noop, completions }
+for (const [label, period, data] of [['week', 'week', stats], ['month', 'month', month], ['year', 'year', computeStats({ plans, todos, completions }, { period: 'year', anchor: NOW, now: NOW })]]) {
   nodes = 0
   const tree = helpers.StatsTab({ ...props, period, stats: data })
   const json = JSON.stringify(tree, (_key, value) => (typeof value === 'function' ? '[fn]' : value))
@@ -79,6 +79,21 @@ for (const state of ['loading', 'error', 'local']) {
 const thin = computeStats({ plans: [], todos: [{ id: 'o', text: 'o', firstDue: at(18), done: false }], completions: [{ kind: 'complete', todoId: 'a', at: at(17), firstDue: at(17) }] }, { period: 'week', anchor: NOW, now: NOW })
 helpers.StatsTab({ ...props, period: 'week', stats: thin })
 helpers.StatsTab({ ...props, period: 'month', stats: computeStats({ plans: [], todos: [], completions: [] }, { period: 'month', anchor: NOW, now: NOW }) })
+// Ten recorded weeks: the year view renders the 53-week grid with its month
+// labels, one roving tab stop, and the monthly bars.
+const longCompletions = []
+for (let day = 70; day >= 1; day -= 1) {
+  const date = new Date(2026, 11, 18 - day, 11)
+  if (date.getDay() === 0) continue
+  longCompletions.push({ kind: 'complete', todoId: 'l' + day, text: '示例任务 ' + day, at: date.getTime(), firstDue: date.getTime() + 3600000 })
+}
+const longYear = computeStats({ plans, todos, completions: longCompletions }, { period: 'year', anchor: NOW, now: NOW })
+nodes = 0
+const yearTree = JSON.stringify(helpers.StatsTab({ ...props, period: 'year', stats: longYear }), (_key, value) => (typeof value === 'function' ? '[fn]' : value))
+const cells = (yearTree.match(/dsh-plan-st-heat-cell/g) ?? []).length
+const tabbable = (yearTree.match(/"tabIndex":0/g) ?? []).length
+console.log('year (10 weeks): ' + nodes + ' nodes, heat cells ' + cells + ', tab stops ' + tabbable + ', month labels ' + (yearTree.match(/dsh-plan-st-heat-month"/g) ?? []).length + ', monthly bars ' + (yearTree.match(/dsh-plan-st-month"/g) ?? []).length)
+helpers.YearHeatmap({ t, stats: longYear, now: NOW, completions: longCompletions, onOpenDay: noop, onOpenMonth: noop })
 helpers.ReviewSheet({ t, stats, onClose: noop, onAgent: noop, onCarry: noop, onViewCarry: noop })
 console.log('review sheet rendered; points: ' + JSON.stringify(helpers.reviewPoints(stats)))
 console.log('ok')

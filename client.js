@@ -424,6 +424,34 @@ window.__ModuleLoader__.load({
       'stats.method.foot': 'Trends and the comparison with the previous period appear once seven days are recorded. Statistics start at the ledger\'s first record; todos completed before that carry no timestamp and are not counted.',
       'stats.local': 'Statistics need the DSH host connection.',
       'stats.review': 'Weekly review',
+      // ── The year view: the 53-week grid and the monthly bars ──
+      'stats.heat.title': 'Completed per day',
+      'stats.heat.sub': 'Click a month to open it',
+      'stats.heat.tip': '{date} · {weekday} · {count} items',
+      'stats.heat.tip.today': '{date} · Today · {count} items',
+      'stats.heat.tip.more': 'and {count} more',
+      'stats.heat.grid': 'Completions per day in {year}, {weeks} weeks by 7 days, one week per column',
+      'stats.heat.cell': '{date}, {count} items',
+      'stats.heat.level.0': 'None',
+      'stats.heat.level.1': 'A few',
+      'stats.heat.level.2': 'Some',
+      'stats.heat.level.3': 'Many',
+      'stats.heat.level.4': 'A lot',
+      'stats.heat.legend.norecord': 'Hatched = before recording started',
+      'stats.heat.summary': '{total} completed this year · {active} active days · best streak {longest} days',
+      'stats.heat.hint': 'Arrow keys move day by day, PageUp/PageDown jump a column, Home/End jump a row, Enter opens the day',
+      'stats.months.title': 'By month',
+      'stats.months.tip': '{month}: {count} items (from day {day})',
+      'stats.months.until': '{month} was the busiest with {count} items (as of day {day})',
+      'stats.months.norecord': '{month} · No records yet',
+      'stats.months.late': 'Lighter bars are late completions',
+      'stats.streak.year.active': 'Active days',
+      'stats.streak.year.current': 'Current streak',
+      'stats.streak.year.longest': 'Best streak',
+      'stats.insight.steady-weekday': '{weekday} is the steadiest day: all {total} of them since recording started had a completion, {avg} items on average.',
+      'stats.insight.steady-weekday.act': 'Schedule Q2 work on {weekday}',
+      'stats.insight.gap-month': '{month} had {count} workdays without a completion; {late} completions that month were late.',
+      'stats.insight.gap-month.act': 'Open {month}',
       // ── The weekly review sheet ──
       'review.eyebrow': 'Weekly review · {range}',
       'review.title': 'This week you completed {count} items',
@@ -939,6 +967,34 @@ window.__ModuleLoader__.load({
       'stats.method.foot': '趋势图和与上一周期的比较要等记录满 7 天才显示。统计从账本的第一条记录开始，之前完成的待办没有时间戳，不计入。',
       'stats.local': '统计需要连接 DSH 宿主。',
       'stats.review': '周报',
+      // ── 年视图：53 周方格与按月柱图 ──
+      'stats.heat.title': '每天完成',
+      'stats.heat.sub': '点月份看该月',
+      'stats.heat.tip': '{date} · {weekday} · {count} 项',
+      'stats.heat.tip.today': '{date} · 今天 · {count} 项',
+      'stats.heat.tip.more': '还有 {count} 项',
+      'stats.heat.grid': '{year} 年每天完成项数，{weeks} 周 × 7 天，每列一周',
+      'stats.heat.cell': '{date}，{count} 项',
+      'stats.heat.level.0': '无',
+      'stats.heat.level.1': '少',
+      'stats.heat.level.2': '一些',
+      'stats.heat.level.3': '较多',
+      'stats.heat.level.4': '多',
+      'stats.heat.legend.norecord': '斜纹 = 尚无记录',
+      'stats.heat.summary': '今年完成 {total} 项 · 活跃 {active} 天 · 最长连续 {longest} 天',
+      'stats.heat.hint': '方向键逐日移动，PageUp / PageDown 跳到一列首尾，Home / End 跳到一行首尾，Enter 打开那天',
+      'stats.months.title': '按月完成',
+      'stats.months.tip': '{month} 月 {count} 项（从 {day} 日起）',
+      'stats.months.until': '{month} 月最多，{count} 项（截至 {day} 日）',
+      'stats.months.norecord': '{month} 月 · 尚无记录',
+      'stats.months.late': '柱内浅色为延期完成',
+      'stats.streak.year.active': '活跃天数',
+      'stats.streak.year.current': '当前连续',
+      'stats.streak.year.longest': '最长连续',
+      'stats.insight.steady-weekday': '周{weekday}是最稳定的一天：记录以来的 {total} 个周{weekday}全部有完成，平均 {avg} 项。',
+      'stats.insight.steady-weekday.act': '把 Q2 任务排到周{weekday}',
+      'stats.insight.gap-month': '{month} 月有 {count} 个工作日没有完成；同月延期完成 {late} 项。',
+      'stats.insight.gap-month.act': '看 {month} 月',
       // ── 每周回顾弹层 ──
       'review.eyebrow': '每周回顾 · {range}',
       'review.title': '这一周，你完成了 {count} 项',
@@ -6185,8 +6241,22 @@ window.__ModuleLoader__.load({
 .dsh-plan-st-kpi-value { display: flex; align-items: baseline; gap: 4px; margin-top: 4px; font-size: 28px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; }
 .dsh-plan-st-kpi-value small { font-size: 14px; font-weight: 500; color: var(--dsw-alias-label-secondary); letter-spacing: 0; }
 .dsh-plan-st-kpi-delta { margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
-.dsh-plan-st-two { display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 10px; align-items: start; }
+/* Each row stretches to the taller column: the chart card grows with the
+   streak + quadrants stack beside it instead of leaving a band under it. */
+.dsh-plan-st-two { display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 10px; align-items: stretch; }
+.dsh-plan-st-chart-card { display: flex; flex-direction: column; }
+.dsh-plan-st-chart-card .dsh-plan-st-chart { flex: 1 1 auto; min-height: 0; }
+.dsh-plan-st-chart-card .dsh-plan-st-foot { margin-top: auto; }
+/* A column of stacked cards in one grid cell; the card marked -grow takes the
+   height the neighbouring column leaves over, so no blank forms under a chart. */
+.dsh-plan-st-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dsh-plan-st-col > .dsh-plan-card { margin-bottom: 0; }
+.dsh-plan-st-col > .dsh-plan-st-col-grow { flex: 1 1 auto; }
+.dsh-plan-st-months-card { display: flex; flex-direction: column; }
+.dsh-plan-st-months-card .dsh-plan-st-months { flex: 1 1 auto; height: auto; min-height: 150px; }
+.dsh-plan-st-months-card .dsh-plan-st-foot { margin-top: auto; }
 .dsh-plan-st-side { display: flex; flex-direction: column; }
+.dsh-plan-st-side > .dsh-plan-card:last-child { flex: 1 1 auto; }
 .dsh-plan-st-side .dsh-plan-card { margin-bottom: 0; }
 .dsh-plan-st-side .dsh-plan-card + .dsh-plan-card { margin-top: 10px; }
 .dsh-plan-st-card { padding: 12px 14px 12px; }
@@ -6320,6 +6390,64 @@ window.__ModuleLoader__.load({
 @media (max-width: 760px) { .dsh-plan-st-method-list li { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 .dsh-plan-stats { padding: 2px 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .dsh-plan-stats:hover { color: var(--dsw-alias-brand-primary); }
+/* The year view's 53-week grid (GitHub-style) and the monthly bars. The five
+   levels are the contrast-checked accent ramp; the first two are deliberately
+   light, so the text fallbacks (tooltip, summary, aria) carry the quantity. */
+.dsh-plan-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.dsh-plan-st-heat-card { padding-bottom: 12px; }
+.dsh-plan-st-heat-hint { max-width: 46%; font-size: 12px; line-height: 18px; text-align: right; }
+.dsh-plan-st-heatwrap { overflow-x: auto; padding-bottom: 2px; }
+.dsh-plan-st-heatbox { position: relative; box-sizing: content-box; padding-left: 18px; width: max-content; }
+.dsh-plan-st-heat-months { position: relative; height: 16px; margin-left: -18px; }
+.dsh-plan-st-heat-month { position: absolute; top: 0; height: 16px; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary); cursor: pointer; white-space: nowrap; }
+.dsh-plan-st-heat-month:hover { color: var(--dsw-alias-brand-primary); text-decoration: underline; }
+.dsh-plan-st-heat-wd { position: absolute; left: 0; top: 20px; width: 18px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-plan-st-heat-wd span { position: absolute; left: 0; display: block; width: 12px; line-height: 10px; }
+.dsh-plan-st-heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 10px); grid-auto-columns: 10px; gap: 3px; width: max-content; margin-top: 4px; }
+.dsh-plan-st-heat-cell { display: block; width: 10px; height: 10px; box-sizing: border-box; border-radius: 2px; background: light-dark(#eef1f6, #1b2130); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); padding: 0; }
+.dsh-plan-st-heat-cell.dsh-plan-st-heat-l1 { background: light-dark(#c9dbfb, #1f3a66); }
+.dsh-plan-st-heat-cell.dsh-plan-st-heat-l2 { background: light-dark(#8fb3f5, #2a5aa8); }
+.dsh-plan-st-heat-cell.dsh-plan-st-heat-l3 { background: light-dark(#4176e6, #4176e6); }
+.dsh-plan-st-heat-cell.dsh-plan-st-heat-l4 { background: light-dark(#2a56b8, #7aaaff); }
+.dsh-plan-st-heat-cell.dsh-plan-st-heat-today { outline: 1.5px solid var(--dsw-alias-label-primary); outline-offset: 1px; }
+.dsh-plan-st-heat-cell.dsh-plan-st-heat-norecord { background: repeating-linear-gradient(135deg, transparent 0 2px, color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent) 2px 3px); box-shadow: none; }
+.dsh-plan-st-heat-cell.dsh-plan-st-heat-future { opacity: .4; }
+.dsh-plan-st-heat-cell:not(.dsh-plan-st-heat-future):not(.dsh-plan-st-heat-norecord) { cursor: pointer; }
+.dsh-plan-st-heat-cell:not(.dsh-plan-st-heat-future):not(.dsh-plan-st-heat-norecord):hover,
+.dsh-plan-st-heat-cell:not(.dsh-plan-st-heat-future):not(.dsh-plan-st-heat-norecord):focus-visible { outline: 1.5px solid var(--dsw-alias-label-primary); outline-offset: 1px; }
+.dsh-plan-st-heat-out { visibility: hidden; }
+.dsh-plan-st-heat-tip { position: absolute; z-index: 3; transform: translateX(-50%); max-width: 260px; padding: 6px 10px; border-radius: 8px; background: light-dark(#1f2328, #2c2c2f); color: light-dark(#fff, #f9fafb); font-size: 12px; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 18px color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent); pointer-events: auto; }
+.dsh-plan-st-heat-tip::after { content: ''; position: absolute; left: 50%; bottom: -4px; width: 8px; height: 8px; background: inherit; transform: translateX(-50%) rotate(45deg); }
+.dsh-plan-st-heat-tip-below::after { bottom: auto; top: -4px; }
+.dsh-plan-st-heat-tip-list { margin-top: 2px; color: light-dark(#d0d7de, #c9d1d9); max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.dsh-plan-st-heat-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.dsh-plan-st-heat-foot b { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.dsh-plan-st-heat-legend { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+.dsh-plan-st-heat-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: light-dark(#eef1f6, #1b2130); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+.dsh-plan-st-heat-legend i.dsh-plan-st-heat-l1 { background: light-dark(#c9dbfb, #1f3a66); }
+.dsh-plan-st-heat-legend i.dsh-plan-st-heat-l2 { background: light-dark(#8fb3f5, #2a5aa8); }
+.dsh-plan-st-heat-legend i.dsh-plan-st-heat-l3 { background: light-dark(#4176e6, #4176e6); }
+.dsh-plan-st-heat-legend i.dsh-plan-st-heat-l4 { background: light-dark(#2a56b8, #7aaaff); }
+.dsh-plan-st-heat-legend-right { margin-left: 8px; }
+/* Forced colors: level by dot size instead of color. */
+@media (forced-colors: active) {
+  .dsh-plan-st-heat-cell, .dsh-plan-st-heat-legend i { background: Canvas; box-shadow: inset 0 0 0 .5px GrayText; position: relative; }
+  .dsh-plan-st-heat-cell::before, .dsh-plan-st-heat-legend i::before { content: ''; position: absolute; left: 50%; top: 50%; width: var(--heat-dot, 0); height: var(--heat-dot, 0); border-radius: 50%; background: CanvasText; transform: translate(-50%, -50%); }
+  .dsh-plan-st-heat-l1 { --heat-dot: 2px; }
+  .dsh-plan-st-heat-l2 { --heat-dot: 4px; }
+  .dsh-plan-st-heat-l3 { --heat-dot: 6px; }
+  .dsh-plan-st-heat-l4 { --heat-dot: 8px; }
+  .dsh-plan-st-heat-norecord { background: repeating-linear-gradient(135deg, transparent 0 2px, GrayText 2px 3px); }
+}
+.dsh-plan-st-months { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 8px; align-items: end; height: 150px; margin-top: 6px; }
+.dsh-plan-st-month { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 5px; height: 100%; font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.dsh-plan-st-month i { position: relative; display: block; width: 100%; max-width: 28px; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--plan-accent); overflow: hidden; }
+.dsh-plan-st-month i b.dsh-plan-st-month-late { position: absolute; left: 0; top: 0; width: 100%; background: color-mix(in srgb, var(--plan-accent) 45%, var(--dsw-alias-bg-base)); }
+.dsh-plan-st-month-norecord i { background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent) 3px 4px); }
+.dsh-plan-st-month-n { font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dsh-plan-st-month-future { opacity: .45; }
+.dsh-plan-st-year-days { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.dsh-plan-st-year-cell i { width: auto; height: auto; padding: 2px 8px; border-radius: 8px; font-size: 14px; }
 /* The weekly review sheet */
 .dsh-plan-rv-overlay { position: absolute; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center; padding: 88px 24px 24px; box-sizing: border-box; background: color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent); }
 .dsh-plan-rv { width: 600px; max-width: 100%; max-height: 100%; overflow: auto; border-radius: 20px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base)); box-shadow: 0 24px 64px color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent), 0 0 0 1px var(--dsw-alias-border-l2); }
@@ -7247,11 +7375,12 @@ window.__ModuleLoader__.load({
       const points = stats.trend;
       const todayKey = dateKeyOf(now);
       const width = 540;
-      const height = 184;
+      // Tall enough to stand level with the streak + quadrants stack beside it.
+      const height = 300;
       const left = 28;
       const right = 540;
-      const base = 140;
-      const plot = 110;
+      const base = 250;
+      const plot = 200;
       const max = Math.max(1, ...points.map((point) => point.count));
       const step = (right - left) / points.length;
       const barWidth = Math.min(36, step * 0.5);
@@ -7263,7 +7392,7 @@ window.__ModuleLoader__.load({
       for (const point of points) if (point.count > peak.count) peak = point;
       const future = points.filter((point) => point.key > todayKey).length;
       return h('div', null,
-        h('svg', { className: 'dsh-plan-st-chart', viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-labelledby': 'st-trend-title st-trend-desc' },
+        h('svg', { className: 'dsh-plan-st-chart', viewBox: '0 0 ' + width + ' ' + height, preserveAspectRatio: 'xMidYMax meet', role: 'img', 'aria-labelledby': 'st-trend-title st-trend-desc' },
           h('title', { id: 'st-trend-title' }, t('stats.trend.title')),
           h('desc', { id: 'st-trend-desc' }, points.map((point) => point.key + ' ' + point.count).join(', ')),
           ticks.map((tick) => h('line', { key: 'tick' + tick, className: 'dsh-plan-st-axis' + (tick === 0 ? '' : ' dsh-plan-st-axis-dashed'), x1: left, y1: base - (tick / max) * plot, x2: right, y2: base - (tick / max) * plot })),
@@ -7278,8 +7407,11 @@ window.__ModuleLoader__.load({
             const isFuture = point.key > todayKey;
             const date = new Date(point.key + 'T12:00:00');
             const tip = t('stats.trend.tip', { date: fmtDate(t, date.getTime(), { month: 'short', day: 'numeric' }), count: point.count, onTime: point.onTime, late: point.late });
+            // The tooltip is the column group's own title, so the bar, its
+            // value label, and the empty hit area all show the same text; the
+            // hit area sits on top so the hover highlight covers the whole column.
             return h('g', { key: point.key },
-              h('rect', { className: 'dsh-plan-st-hit', x: left + step * index, y: 10, width: step, height: base - 10 }, h('title', null, tip)),
+              h('title', null, tip),
               isToday ? h('rect', { className: 'dsh-plan-st-today', x: center - barWidth / 2 - 12, y: 12, width: barWidth + 24, height: base - 12, rx: 6 }) : null,
               isFuture ? h('rect', { className: 'dsh-plan-st-bar dsh-plan-st-bar-future', x: center - barWidth / 2, y: base - 4, width: barWidth, height: 4, rx: 2 }) : null,
               !isFuture && point.count > 0 ? h('rect', { className: 'dsh-plan-st-bar', x: center - barWidth / 2, y: base - onTimeHeight, width: barWidth, height: Math.max(0, onTimeHeight), rx: 3 }) : null,
@@ -7287,6 +7419,7 @@ window.__ModuleLoader__.load({
               !isFuture && point.count > 0 ? h('text', { className: 'dsh-plan-st-val', x: center, y: base - onTimeHeight - lateHeight - 6, textAnchor: 'middle' }, String(point.count)) : null,
               h('text', { x: center, y: base + 18, textAnchor: 'middle', className: isToday ? 'dsh-plan-st-today-label' : '' }, t('stats.dow.short').split(',')[date.getDay() === 0 ? 6 : date.getDay() - 1]),
               h('text', { x: center, y: base + 33, textAnchor: 'middle' }, String(date.getDate())),
+              h('rect', { className: 'dsh-plan-st-hit', x: left + step * index, y: 10, width: step, height: base + 30 - 10 }),
             );
           }),
         ),
@@ -7476,6 +7609,8 @@ window.__ModuleLoader__.load({
           const days = raw.eta !== undefined && raw.deadline !== undefined ? Math.max(0, Math.round((raw.eta - raw.deadline) / (24 * 3600 * 1000))) : 0;
           const params = { ...raw, days, deadline: raw.deadline !== undefined ? fmtDate(t, raw.deadline, { month: 'short', day: 'numeric' }) : undefined, eta: raw.eta !== undefined ? fmtDate(t, raw.eta, { month: 'short', day: 'numeric' }) : undefined };
           if (raw.key !== undefined && insight.id === 'peak-day') params.date = fmtDate(t, new Date(raw.key + 'T12:00:00').getTime(), { month: 'short', day: 'numeric' });
+          if (insight.id === 'steady-weekday') params.weekday = t('stats.dow.short').split(',')[raw.weekday - 1];
+          if (insight.id === 'gap-month') params.month = fmtDate(t, new Date(Number(raw.month.slice(0, 4)), Number(raw.month.slice(5, 7)) - 1, 1, 12).getTime(), { month: 'short' });
           return h('div', { key: insight.id, className: 'dsh-plan-st-insight' },
             h('span', { className: 'dsh-plan-st-insight-kind' }, t('stats.insight.kind.' + kindOf(insight.id))),
             h('div', { className: 'dsh-plan-st-insight-body' },
@@ -7488,9 +7623,238 @@ window.__ModuleLoader__.load({
               insight.id === 'q1-heavy' ? h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onOpenActive }, t('stats.insight.q1-heavy.act', { count: raw.q2Open })) : null,
               insight.id === 'peak-day' ? h('button', { type: 'button', className: 'dsh-plan-link', onClick: () => props.onOpenDay(raw.key) }, t('stats.insight.peak-day.act')) : null,
               insight.id === 'time-peak' ? h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onToday }, t('stats.insight.time-peak.act')) : null,
+              insight.id === 'steady-weekday' ? h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onToday }, t('stats.insight.steady-weekday.act', { weekday: params.weekday })) : null,
+              insight.id === 'gap-month' ? h('button', { type: 'button', className: 'dsh-plan-link', onClick: () => props.onOpenMonth(raw.month) }, t('stats.insight.gap-month.act', { month: params.month })) : null,
             ),
           );
         }),
+      );
+    }
+
+    // ── The year view: a GitHub-style 53-week grid and the monthly bars ──
+
+    /** The grid's geometry: 10px cells, 3px gaps, an 18px weekday-label column, a 16px month-label row. */
+    const HEAT_CELL = 10;
+    const HEAT_GAP = 3;
+    const HEAT_STEP = HEAT_CELL + HEAT_GAP;
+    const HEAT_LEFT = 18;
+    const HEAT_TOP = 20;
+    const DAY_MS = 24 * 3600 * 1000;
+
+    /** Which heat level a day's count bins into (the Host's thresholds, mirrored for rendering). */
+    function heatLevelOf(count, period) {
+      const value = Number.isFinite(count) && count > 0 ? count : 0;
+      if (period === 'year') return value >= 10 ? 4 : value >= 6 ? 3 : value >= 3 ? 2 : value >= 1 ? 1 : 0;
+      return value >= 12 ? 4 : value >= 8 ? 3 : value >= 4 ? 2 : value >= 1 ? 1 : 0;
+    }
+
+    /**
+     * The year heatmap: one column per week (Monday-start), one row per
+     * weekday, five fixed heat levels, hatched days before the first record,
+     * dimmed future days, today outlined. Hover or keyboard focus shows a
+     * two-line tooltip (date · weekday · count, plus up to three task
+     * titles); Enter or click opens that day; month labels open the month.
+     * One roving tab stop keeps the grid out of the tab order.
+     */
+    function YearHeatmap(props) {
+      const { t, stats, now, completions } = props;
+      const dowNames = t('stats.dow.short').split(',');
+      const todayStart = startOfDayLocal(now);
+      const todayKey = dateKeyOf(now);
+      // The grid starts on the Monday of the week holding January 1st.
+      const origin = startOfDayLocal(addDays(stats.from, -((new Date(stats.from).getDay() + 6) % 7)));
+      const byKey = new Map((stats.days ?? []).map((point) => [point.key, point]));
+      const firstRecordedStart = stats.firstRecorded !== undefined ? startOfDayLocal(stats.firstRecorded) : undefined;
+      const latestRecorded = stats.firstRecorded !== undefined ? addDays(todayStart, -1) : undefined;
+      const defaultFocus = firstRecordedStart === undefined ? null
+        : byKey.has(todayKey) ? todayKey : dateKeyOf(addDays(todayStart, -1));
+      const [tip, setTip] = React.useState(null);
+      const [focusKey, setFocusKey] = React.useState(null);
+      const tipTimer = React.useRef(null);
+      const showTip = (cell) => {
+        if (tipTimer.current !== null) { clearTimeout(tipTimer.current); tipTimer.current = null; }
+        setTip(cell);
+      };
+      const hideTipSoon = () => {
+        if (tipTimer.current !== null) clearTimeout(tipTimer.current);
+        tipTimer.current = setTimeout(() => { setTip(null); tipTimer.current = null; }, 160);
+      };
+      const columns = Math.ceil((stats.to - origin) / (7 * DAY_MS));
+      const width = HEAT_LEFT + columns * HEAT_STEP - HEAT_GAP;
+      const cells = [];
+      for (let column = 0; column < columns; column += 1) {
+        for (let row = 0; row < 7; row += 1) {
+          const dayMs = origin + (column * 7 + row) * DAY_MS;
+          if (dayMs >= stats.to) { cells.push(h('i', { key: 'out-' + column + '-' + row, className: 'dsh-plan-st-heat-out', 'aria-hidden': true })); continue; }
+          const key = dateKeyOf(dayMs);
+          const point = byKey.get(key) ?? { key, count: 0, onTime: 0, late: 0 };
+          const recorded = firstRecordedStart !== undefined && dayMs >= firstRecordedStart && dayMs <= now;
+          const future = dayMs > now;
+          const isToday = key === todayKey;
+          const level = heatLevelOf(point.count, 'year');
+          const classes = ['dsh-plan-st-heat-cell'];
+          if (level > 0) classes.push('dsh-plan-st-heat-l' + level);
+          if (!recorded && !future) classes.push('dsh-plan-st-heat-norecord');
+          if (future) classes.push('dsh-plan-st-heat-future');
+          if (isToday) classes.push('dsh-plan-st-heat-today');
+          const focusable = recorded || isToday;
+          const tabbable = focusable && key === (focusKey ?? defaultFocus);
+          const cell = { key, column, row, point, isToday, dayMs };
+          cells.push(h('i', {
+            key,
+            className: classes.join(' '),
+            style: { '--heat-level': level },
+            role: 'gridcell',
+            'aria-label': recorded || isToday ? t('stats.heat.cell', { date: fmtDate(t, dayMs, { month: 'short', day: 'numeric' }), count: point.count }) : undefined,
+            'aria-describedby': focusable ? 'plan-heat-level-' + level : undefined,
+            'aria-hidden': focusable ? undefined : true,
+            tabIndex: tabbable ? 0 : -1,
+            'data-key': key,
+            onMouseEnter: focusable ? () => { showTip(cell); } : undefined,
+            onMouseLeave: hideTipSoon,
+            onFocus: focusable ? () => { setFocusKey(key); showTip(cell); } : undefined,
+            onClick: focusable ? () => { props.onOpenDay(key); } : undefined,
+          }));
+        }
+      }
+      // Month labels sit at the first week column of each month and open that month.
+      const year = new Date(stats.from).getFullYear();
+      const monthLabels = [];
+      for (let month = 0; month < 12; month += 1) {
+        const first = new Date(year, month, 1, 12).getTime();
+        const column = Math.floor((startOfDayLocal(first) - origin) / (7 * DAY_MS));
+        const key = year + '-' + String(month + 1).padStart(2, '0');
+        monthLabels.push(h('button', {
+          key,
+          type: 'button',
+          className: 'dsh-plan-st-heat-month',
+          style: { left: (HEAT_LEFT + column * HEAT_STEP) + 'px' },
+          'aria-label': fmtDate(t, first, { month: 'long', year: 'numeric' }),
+          onClick: () => { props.onOpenMonth(key); },
+        }, fmtDate(t, first, { month: 'short' })));
+      }
+      const activeKey = focusKey ?? defaultFocus;
+      const moveFocus = (key, deltaColumn, deltaRow) => {
+        let next = addDays(new Date(key + 'T12:00:00').getTime(), deltaColumn * 7 + deltaRow);
+        for (let guard = 0; guard < 400; guard += 1) {
+          const nextKey = dateKeyOf(next);
+          const inRange = next >= (firstRecordedStart ?? 0) && next <= now;
+          if (inRange && next < stats.to) {
+            setFocusKey(nextKey);
+            const cell = { key: nextKey, column: Math.floor((startOfDayLocal(next) - origin) / (7 * DAY_MS)), row: (new Date(next).getDay() + 6) % 7, point: byKey.get(nextKey) ?? { count: 0 }, isToday: nextKey === todayKey, dayMs: next };
+            setTip(cell);
+            return;
+          }
+          next = addDays(next, deltaColumn * 7 + deltaRow || 1);
+        }
+      };
+      const onKeyDown = (event) => {
+        if (activeKey === null) return;
+        const date = new Date(activeKey + 'T12:00:00');
+        const row = (date.getDay() + 6) % 7;
+        let handled = true;
+        if (event.key === 'ArrowLeft') moveFocus(activeKey, -1, 0);
+        else if (event.key === 'ArrowRight') moveFocus(activeKey, 1, 0);
+        else if (event.key === 'ArrowUp') moveFocus(activeKey, 0, -1);
+        else if (event.key === 'ArrowDown') moveFocus(activeKey, 0, 1);
+        else if (event.key === 'PageUp') moveFocus(activeKey, 0, -row);
+        else if (event.key === 'PageDown') moveFocus(activeKey, 0, 6 - row);
+        else if (event.key === 'Home') { const first = new Date(activeKey + 'T12:00:00'); first.setDate(first.getDate() - row); setFocusKey(dateKeyOf(first)); setTip({ key: dateKeyOf(first), column: Math.floor((startOfDayLocal(first.getTime()) - origin) / (7 * DAY_MS)), row: 0, point: byKey.get(dateKeyOf(first)) ?? { count: 0 }, isToday: false, dayMs: first.getTime() }); }
+        else if (event.key === 'End') { const last = new Date(activeKey + 'T12:00:00'); last.setDate(last.getDate() + 6 - row); const lastKey = dateKeyOf(last); if (last.getTime() <= now) { setFocusKey(lastKey); setTip({ key: lastKey, column: Math.floor((startOfDayLocal(last.getTime()) - origin) / (7 * DAY_MS)), row: 6, point: byKey.get(lastKey) ?? { count: 0 }, isToday: false, dayMs: last.getTime() }); } }
+        else if (event.key === 'Enter') props.onOpenDay(activeKey);
+        else if (event.key === 'Escape') { setTip(null); event.stopPropagation(); return; }
+        else handled = false;
+        if (handled) { event.preventDefault(); event.stopPropagation(); }
+      };
+      // The tooltip: two lines, above the cell (below it on the top rows).
+      let tooltip = null;
+      if (tip !== null) {
+        const dayStart = startOfDayLocal(tip.dayMs);
+        const titles = (Array.isArray(completions) ? completions : [])
+          .filter((entry) => entry.kind !== 'skip' && typeof entry.at === 'number' && startOfDayLocal(entry.at) === dayStart)
+          .map((entry) => entry.text)
+          .filter((text) => typeof text === 'string' && text !== '')
+          .slice(0, 3);
+        const more = Math.max(0, tip.point.count - titles.length);
+        const below = tip.row <= 1;
+        const left = Math.min(width - 70, Math.max(70, HEAT_LEFT + tip.column * HEAT_STEP + HEAT_CELL / 2));
+        const top = below ? HEAT_TOP + tip.row * HEAT_STEP + HEAT_CELL + 10 : HEAT_TOP + tip.row * HEAT_STEP - 10;
+        tooltip = h('div', {
+          className: 'dsh-plan-st-heat-tip' + (below ? ' dsh-plan-st-heat-tip-below' : ''),
+          style: { left: left + 'px', top: top + 'px' },
+          role: 'tooltip',
+          onMouseEnter: () => { showTip(tip); },
+          onMouseLeave: () => { setTip(null); },
+        },
+          h('div', { className: 'dsh-plan-st-heat-tip-main' }, t(tip.isToday ? 'stats.heat.tip.today' : 'stats.heat.tip', {
+            date: fmtDate(t, tip.dayMs, { month: 'short', day: 'numeric' }),
+            weekday: dowNames[tip.row],
+            count: tip.point.count,
+          })),
+          titles.length > 0 ? h('div', { className: 'dsh-plan-st-heat-tip-list' }, titles.join(' · '), more > 0 ? ' · ' + t('stats.heat.tip.more', { count: more }) : '') : null,
+        );
+      }
+      // The hidden level descriptions the cells point at.
+      const levelIds = h('span', { className: 'dsh-plan-sr-only' }, [0, 1, 2, 3, 4].map((level) => h('span', { key: level, id: 'plan-heat-level-' + level }, t('stats.heat.level.' + level))));
+      return h('div', { className: 'dsh-plan-st-heatwrap' },
+        levelIds,
+        h('div', { className: 'dsh-plan-st-heatbox', style: { width: width + 'px' }, role: 'grid', 'aria-label': t('stats.heat.grid', { year, weeks: columns }), 'aria-rowcount': 7, 'aria-colcount': columns, onKeyDown },
+          h('div', { className: 'dsh-plan-st-heat-months', 'aria-hidden': true }, monthLabels),
+          h('div', { className: 'dsh-plan-st-heat-wd', 'aria-hidden': true }, [0, 2, 4].map((row) => h('span', { key: row, style: { top: (row * HEAT_STEP) + 'px' } }, dowNames[row]))),
+          h('div', { className: 'dsh-plan-st-heat' }, cells),
+          tooltip,
+        ),
+      );
+    }
+
+    /** The twelve monthly bars of the year view: on-time and late stacked, hatched before the first record. */
+    function MonthlyBars(props) {
+      const { t, stats, now } = props;
+      const points = stats.trend;
+      const max = Math.max(1, ...points.map((point) => point.count));
+      const firstMonth = stats.firstRecorded !== undefined ? dateKeyOf(stats.firstRecorded).slice(0, 7) : undefined;
+      const currentMonth = dateKeyOf(now).slice(0, 7);
+      const year = new Date(stats.from).getFullYear();
+      let peak = points[0];
+      for (const point of points) if (point.count > peak.count) peak = point;
+      const monthName = (key) => Number(key.slice(5, 7));
+      return h('div', null,
+        h('div', { className: 'dsh-plan-st-months', role: 'img', 'aria-label': points.map((point) => monthName(point.key) + ': ' + point.count).join(', ') },
+          points.map((point) => {
+            const norecord = firstMonth === undefined || point.key < firstMonth;
+            const future = point.key > currentMonth;
+            const month = monthName(point.key);
+            const height = norecord ? 2 : Math.max(2, Math.round((point.count / max) * 100));
+            const tip = norecord ? t('stats.months.norecord', { month })
+              : point.key === currentMonth ? t('stats.months.until', { month, count: point.count, day: new Date(now).getDate() })
+                : point.key === firstMonth ? t('stats.months.tip', { month, count: point.count, day: new Date(stats.firstRecorded).getDate() })
+                  : month + ': ' + point.count;
+            return h('div', { key: point.key, className: 'dsh-plan-st-month' + (norecord ? ' dsh-plan-st-month-norecord' : '') + (future ? ' dsh-plan-st-month-future' : ''), title: tip },
+              h('i', { style: { height: height + '%' } }, point.late > 0 ? h('b', { className: 'dsh-plan-st-month-late', style: { height: Math.round((point.late / Math.max(1, point.count)) * 100) + '%' } }) : null),
+              norecord ? null : h('b', { className: 'dsh-plan-st-month-n' }, String(point.count)),
+              h('span', null, fmtDate(t, new Date(year, month - 1, 1, 12).getTime(), { month: 'short' })),
+            );
+          }),
+        ),
+        h('div', { className: 'dsh-plan-st-foot' },
+          h('span', null, peak.count > 0 ? t('stats.months.until', { month: monthName(peak.key), count: peak.count, day: new Date(now).getDate() }) : ''),
+          h('span', { className: 'dsh-plan-st-muted' }, t('stats.months.late')),
+        ),
+      );
+    }
+
+    /** The year's streak card: active days, the current streak, the best streak. */
+    function YearStreakCard(props) {
+      const { t, stats } = props;
+      const cell = (value, label) => h('div', { key: label, className: 'dsh-plan-st-day dsh-plan-st-day-done dsh-plan-st-year-cell' }, h('i', null, String(value)), h('span', null, label));
+      return h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+        h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.streak.title'), h('small', null, String(new Date(stats.from).getFullYear())))),
+        h('div', { className: 'dsh-plan-st-days dsh-plan-st-year-days' },
+          cell(stats.kpis.activeDays, t('stats.streak.year.active')),
+          cell(stats.streak, t('stats.streak.year.current')),
+          cell(stats.longestStreak, t('stats.streak.year.longest')),
+        ),
+        h('div', { className: 'dsh-plan-st-streak-foot' }, h('span', null, t('stats.streak.days', { done: stats.kpis.activeDays, total: stats.kpis.scheduledDays }))),
       );
     }
 
@@ -7534,6 +7898,21 @@ window.__ModuleLoader__.load({
           kpi('completionRate', t('stats.kpi.completionRate'), t('stats.kpi.completionRate.hint')),
           kpi('onTimeRate', t('stats.kpi.onTimeRate'), t('stats.kpi.onTimeRate.hint')),
         ),
+        // The year view leads with the full-width 53-week grid.
+        period === 'year' && !lowData ? h('div', { className: 'dsh-plan-card dsh-plan-st-card dsh-plan-st-heat-card' },
+          h('div', { className: 'dsh-plan-st-card-head' },
+            h('span', { className: 'dsh-plan-st-card-title' }, t('stats.heat.title'), h('small', null, t('stats.heat.sub'))),
+            h('span', { className: 'dsh-plan-st-muted dsh-plan-st-heat-hint' }, t('stats.heat.hint')),
+          ),
+          h(YearHeatmap, { t, stats, now, completions: props.completions, onOpenDay: props.onOpenDay, onOpenMonth: props.onOpenMonth }),
+          h('div', { className: 'dsh-plan-st-heat-foot' },
+            h('span', null, t('stats.heat.summary', { total: stats.kpis.completed, active: stats.kpis.activeDays, longest: stats.longestStreak })),
+            h('div', { className: 'dsh-plan-st-heat-legend' },
+              h('span', null, t('stats.legend.less')), [0, 1, 2, 3, 4].map((level) => h('i', { key: level, className: level > 0 ? 'dsh-plan-st-heat-l' + level : '' })),
+              h('span', null, t('stats.legend.more')), h('span', { className: 'dsh-plan-st-heat-legend-right' }, t('stats.heat.legend.norecord')),
+            ),
+          ),
+        ) : null,
         h('div', { className: 'dsh-plan-st-two' },
           lowData
             ? h('div', { className: 'dsh-plan-card dsh-plan-st-card dsh-plan-st-empty' },
@@ -7542,21 +7921,40 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'dsh-plan-btn', onClick: props.onBackToToday }, t('stats.needmore.goto')),
             )
             : period === 'week'
-              ? h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+              ? h('div', { className: 'dsh-plan-card dsh-plan-st-card dsh-plan-st-chart-card' },
                 h('div', { className: 'dsh-plan-st-card-head' },
                   h('span', { className: 'dsh-plan-st-card-title' }, t('stats.trend.title'), h('small', null, t('stats.trend.sub'))),
                   h('span', { className: 'dsh-plan-st-legend' }, h('span', null, h('i', { className: 'dsh-plan-st-legend-ontime' }), t('stats.legend.ontime')), h('span', null, h('i', { className: 'dsh-plan-st-legend-late' }), t('stats.legend.late'))),
                 ),
                 h(TrendChart, { t, stats, now }),
               )
-              : h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
-                h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.trend.title'), h('small', null, statsRangeLabel(t, stats)))),
-                h(HeatCalendar, { t, stats, now }),
-              ),
+              : period === 'month'
+                ? h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+                  h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.trend.title'), h('small', null, statsRangeLabel(t, stats)))),
+                  h(HeatCalendar, { t, stats, now }),
+                )
+                : h('div', { className: 'dsh-plan-st-col' },
+                  h('div', { className: 'dsh-plan-card dsh-plan-st-card dsh-plan-st-months-card' },
+                    h('div', { className: 'dsh-plan-st-card-head' },
+                      h('span', { className: 'dsh-plan-st-card-title' }, t('stats.months.title'), h('small', null, t('stats.months.late'))),
+                    ),
+                    h(MonthlyBars, { t, stats, now }),
+                  ),
+                  // Under the bars: the year's tag breakdown, so the left column
+                  // stands level with the streak + quadrants stack beside it.
+                  h('div', { className: 'dsh-plan-card dsh-plan-st-card dsh-plan-st-col-grow' },
+                    h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.tags.title')), h('button', { type: 'button', className: 'dsh-plan-link', onClick: props.onViewAll }, t('stats.groups.viewall'))),
+                    h('div', { className: 'dsh-plan-st-hbars' }, stats.tags.slice(0, 5).map((one) => h(BarRow, {
+                      key: one.key, label: one.key === '' ? t('stats.groups.untagged') : '#' + one.key, count: one.count, max: tagMax, total: stats.kpis.completed,
+                      onClick: one.key === '' ? undefined : () => props.onTag(one.key),
+                    }))),
+                  ),
+                ),
           h('div', { className: 'dsh-plan-st-side' },
             period === 'week' ? h(StreakCard, { t, stats, now }) : null,
+            period === 'year' && !lowData ? h(YearStreakCard, { t, stats }) : null,
             h(QuadCard, { t, stats, lowData }),
-            period !== 'week' && !lowData ? h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
+            period === 'month' && !lowData ? h('div', { className: 'dsh-plan-card dsh-plan-st-card' },
               h('div', { className: 'dsh-plan-st-card-head' }, h('span', { className: 'dsh-plan-st-card-title' }, t('stats.hours.title'), h('span', { className: 'dsh-plan-st-hint', title: t('stats.hours.hint') }, '?'))),
               h(HoursChart, { t, stats }),
             ) : null,
@@ -7579,7 +7977,7 @@ window.__ModuleLoader__.load({
           ),
         ) : null,
         period !== 'week' ? h(PlanHealth, { t, stats, now, onOpenPlans: props.onOpenPlans, onOpenPlan: props.onOpenPlan }) : null,
-        h(Insights, { t, stats, onOpenPlan: props.onOpenPlan, onAgent: props.onAgent, onToday: props.onToday, onOpenActive: props.onOpenActive, onOpenDay: props.onOpenDay }),
+        h(Insights, { t, stats, onOpenPlan: props.onOpenPlan, onAgent: props.onAgent, onToday: props.onToday, onOpenActive: props.onOpenActive, onOpenDay: props.onOpenDay, onOpenMonth: props.onOpenMonth }),
         h('div', { className: 'dsh-plan-st-method' },
           h('span', null, t('stats.method')),
           h('button', { type: 'button', className: 'dsh-plan-link', 'data-testid': 'plan-stats-method', onClick: props.onMethod }, t('stats.method.link')),
@@ -10523,6 +10921,12 @@ window.__ModuleLoader__.load({
         onTag: (tag) => { setSearch('#' + tag); setTab('all'); },
         onOpenActive: () => { setFilter('active'); setSearch(''); setTab('all'); },
         onOpenDay: (key) => { setViewDay(new Date(key + 'T12:00:00').getTime()); setTab('today'); },
+        onOpenMonth: (monthKey) => {
+          // A month label or a gap-month insight: the month view of that month (the 15th at noon sits safely inside).
+          setStatsPeriod('month');
+          setStatsAnchor(new Date(Number(monthKey.slice(0, 4)), Number(monthKey.slice(5, 7)) - 1, 15, 12).getTime());
+        },
+        completions,
         onAgent: (planId) => { void agentReview(planId); },
         onMethod: () => { setMethodOpen(true); },
       });
@@ -11075,7 +11479,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       // Pure helpers exposed for the bundled tests; the loader ignores them.
-      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, headingStats, ledgerOf, addDays, periodRangeOf, shiftAnchorOf, isoWeekKey, reviewPoints, kpiDetail, statsRangeLabel, StatsTab, ReviewSheet, groupSchedule, draftSummary, budgetHours, manualPromptStage, researchRoundOf, generationPicks, GEN_MAX_ROUNDS, QuickStepForm, SmartTodoForm, remindTriggerOf, nextReminderOf, remindOffsetLabel, remindAnchorsOf, anchorTimeOf, upcomingReminders, freshReminders, REMIND_OFFSETS },
+      __test: { parseSmartInput, parseSmartPlanInput, buildRepeatOf, resolveTimes, fieldChipsOf, parseImportText, weekStats, headingStats, ledgerOf, addDays, periodRangeOf, shiftAnchorOf, isoWeekKey, reviewPoints, kpiDetail, statsRangeLabel, heatLevelOf, StatsTab, YearHeatmap, MonthlyBars, ReviewSheet, groupSchedule, draftSummary, budgetHours, manualPromptStage, researchRoundOf, generationPicks, GEN_MAX_ROUNDS, QuickStepForm, SmartTodoForm, remindTriggerOf, nextReminderOf, remindOffsetLabel, remindAnchorsOf, anchorTimeOf, upcomingReminders, freshReminders, REMIND_OFFSETS },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'plan-assistant: dictionaries');
         const t = ctx.locale.bind(NS);

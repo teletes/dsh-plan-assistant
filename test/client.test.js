@@ -786,6 +786,25 @@ test('the Stats tab, its period navigation, the review sheet, and the 5 key are 
   assert.equal(quiet.next[0].key, 'review.next.none')
 })
 
+test('the year view is wired: the 53-week grid, monthly bars, keyboard roaming, and the year insights', () => {
+  const { dict } = captureLocale()
+  const { heatLevelOf } = loadHelpers()
+  for (const key of ['stats.heat.title', 'stats.heat.tip', 'stats.heat.tip.today', 'stats.heat.grid', 'stats.heat.cell', 'stats.heat.level.4', 'stats.heat.summary', 'stats.heat.hint',
+    'stats.months.title', 'stats.months.until', 'stats.streak.year.longest', 'stats.insight.steady-weekday', 'stats.insight.steady-weekday.act', 'stats.insight.gap-month', 'stats.insight.gap-month.act']) {
+    assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'missing zh key ' + key)
+  }
+  assert.match(source, /function YearHeatmap\(/)
+  assert.match(source, /function MonthlyBars\(/)
+  assert.match(source, /role: 'grid', 'aria-label': t\('stats\.heat\.grid'/)
+  assert.match(source, /event\.key === 'PageUp'\) moveFocus/)
+  assert.match(source, /event\.key === 'Enter'\) props\.onOpenDay\(activeKey\)/)
+  assert.match(source, /action: 'review\.agent'/)
+  // The panel's heat bins mirror the Host's.
+  assert.deepEqual([0, 1, 2, 3, 6, 9, 10].map((count) => heatLevelOf(count, 'year')), [0, 1, 1, 2, 3, 3, 4])
+  assert.deepEqual([0, 1, 3, 4, 8, 12].map((count) => heatLevelOf(count, 'month')), [0, 1, 1, 2, 3, 4])
+})
+
 test('the 4.5 layout, quadrant-board, and inbox keys exist in both dictionaries', () => {
   const { dict } = captureLocale()
   const required = [

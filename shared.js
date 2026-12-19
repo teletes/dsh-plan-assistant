@@ -542,7 +542,19 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 /** Longest planned block that counts toward the planned minutes (a guard against bad data). */
 const MAX_BLOCK_MS = 16 * 60 * 60 * 1000;
 /** Insight ids in display priority; a screen shows at most the first three. */
-export const INSIGHT_IDS = ['plan-behind', 'carry-over', 'q1-heavy', 'streak-best', 'q2-up', 'peak-day', 'time-peak'];
+export const INSIGHT_IDS = ['plan-behind', 'carry-over', 'q1-heavy', 'streak-best', 'q2-up', 'peak-day', 'steady-weekday', 'gap-month', 'time-peak'];
+
+/**
+ * The heat level of one day's completion count, 0–4. Fixed thresholds, not
+ * percentiles: a personal day's count has a stable range, so the same color
+ * should mean the same thing this year and next. The year grid (10px cells)
+ * bins tighter than the month calendar's large cells.
+ */
+export function heatLevelOf(count, period = 'year') {
+  const value = Number.isFinite(count) && count > 0 ? count : 0;
+  if (period === 'year') return value >= 10 ? 4 : value >= 6 ? 3 : value >= 3 ? 2 : value >= 1 ? 1 : 0;
+  return value >= 12 ? 4 : value >= 8 ? 3 : value >= 4 ? 2 : value >= 1 ? 1 : 0;
+}
 
 /** `ms` moved by whole local calendar days (safe across DST changes). */
 export function addDays(ms, count) {
@@ -730,6 +742,24 @@ export function computeStats(state, options = {}) {
       tags: [...tagCounts.entries()].map(([key, count]) => ({ key, count })).sort((left, right) => right.count - left.count || (left.key < right.key ? -1 : 1)),
       plans: [...planCounts.entries()].map(([key, count]) => ({ planId: key === '' ? undefined : key, title: key === '' ? undefined : planTitle.get(key), count })).sort((left, right) => right.count - left.count),
       hours,
+      // Every day of the range with its completions (the year grid draws these).
+      days: (() => {
+        const byDay = new Map()
+        for (const entry of done) {
+          const key = dateKeyOf(entry.at)
+          const point = byDay.get(key) ?? { key, count: 0, onTime: 0, late: 0 }
+          point.count += 1
+          if (entry.firstDue !== undefined && entry.at > entry.firstDue) point.late += 1
+          else point.onTime += 1
+          byDay.set(key, point)
+        }
+        const list = []
+        for (let day = from; day < to; day = addDays(day, 1)) {
+          const key = dateKeyOf(day)
+          list.push(byDay.get(key) ?? { key, count: 0, onTime: 0, late: 0 })
+        }
+        return list
+      })(),
       scheduledKeys,
       carryOver: { open: carry.length, overdue: carry.filter((todo) => todo.firstDue < todayStart).length },
     };
@@ -855,6 +885,63 @@ export function computeStats(state, options = {}) {
       }
     }
   }
+  // Two year-scale facts, once there are four recorded weeks to lean on: the
+  // weekday that nearly always had a completion, and a month with a run of
+  // empty workdays.
+  if (recordedDays >= 28) {
+    const weekdayTotals = new Array(8).fill(0)
+    const weekdayActive = new Array(8).fill(0)
+    const weekdayCounts = new Array(8).fill(0)
+    const monthGaps = new Map()
+    const monthWorkdays = new Map()
+    const monthLate = new Map()
+    // Completions per day over the whole history (the weekday average).
+    const historyCounts = new Map()
+    for (const entry of completes) {
+      const key = dateKeyOf(entry.at)
+      historyCounts.set(key, (historyCounts.get(key) ?? 0) + 1)
+    }
+    let cursorDay = floor
+    while (cursorDay < todayStart) {
+      const weekday = isoWeekdayOf(cursorDay)
+      weekdayTotals[weekday] += 1
+      const active = activeDays.has(cursorDay)
+      if (active) weekdayActive[weekday] += 1
+      weekdayCounts[weekday] += historyCounts.get(dateKeyOf(cursorDay)) ?? 0
+      if (weekday <= 5) {
+        const month = dateKeyOf(cursorDay).slice(0, 7)
+        monthWorkdays.set(month, (monthWorkdays.get(month) ?? 0) + 1)
+        if (!active) monthGaps.set(month, (monthGaps.get(month) ?? 0) + 1)
+      }
+      cursorDay = addDays(cursorDay, 1)
+    }
+    let bestWeekday
+    for (let weekday = 1; weekday <= 7; weekday += 1) {
+      if (weekdayTotals[weekday] < 4) continue
+      const share = weekdayActive[weekday] / weekdayTotals[weekday]
+      if (share >= 0.9 && (bestWeekday === undefined || share > bestWeekday.share)) {
+        bestWeekday = { weekday, share, total: weekdayTotals[weekday], avg: Math.round((weekdayCounts[weekday] / weekdayTotals[weekday]) * 10) / 10 }
+      }
+    }
+    if (bestWeekday !== undefined) {
+      insights.push({ id: 'steady-weekday', params: { weekday: bestWeekday.weekday, total: bestWeekday.total, avg: bestWeekday.avg } });
+    }
+    for (const entry of completes) {
+      if (entry.firstDue !== undefined && entry.at > entry.firstDue && entry.at >= floor) {
+        const month = dateKeyOf(entry.at).slice(0, 7)
+        monthLate.set(month, (monthLate.get(month) ?? 0) + 1)
+      }
+    }
+    // A month stands out when at least five workdays are empty and they make
+    // up 40% of its workdays — a weekday the user never records on (every
+    // Friday off, say) stays below that line.
+    const gapMonth = [...monthGaps.entries()]
+      .filter(([month, count]) => count >= 5 && count / Math.max(1, monthWorkdays.get(month) ?? 1) >= 0.4)
+      .sort((left, right) => right[1] - left[1] || (left[0] < right[0] ? -1 : 1))[0]
+    if (gapMonth !== undefined) {
+      insights.push({ id: 'gap-month', params: { month: gapMonth[0], count: gapMonth[1], late: monthLate.get(gapMonth[0]) ?? 0 } });
+    }
+  }
   insights.sort((left, right) => INSIGHT_IDS.indexOf(left.id) - INSIGHT_IDS.indexOf(right.id));
 
   return {
@@ -886,6 +973,7 @@ export function computeStats(state, options = {}) {
     tags: current.tags,
     plans: current.plans,
     hours: current.hours,
+    days: current.days,
     scheduledKeys: current.scheduledKeys,
     planHealth,
     carryOver: current.carryOver,

@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore, sanitizeCompletions, backfillCompletions, COMPLETIONS_MAX } from '../store.js'
-import { computeStats, headingStats, periodRange, shiftAnchor, MIN_RECORDED_DAYS } from '../shared.js'
+import { computeStats, headingStats, periodRange, shiftAnchor, MIN_RECORDED_DAYS, heatLevelOf, addDays } from '../shared.js'
 
 /** One fresh store in its own temp directory. */
 function fresh() {
@@ -304,4 +304,43 @@ test('the store serves the same numbers through stats() and remembers the seen r
   assert.throws(() => ctx.store.markReviewSeen('nope'), /ISO week/)
   assert.equal(ctx.store.snapshot().completions.length, 1)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
+})
+
+test('every period lists its days, and the heat levels bin by fixed thresholds', () => {
+  const state = { plans: [], todos: [], completions: [done(15), done(15), { ...done(15), at: at(15, 15), firstDue: at(15, 9) }] }
+  const week = computeStats(state, { period: 'week', anchor: NOW, now: NOW })
+  assert.deepEqual(week.days.map((point) => point.key)[0], '2026-12-14')
+  assert.equal(week.days.length, 7)
+  assert.deepEqual(week.days[1], { key: '2026-12-15', count: 3, onTime: 2, late: 1 })
+  assert.equal(computeStats(state, { period: 'month', anchor: NOW, now: NOW }).days.length, 31)
+  assert.equal(computeStats(state, { period: 'year', anchor: NOW, now: NOW }).days.length, 365)
+  const leap = new Date(2028, 5, 1).getTime()
+  assert.equal(computeStats(state, { period: 'year', anchor: leap, now: leap }).days.length, 366, '2028 is a leap year')
+  assert.deepEqual([0, 1, 2, 3, 5, 6, 9, 10, 25].map((count) => heatLevelOf(count, 'year')), [0, 1, 1, 2, 2, 3, 3, 4, 4])
+  assert.deepEqual([0, 1, 3, 4, 7, 8, 11, 12].map((count) => heatLevelOf(count, 'month')), [0, 1, 1, 2, 2, 3, 3, 4])
+})
+
+test('the year-scale insights name the steadiest weekday and a month with empty workdays', () => {
+  // Six recorded weeks from Mon 2 Nov to Thu 17 Dec: every Thursday done, the
+  // Mondays of November left empty, the Mondays of December done.
+  const ledger = []
+  let index = 0
+  for (let cursor = new Date(2026, 10, 2).getTime(); cursor < new Date(2026, 11, 18).getTime(); cursor = addDays(cursor, 1)) {
+    const day = new Date(cursor)
+    const weekday = day.getDay()
+    if (weekday === 4 || (day.getMonth() === 11 && weekday === 1)) {
+      index += 1
+      ledger.push({ kind: 'complete', todoId: 't' + index, at: cursor + 11 * 3600000, firstDue: cursor + 23 * 3600000 })
+    }
+  }
+  const stats = computeStats({ plans: [], todos: [], completions: ledger }, { period: 'year', anchor: NOW, now: NOW })
+  const steady = stats.insights.find((insight) => insight.id === 'steady-weekday')
+  assert.equal(steady.params.weekday, 4)
+  assert.equal(steady.params.total, 7)
+  const gap = stats.insights.find((insight) => insight.id === 'gap-month')
+  assert.equal(gap.params.month, '2026-11')
+  assert.equal(gap.params.count, 14)
+  // Too little history: neither fires.
+  const short = computeStats({ plans: [], todos: [], completions: [done(14), done(15)] }, { period: 'year', anchor: NOW, now: NOW })
+  assert.equal(short.insights.some((insight) => insight.id === 'steady-weekday' || insight.id === 'gap-month'), false)
 })
