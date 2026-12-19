@@ -1,5 +1,5 @@
 {
-  "name": "@local/plan-assistant-companion",
+  "name": "dsh-plan-assistant-companion",
   "version": "1.2.0",
   "private": true,
   "description": "Floating quick-capture window for the plan-assistant DSH plugin: an OS-level global hotkey plus an always-on-top Electron window that loads the Host's quick page.",

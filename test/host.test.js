@@ -794,3 +794,88 @@ test('the stats action and the stats route serve the same numbers, and today car
   assert.match(buildReviewPrompt({ language: 'en', planId: 'p', planTitle: 'T', from: 1, to: 2 }), /plan "p" \(T\)/)
   fs.rmSync(ctx.dir, { recursive: true, force: true })
 })
+
+/**
+ * Every key of a result must be declared wherever the output schema forbids
+ * extra properties — the check the DSH tool executor applies before it hands
+ * a result to the model, so an undeclared key turns the whole call into a
+ * tool error. Types are checked along the way.
+ */
+function assertDeclared(value, schema, at) {
+  if (value === undefined || value === null) return
+  if (schema.type === 'object') {
+    assert.ok(typeof value === 'object' && !Array.isArray(value), at + ' is an object')
+    const declared = schema.properties ?? {}
+    for (const key of Object.keys(value)) {
+      if (schema.additionalProperties === false) assert.ok(key in declared, at + '.' + key + ' is not declared in the output schema')
+      if (key in declared) assertDeclared(value[key], declared[key], at + '.' + key)
+    }
+    return
+  }
+  if (schema.type === 'array') {
+    assert.ok(Array.isArray(value), at + ' is an array')
+    if (schema.items !== undefined) value.forEach((entry, index) => assertDeclared(entry, schema.items, at + '[' + index + ']'))
+    return
+  }
+  if (schema.type === 'number') assert.equal(typeof value, 'number', at + ' is a number')
+  else if (schema.type === 'string') assert.equal(typeof value, 'string', at + ' is a string')
+  else if (schema.type === 'boolean') assert.equal(typeof value, 'boolean', at + ' is a boolean')
+}
+
+test('every action result validates against the declared output schema', async () => {
+  // Schema v12's firstDue / postponeCount once slipped past the compile probe
+  // and broke every items-bearing action live: the executor refused the result.
+  // This pins the declared output to what the actions really return, over a
+  // todo that carries every stamp the store can set.
+  const ctx = fresh()
+  const exec = { resolve: () => undefined }
+  const day = Date.UTC(2026, 11, 20, 1, 0, 0)
+  const iso = (ms) => new Date(ms).toISOString()
+  const added = await ctx.tool.execute({ action: 'add', items: [
+    { text: '写发布说明', due: iso(day), priority: 'q1', tags: ['发布'], notes: '发布说明', remind: { offsetMin: 30 } },
+    { text: '每日站会', due: iso(day), repeat: 'daily' },
+    { text: '无日期的收件箱项' },
+  ] }, exec)
+  const idOf = (text) => added.items.find((item) => item.text === text).id
+  const release = idOf('写发布说明')
+  const standup = idOf('每日站会')
+  const inbox = idOf('无日期的收件箱项')
+  const plan = await ctx.tool.execute({ action: 'add_plan', text: '上线', deadline: iso(day + 7 * 86400000) }, exec)
+  const results = [added, plan]
+  for (const args of [
+    { action: 'edit', id: release, planId: plan.plans[0].id, pinned: true },
+    { action: 'postpone', ids: [release], days: 1 },
+    { action: 'remind', id: standup, offsetMin: 10 },
+    { action: 'complete', ids: [inbox] },
+    { action: 'list' },
+    { action: 'today' },
+    { action: 'stats', period: 'week' },
+    { action: 'remove', ids: [release] },
+    { action: 'trash' },
+    { action: 'restore', ids: [release] },
+  ]) results.push(await ctx.tool.execute(args, exec))
+  for (const result of results) assertDeclared(result, ctx.tool.output.schema, result.action)
+  assert.ok(results.some((result) => result.items?.some((item) => item.firstDue !== undefined && item.postponeCount > 0)), 'the fixture carries firstDue and postponeCount')
+  fs.rmSync(ctx.dir, { recursive: true, force: true })
+})
+
+test('a batch add joins the top-level plan unless an item names its own', async () => {
+  // "add_plan once, then add its steps with items[]" must work in one write:
+  // the caller's planId is the default for every item, and an item's own
+  // planId still wins.
+  const ctx = fresh()
+  const exec = { resolve: () => undefined }
+  const due = new Date(Date.UTC(2026, 11, 20, 1, 0, 0)).toISOString()
+  const plans = await ctx.tool.execute({ action: 'add_plan', text: '上线' }, exec)
+  const own = await ctx.tool.execute({ action: 'add_plan', text: '另一个' }, exec)
+  const idOfPlan = (result, title) => result.plans.find((plan) => plan.title === title).id
+  const added = await ctx.tool.execute({ action: 'add', planId: idOfPlan(plans, '上线'), items: [
+    { text: '继承顶层计划', due },
+    { text: '自带计划', due, planId: idOfPlan(own, '另一个') },
+  ] }, exec)
+  const idOfTodo = (text) => ctx.store.listTodos().find((todo) => todo.text === text).planId
+  assert.equal(idOfTodo('继承顶层计划'), idOfPlan(plans, '上线'))
+  assert.equal(idOfTodo('自带计划'), idOfPlan(own, '另一个'))
+  assert.match(added.message, /Added 2 todos in one write/)
+  fs.rmSync(ctx.dir, { recursive: true, force: true })
+})

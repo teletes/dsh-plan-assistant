@@ -55,7 +55,7 @@
  * panel removes it.
  */
 window.__ModuleLoader__.load({
-  id: '@local/plan-assistant',
+  id: 'dsh-plan-assistant',
   factory(require) {
     const React = require('react');
     const h = React.createElement;

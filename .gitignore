@@ -1,0 +1,7 @@
+node_modules/
+*.tgz
+.tmp-*
+.plugin-market-cache/
+*.corrupt-*
+.DS_Store
+Thumbs.db

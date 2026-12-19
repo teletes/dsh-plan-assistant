@@ -415,7 +415,7 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
       },
       planId: {
         type: 'string',
-        description: 'Optional for add: the owning plan\'s id from list_plans. For edit: move the todo to that plan, '
+        description: 'Optional for add: the owning plan\'s id from list_plans — also the plan of every item of a batch (items[]) that names none of its own. For edit: move the todo to that plan, '
           + 'or "" to detach it.',
       },
       notes: {
@@ -646,6 +646,10 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
                 snoozeUntil: { type: 'number' },
                 snoozeKind: { type: 'string' },
                 createdAt: { type: 'number' },
+                // Schema v12: the first due time a todo ever had and how often
+                // it was postponed — the facts the on-time rate needs.
+                firstDue: { type: 'number' },
+                postponeCount: { type: 'number' },
               },
             },
           },
@@ -863,10 +867,12 @@ export function planToolDefinition(store, deps = { schedule: undefined }) {
         case 'add': {
           const byId = new Map(store.listPlans().map((plan) => [plan.id, plan]))
           if (Array.isArray(args.items) && args.items.length > 0) {
+            // An item that names no plan joins the caller's top-level planId,
+            // so "add_plan once, then add steps with that planId" works in one write.
             const added = store.addTodos(args.items.map((item) => ({
               text: item.text,
               due: parseDueArg(item.due),
-              planId: item.planId,
+              planId: item.planId ?? args.planId,
               start: parseDueArg(item.start),
               notes: item.notes,
               priority: item.priority,

@@ -1,20 +1,85 @@
 {
-  "name": "@local/plan-assistant",
+  "name": "dsh-plan-assistant",
   "version": "1.5.0",
-  "private": true,
+  "description": "Plan assistant for the DeepSeek Harness sidebar: today's agenda in timeline and Eisenhower quadrant layouts, a month calendar with drag rescheduling, multi-day plans with steps, recurring tasks, completion statistics, due-time reminders, and a shared plan agent tool with an agent-drafted plan generator.",
   "type": "module",
+  "license": "MIT",
+  "author": "Teletes",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "plan",
+    "todo",
+    "calendar",
+    "quadrant",
+    "eisenhower",
+    "task",
+    "sidebar",
+    "reminder"
+  ],
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.5"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "tool.js", "routes.js", "store.js", "reminders.js", "prompt.js", "activity.js", "quick-host.js", "shared.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "quick", "companion/main.js", "companion/preload.js", "companion/toast.js", "companion/toast.html", "companion/toast-preload.js", "companion/package.json", "test", "testkit"],
+  "files": [
+    "index.js",
+    "tool.js",
+    "routes.js",
+    "store.js",
+    "reminders.js",
+    "prompt.js",
+    "activity.js",
+    "quick-host.js",
+    "shared.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "docs/preview.svg",
+    "quick",
+    "companion/main.js",
+    "companion/preload.js",
+    "companion/toast.js",
+    "companion/toast.html",
+    "companion/toast-preload.js",
+    "companion/package.json",
+    "companion/README.md",
+    "README.md",
+    "README.zh.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
   "scripts": {
     "test": "node --test"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "workspace:*"
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Teletes/dsh-plan-assistant.git"
+  },
+  "homepage": "https://github.com/Teletes/dsh-plan-assistant#readme",
+  "bugs": {
+    "url": "https://github.com/Teletes/dsh-plan-assistant/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
