@@ -278,16 +278,18 @@ window.__ModuleLoader__.load({
       'kbd.new': 'New todo or plan',
       'kbd.search': 'Search',
       'kbd.tabs': 'Switch tabs',
-      'kbd.move': 'Move focus',
       'kbd.toggle': 'Complete / reopen',
       'kbd.expand': 'Expand / fold a plan',
       'kbd.edit': 'Edit text',
       'kbd.priority': 'Cycle priority',
       'kbd.select': 'Toggle selection',
-      'kbd.all': 'Select all visible',
       'kbd.delete': 'Delete',
       'kbd.esc': 'Clear selection / close',
       'kbd.pin': 'Pin / unpin',
+      'kbd.undo': 'Undo the last deletion',
+      'kbd.group.nav': 'Navigate',
+      'kbd.group.actions': 'Act on the clicked row',
+      'kbd.group.select': 'Selection',
       'tags.label': 'Tags',
       'tags.placeholder': 'Space-separated, e.g. 工作 通勤',
       'tags.none': 'No tags',
@@ -821,16 +823,18 @@ window.__ModuleLoader__.load({
       'kbd.new': '新建待办或计划',
       'kbd.search': '搜索',
       'kbd.tabs': '切换页签',
-      'kbd.move': '上下移动焦点',
       'kbd.toggle': '完成 / 重开',
       'kbd.expand': '展开 / 收起计划',
       'kbd.edit': '编辑文字',
       'kbd.priority': '切换优先级',
       'kbd.select': '加入多选',
-      'kbd.all': '全选当前视图',
       'kbd.delete': '删除',
       'kbd.esc': '清除选择 / 关闭',
       'kbd.pin': '置顶 / 取消置顶',
+      'kbd.undo': '撤销刚才的删除',
+      'kbd.group.nav': '导航',
+      'kbd.group.actions': '操作点选的行',
+      'kbd.group.select': '多选',
       'tags.label': '标签',
       'tags.placeholder': '空格分隔，如 工作 通勤',
       'tags.none': '无标签',
@@ -1169,23 +1173,34 @@ window.__ModuleLoader__.load({
     const TABS = ['today', 'calendar', 'plans', 'all', 'stats'];
     /** Filter values in toolbar order (the All tab). */
     const FILTERS = ['all', 'active', 'overdue', 'completed', 'important'];
-    /** The shortcuts-help rows: key glyphs plus their locale label keys. */
-    const KBD_HELP_ROWS = [
-      ['N', 'kbd.new'],
-      ['/', 'kbd.search'],
-      ['1 2 3 4 5', 'kbd.tabs'],
-      ['V', 'kbd.layout'],
-      ['↑ ↓ j k', 'kbd.move'],
-      ['Space', 'kbd.toggle'],
-      ['Enter', 'kbd.expand'],
-      ['E', 'kbd.edit'],
-      ['P', 'kbd.priority'],
-      ['Shift P', 'kbd.pin'],
-      ['X', 'kbd.select'],
-      ['A', 'kbd.all'],
-      ['Del', 'kbd.delete'],
-      ['Esc', 'kbd.esc'],
+    /** The shortcuts-help groups: a heading label key, then rows of [combos, label key].
+     * One combo is a "+"-joined set of keycaps; several combos are alternatives
+     * ("↑" or "↓" or "j" or "k"). */
+    const KBD_HELP_GROUPS = [
+      ['kbd.group.nav', [
+        [['N'], 'kbd.new'],
+        [['/'], 'kbd.search'],
+        [['1', '2', '3', '4', '5'], 'kbd.tabs'],
+        [['V'], 'kbd.layout'],
+        [['?'], 'kbd.help'],
+      ]],
+      ['kbd.group.actions', [
+        [['Space'], 'kbd.toggle'],
+        [['Enter'], 'kbd.expand'],
+        [['E'], 'kbd.edit'],
+        [['P'], 'kbd.priority'],
+        [['Shift+P'], 'kbd.pin'],
+        [['Del', 'Backspace'], 'kbd.delete'],
+        [['Ctrl+Z'], 'kbd.undo'],
+      ]],
+      ['kbd.group.select', [
+        [['X'], 'kbd.select'],
+        [['Esc'], 'kbd.esc'],
+      ]],
     ];
+    /** Mac keycaps show ⌘ where Windows and Linux show Ctrl. */
+    const IS_MAC = typeof navigator !== 'undefined'
+      && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
     /** Priority cycle for the P key: none → q1 → q2 → q3 → q4 → none. */
     const PRIORITY_CYCLE = [undefined, 'q1', 'q2', 'q3', 'q4'];
     /** Sort rank per Eisenhower quadrant; unset sorts last within the same due time. */
@@ -5124,6 +5139,17 @@ window.__ModuleLoader__.load({
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: -2px;
 }
+/* The panel root and its rows take focus by mouse or by the j/k cursor only;
+   the cursor's ring above is the one visible focus mark, so the UA ring is
+   switched off for them. */
+.dsh-plan-page:focus,
+.dsh-plan-row:focus,
+.dsh-plan-trow:focus,
+.dsh-plan-card:focus,
+.dsh-plan-quad-row:focus,
+.dsh-plan-pinned-row:focus {
+  outline: none;
+}
 .dsh-plan-batch {
   position: sticky;
   bottom: 8px;
@@ -5446,7 +5472,9 @@ window.__ModuleLoader__.load({
   top: calc(100% + 10px);
   right: 0;
   z-index: 50;
-  width: 260px;
+  width: 288px;
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
   padding: 14px 16px;
   border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
   border-radius: 14px;
@@ -5458,6 +5486,16 @@ window.__ModuleLoader__.load({
   font-size: 13px;
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
+}
+.dsh-plan-kbd-group + .dsh-plan-kbd-group {
+  margin-top: 12px;
+}
+.dsh-plan-kbd-group-title {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--dsw-alias-label-secondary);
 }
 .dsh-plan-kbd-list {
   display: flex;
@@ -5473,10 +5511,23 @@ window.__ModuleLoader__.load({
   justify-content: space-between;
   gap: 12px;
 }
+/* The key side: one span per alternative ("↑" or "j"), one kbd per keycap;
+   a chord's caps (Shift + P) sit tight together. */
+.dsh-plan-kbd-keys {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.dsh-plan-kbd-combo {
+  display: inline-flex;
+  gap: 2px;
+}
 .dsh-plan-kbd-list kbd {
   flex: none;
-  min-width: 52px;
-  padding: 2px 7px;
+  min-width: 22px;
+  padding: 2px 6px;
   border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
   border-radius: 6px;
   background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
@@ -5486,11 +5537,12 @@ window.__ModuleLoader__.load({
   line-height: 16px;
   text-align: center;
 }
-.dsh-plan-kbd-list span {
+.dsh-plan-kbd-label {
   min-width: 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
+  text-align: right;
 }
 .dsh-plan-smart-fields .dsh-plan-select {
   width: 100%;
@@ -8131,6 +8183,65 @@ window.__ModuleLoader__.load({
       const seenRemindedRef = React.useRef(new Map());
       // The All tab's search box, focused by the "/" shortcut.
       const searchRef = React.useRef(null);
+      // The panel root. It is focusable by click and by code but never by Tab,
+      // so a click anywhere on the panel lands focus on it and the single-key
+      // shortcuts answer right away — instead of only while some button inside
+      // happens to hold focus.
+      const rootRef = React.useRef(null);
+      React.useEffect(() => {
+        // Opening the panel from the sidebar leaves focus on the sidebar entry;
+        // bring it here so the first key already works. A text field that holds
+        // focus (the chat composer) keeps it.
+        const root = rootRef.current;
+        if (root === null) return;
+        const active = document.activeElement;
+        const editable = active !== null && active instanceof HTMLElement
+          && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable === true);
+        if (!editable) root.focus({ preventScroll: true });
+      }, []);
+      // Focus that leaves with a removed element comes back. A dialog's
+      // autofocus input (N, then Esc) or a button whose row leaves the list
+      // (complete, postpone) takes the focus with it when React removes it:
+      // the browser then focuses nothing at all, and no key reaches the panel.
+      // Whether focus lives inside the panel is tracked here — a removal keeps
+      // that flag, a deliberate move away (Tab out, focus() into the chat, a
+      // click on a non-focusable spot outside) clears it — and after every
+      // commit a panel that should hold focus but lost it gets it back.
+      const focusInsideRef = React.useRef(false);
+      React.useEffect(() => {
+        const root = rootRef.current;
+        if (root === null) return;
+        const onFocusIn = () => { focusInsideRef.current = true; };
+        const onFocusOut = (event) => {
+          const next = event.relatedTarget;
+          // A move within the panel changes nothing; a move to an element
+          // outside is deliberate.
+          if (next !== null) {
+            if (!root.contains(next)) focusInsideRef.current = false;
+            return;
+          }
+          // relatedTarget is null when the focused element is being removed
+          // (it is still connected while the event fires) and when a click on
+          // a non-focusable spot drops the focus: only the removal keeps the
+          // flag, and that is visible once the current task has finished.
+          const leaving = event.target;
+          queueMicrotask(() => { if (leaving.isConnected) focusInsideRef.current = false; });
+        };
+        root.addEventListener('focusin', onFocusIn);
+        root.addEventListener('focusout', onFocusOut);
+        return () => {
+          root.removeEventListener('focusin', onFocusIn);
+          root.removeEventListener('focusout', onFocusOut);
+        };
+      }, []);
+      React.useEffect(() => {
+        const root = rootRef.current;
+        if (root === null || !focusInsideRef.current || document.activeElement !== document.body) return;
+        root.focus({ preventScroll: true });
+      });
+      // The keyboard cursor is per view: a row focused in one tab must not be
+      // completed by a key pressed in another.
+      React.useEffect(() => { setKbdId(null); }, [tab]);
       // The pinned-group drag reorder: the dragged id and the drop target.
       const dragPinnedRef = React.useRef(null);
       const [dragOverPinned, setDragOverPinned] = React.useState(null);
@@ -9313,35 +9424,53 @@ window.__ModuleLoader__.load({
 
       // ── Keyboard shortcuts ──
 
-      /** Move the keyboard focus one row up/down in the current tab. */
-      const moveKbd = (delta) => {
-        const list = tab === 'plans' ? sortedPlans : visibleTodoList();
-        if (list.length === 0) return;
-        const ids = list.map((item) => item.id);
-        const at = kbdId !== null ? ids.indexOf(kbdId) : -1;
-        const next = at === -1 ? (delta > 0 ? 0 : ids.length - 1)
-          : Math.min(ids.length - 1, Math.max(0, at + delta));
-        setKbdId(ids[next]);
-        window.requestAnimationFrame(() => {
-          const el = document.querySelector('[data-kbd-id="' + ids[next] + '"]');
-          if (el !== null && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
-        });
-      };
-
+      // The keyboard cursor is the row the user clicked (rowProps below); the
+      // row keys — Space, Enter, E, P, X, Del — act on it. There is no key
+      // that moves it from row to row: the arrow keys keep their native
+      // scrolling, and a click is the way to pick a row.
       const kbdTodo = kbdId !== null ? todos.find((todo) => todo.id === kbdId) : undefined;
       const kbdPlan = kbdId !== null ? plans.find((plan) => plan.id === kbdId) : undefined;
+      /** Every row takes focus by mouse (never by Tab) and a mouse-down on it
+       * makes it the keyboard cursor too, so Space, E, P, X and Del act on the
+       * row that was just clicked. */
+      const rowProps = (id) => ({ tabIndex: -1, onMouseDown: () => setKbdId(id) });
+
+      /** Restore what the undo bar holds, in list order; the bar's button and Ctrl/Cmd+Z share it. */
+      const undoRestore = () => {
+        if (undoState === null) return;
+        const { id, ids } = undoState;
+        setUndoState(null);
+        // Restore in list order, one request at a time: a plan comes before
+        // its cascaded steps so the steps find their owner.
+        const queue = ids !== undefined ? ids : [id];
+        void queue.reduce((chain, one) => chain.then(() => restoreItem(one)), Promise.resolve());
+      };
 
       /** The panel's shortcut map; inputs and open popovers keep their keys. */
       const onPanelKeyDown = (event) => {
-        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        // An IME mid-composition owns its keys (key "Process", keyCode 229).
+        if (event.nativeEvent.isComposing === true || event.keyCode === 229) return;
         const target = event.target;
         const tag = target !== null && typeof target === 'object' && typeof target.tagName === 'string'
           ? target.tagName : '';
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
           || (target !== null && typeof target === 'object' && target.isContentEditable === true)) return;
+        // Ctrl/Cmd+Z restores the deletion the undo bar offers; a text field
+        // above kept its own undo, and every other chord stays the host's.
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+          && (event.key === 'z' || event.key === 'Z')) {
+          event.preventDefault();
+          undoRestore();
+          return;
+        }
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
         // A focused button keeps Space/Enter for its native click.
         if (tag === 'BUTTON' && (event.key === ' ' || event.key === 'Enter')) return;
-        const key = event.key;
+        // Letters follow the physical key: Caps Lock never turns j or k into a
+        // different shortcut, and Shift alone picks the uppercase variant.
+        const raw = event.key;
+        const key = typeof raw === 'string' && raw.length === 1 && /[a-z]/i.test(raw)
+          ? (event.shiftKey ? raw.toUpperCase() : raw.toLowerCase()) : raw;
         if (key === 'Escape') {
           if (planRemoveAsk !== null) { setPlanRemoveAsk(null); return; }
           if (selection.size > 0) { setSelection(new Set()); return; }
@@ -9374,9 +9503,6 @@ window.__ModuleLoader__.load({
           if (tab === 'today') switchLayout(todayLayout === 'timeline' ? 'quadrant' : 'timeline');
           return;
         }
-        if (key === 'ArrowDown' || key === 'j') { event.preventDefault(); moveKbd(1); return; }
-        if (key === 'ArrowUp' || key === 'k') { event.preventDefault(); moveKbd(-1); return; }
-        if (key === 'a' || key === 'A') { event.preventDefault(); selectAllVisible(); return; }
         if (kbdId === null) return;
         if (key === ' ') {
           event.preventDefault();
@@ -9841,6 +9967,7 @@ window.__ModuleLoader__.load({
           key: item.id,
           className: rowClass,
           'data-kbd-id': item.id,
+          ...rowProps(item.id),
         },
           renderSelectToggle(item),
           renderLeadCheck(item, shortTitle),
@@ -9997,6 +10124,7 @@ window.__ModuleLoader__.load({
           key: item.id,
           className: rowClass,
           'data-kbd-id': item.id,
+          ...rowProps(item.id),
         },
           h('button', {
             type: 'button',
@@ -10122,6 +10250,7 @@ window.__ModuleLoader__.load({
           className: (plan.done ? 'dsh-plan-card dsh-plan-card-done' : 'dsh-plan-card')
             + (kbdId === plan.id ? ' dsh-plan-kbd-focus' : ''),
           'data-kbd-id': plan.id,
+          ...rowProps(plan.id),
         },
           h('div', { className: 'dsh-plan-card-head' },
             h('input', {
@@ -10390,6 +10519,7 @@ window.__ModuleLoader__.load({
             + (kbdId === item.id ? ' dsh-plan-kbd-focus' : ''),
           draggable: true,
           'data-kbd-id': item.id,
+          ...rowProps(item.id),
           onDragStart: (event) => {
             quadDragRef.current = item.id;
             if (event.dataTransfer !== null) {
@@ -10506,6 +10636,7 @@ window.__ModuleLoader__.load({
                 + (kbdId === item.id ? ' dsh-plan-kbd-focus' : ''),
               draggable: true,
               'data-kbd-id': item.id,
+              ...rowProps(item.id),
               onDragStart: (event) => {
                 dragPinnedRef.current = item.id;
                 if (event.dataTransfer !== null) {
@@ -11059,6 +11190,8 @@ window.__ModuleLoader__.load({
         className: 'dsh-plan-page',
         'aria-label': t('title'),
         'data-testid': 'plan-panel',
+        tabIndex: -1,
+        ref: rootRef,
         onKeyDown: onPanelKeyDown,
       },
         h('style', null, CSS),
@@ -11252,12 +11385,19 @@ window.__ModuleLoader__.load({
                 }) : null,
                 kbdHelpOpen ? h('div', { className: 'dsh-plan-kbd-help', role: 'dialog', 'aria-label': t('kbd.help') },
                   h('div', { className: 'dsh-plan-kbd-title' }, t('kbd.help')),
-                  h('ul', { className: 'dsh-plan-kbd-list' },
-                    KBD_HELP_ROWS.map(([keys, labelKey]) => h('li', { key: labelKey },
-                      h('kbd', null, keys),
-                      h('span', null, t(labelKey)),
-                    )),
-                  ),
+                  KBD_HELP_GROUPS.map(([groupKey, rows]) => h('div', { key: groupKey, className: 'dsh-plan-kbd-group' },
+                    h('div', { className: 'dsh-plan-kbd-group-title' }, t(groupKey)),
+                    h('ul', { className: 'dsh-plan-kbd-list' },
+                      rows.map(([combos, labelKey]) => h('li', { key: labelKey },
+                        h('span', { className: 'dsh-plan-kbd-keys' },
+                          combos.map((combo) => h('span', { key: combo, className: 'dsh-plan-kbd-combo' },
+                            combo.split('+').map((cap) => h('kbd', { key: cap }, cap === 'Ctrl' && IS_MAC ? '⌘' : cap)),
+                          )),
+                        ),
+                        h('span', { className: 'dsh-plan-kbd-label' }, t(labelKey)),
+                      )),
+                    ),
+                  )),
                 ) : null,
                 h('button', {
                   type: 'button',
@@ -11322,14 +11462,7 @@ window.__ModuleLoader__.load({
               h('button', {
                 type: 'button',
                 className: 'dsh-plan-undo-btn',
-                onClick: () => {
-                  const { id, ids } = undoState;
-                  setUndoState(null);
-                  // Restore in list order, one request at a time: a plan comes
-                  // before its cascaded steps so the steps find their owner.
-                  const queue = ids !== undefined ? ids : [id];
-                  void queue.reduce((chain, one) => chain.then(() => restoreItem(one)), Promise.resolve());
-                },
+                onClick: undoRestore,
               }, t('undo.restore')),
             ) : null,
             notice !== null ? h('div', { className: 'dsh-plan-notice', role: 'status' },

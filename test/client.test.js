@@ -577,8 +577,8 @@ test('the 4.2 priority, batch, week, notify, and shortcut keys exist in both dic
     'batch.select.all', 'batch.clear', 'undo.deleted.many',
     'notify.start', 'notify.due', 'notify.enable',
     'weekday.short', 'week.prev', 'week.next',
-    'kbd.help', 'kbd.new', 'kbd.search', 'kbd.tabs', 'kbd.move', 'kbd.toggle', 'kbd.edit', 'kbd.priority',
-    'kbd.select', 'kbd.all', 'kbd.delete', 'kbd.esc',
+    'kbd.help', 'kbd.new', 'kbd.search', 'kbd.tabs', 'kbd.toggle', 'kbd.edit', 'kbd.priority',
+    'kbd.select', 'kbd.delete', 'kbd.esc',
   ]
   for (const key of required) {
     assert.equal(typeof dict.en[key], 'string', 'missing en key ' + key)
@@ -604,6 +604,71 @@ test('the priority flag, batch bar, week strip, shortcuts, and alerts are wired'
   assert.match(source, /Notification\.requestPermission/)
   assert.match(source, /dsh-plan-notice/)
   assert.match(source, /dsh-plan-kbd-help/)
+})
+
+test('the shortcuts answer right after a click, and the keys survive Caps Lock, IME, and a stale button focus', () => {
+  // The panel root takes focus by click or by code, never by Tab; opening it
+  // brings focus over unless a text field (the chat composer) holds it.
+  assert.match(source, /'data-testid': 'plan-panel',\s*tabIndex: -1,\s*ref: rootRef,\s*onKeyDown: onPanelKeyDown/)
+  assert.match(source, /const editable = active !== null && active instanceof HTMLElement/)
+  assert.match(source, /if \(!editable\) root\.focus\(\{ preventScroll: true \}\)/)
+  // Every row kind (list row, timeline row, plan card, quadrant row, pinned
+  // row) takes focus by mouse, and a mouse-down makes it the keyboard cursor.
+  assert.match(source, /const rowProps = \(id\) => \(\{ tabIndex: -1, onMouseDown: \(\) => setKbdId\(id\) \}\)/)
+  assert.equal((source.match(/\.\.\.rowProps\(/g) ?? []).length, 5)
+  // The clicked row is the only keyboard cursor: no key moves it (the arrow
+  // keys keep their native scrolling), and it resets per tab so a key pressed
+  // in another tab never touches an invisible row.
+  assert.doesNotMatch(source, /moveKbd/)
+  assert.doesNotMatch(source, /if \(key === 'ArrowDown' \|\| key === 'j'\)|if \(key === 'ArrowUp' \|\| key === 'k'\)/)
+  assert.match(source, /React\.useEffect\(\(\) => \{ setKbdId\(null\); \}, \[tab\]\)/)
+  // "Select all visible" (A) is gone as a key; the batch bar keeps its button.
+  assert.doesNotMatch(source, /key === 'a' \|\| key === 'A'/)
+  assert.match(source, /onClick: selectAllVisible \}, t\('batch\.select\.all'\)/)
+  // An IME composition never fires a shortcut, and letters follow the physical
+  // key: Caps Lock leaves j as j, Shift alone picks the uppercase variant.
+  assert.match(source, /event\.nativeEvent\.isComposing === true \|\| event\.keyCode === 229/)
+  assert.match(source, /\? \(event\.shiftKey \? raw\.toUpperCase\(\) : raw\.toLowerCase\(\)\) : raw/)
+  // Ctrl/Cmd+Z restores what the undo bar holds, through the undoRestore its button uses.
+  assert.match(source, /\(event\.key === 'z' \|\| event\.key === 'Z'\)\) \{\s*event\.preventDefault\(\);\s*undoRestore\(\);/)
+  assert.match(source, /className: 'dsh-plan-undo-btn',\s*onClick: undoRestore/)
+  // The help popover is grouped and splits every chord into keycaps.
+  assert.match(source, /const KBD_HELP_GROUPS = \[/)
+  assert.match(source, /combo\.split\('\+'\)\.map\(\(cap\) => h\('kbd', \{ key: cap \}/)
+  assert.match(source, /cap === 'Ctrl' && IS_MAC \? '⌘' : cap/)
+  const { dict } = captureLocale()
+  for (const key of ['kbd.undo', 'kbd.group.nav', 'kbd.group.actions', 'kbd.group.select']) {
+    assert.equal(typeof dict.en[key], 'string', 'en has ' + key)
+    assert.equal(typeof dict.zh[key], 'string', 'zh has ' + key)
+  }
+  // The retired shortcuts ("move focus", "select all visible") are gone from the help and the dictionaries.
+  assert.doesNotMatch(source, /kbd\.move|kbd\.all\b/)
+})
+
+test('"N, Esc, then 1-5 are dead": focus that leaves with a removed dialog or button comes back to the panel', () => {
+  // The composer's input is autofocused, so Esc removes the element that held
+  // focus; the browser then focuses nothing and no key reaches the panel. The
+  // panel tracks whether focus lives inside it and, after every commit, brings
+  // the focus back when it was lost to a removal.
+  assert.match(source, /const focusInsideRef = React\.useRef\(false\);/)
+  assert.match(source, /root\.addEventListener\('focusin', onFocusIn\);\s*root\.addEventListener\('focusout', onFocusOut\);/)
+  // A move to an element outside (the chat) is deliberate; relatedTarget null
+  // is a removal unless the element is still connected once the task is over.
+  assert.match(source, /if \(next !== null\) \{\s*if \(!root\.contains\(next\)\) focusInsideRef\.current = false;\s*return;\s*\}/)
+  assert.match(source, /queueMicrotask\(\(\) => \{ if \(leaving\.isConnected\) focusInsideRef\.current = false; \}\)/)
+  // The restore runs after every commit (no dependency list) and only when the
+  // browser has dropped the focus onto the body.
+  assert.match(source, /React\.useEffect\(\(\) => \{\s*const root = rootRef\.current;\s*if \(root === null \|\| !focusInsideRef\.current \|\| document\.activeElement !== document\.body\) return;\s*root\.focus\(\{ preventScroll: true \}\);\s*\}\);/)
+  // The composer's input is what holds the focus when N opens it.
+  assert.match(source, /'data-testid': 'plan-smart-input',\s*onChange[\s\S]{0,400}onEscape\(\)/)
+})
+
+test('the quick-capture window has no list cursor either: outside the input only V and Esc act', () => {
+  const quick = fs.readFileSync(fileURLToPath(new URL('../quick/quick.js', import.meta.url)), 'utf8')
+  assert.doesNotMatch(quick, /kbdId|kbdRows|ArrowDown/)
+  // Input fields keep their keys; the guard covers inputs as well as textareas and buttons.
+  assert.match(quick, /event\.target instanceof HTMLTextAreaElement \|\| event\.target instanceof HTMLInputElement \|\| event\.target instanceof HTMLButtonElement/)
+  assert.match(quick, /if \(event\.key === 'v' \|\| event\.key === 'V'\) \{\s*event\.preventDefault\(\)\s*setLayout\(state\.layout === 'quad' \? 'timeline' : 'quad'\)\s*\} else if \(event\.key === 'Escape'\) \{\s*hideWindow\(\)\s*\}/)
 })
 
 test('the smart input parses #tag tokens', () => {

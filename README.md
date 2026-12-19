@@ -40,7 +40,7 @@
 
 1. **Install** it: `dsh plugin add dsh-plan-assistant`, or from the plugin market (see [Install](#install)).
 2. **Open** it: click **Plan** in the left sidebar.
-3. **Add** a task: press `N`, type a line, press Enter. Press `?` to see every shortcut.
+3. **Add** a task: press `N`, type a line, press Enter. Press `?` to see every shortcut. The keys work as soon as the panel is open or clicked — no need to click a button first.
 
 ## Install
 
@@ -97,7 +97,15 @@ Settings live in the plugin's row config (**Plugins › Plan assistant**). The d
 <details>
 <summary><strong>Keyboard shortcuts</strong></summary>
 
-`N` new · `/` search · `1`–`5` switch tabs · `V` timeline / quadrants · `↑` `↓` (or `j` `k`) move focus · `Space` complete / reopen · `E` edit inline · `P` cycle priority · `Shift+P` pin · `X` toggle selection · `A` select all visible · `Del` delete (undoable) · `Esc` clear or close · `?` the full list
+The shortcuts answer as soon as the panel has focus — it takes focus when opened or clicked anywhere, and a row you click becomes the keyboard cursor, so the row keys act on it right away. There is no key that moves the cursor from row to row: click the row you want.
+
+| | |
+|---|---|
+| **Navigate** | `N` new · `/` search · `1`–`5` switch tabs · `V` timeline / quadrants · `?` this list |
+| **Act on the clicked row** | `Space` complete / reopen · `Enter` expand / fold a plan · `E` edit inline · `P` cycle priority · `Shift+P` pin · `Del` or `Backspace` delete · `Ctrl/Cmd+Z` undo the last deletion |
+| **Selection** | `X` toggle selection · `Esc` clear or close |
+
+Letters follow the physical key, so Caps Lock never turns `j` into a different shortcut; text fields and open dialogs keep their keys.
 
 </details>
 
@@ -115,14 +123,15 @@ Everything stays on this machine: one JSON file at `$DSH_HOME/storages/plan-assi
 The repository root is the package; `npm pack --dry-run` lists the published files.
 
 ```sh
-npm test                            # node --test — 188 checks
+npm test                            # node --test — 191 checks
 node testkit/stats-render-smoke.mjs # renders the Stats tab's views
 node testkit/quick-smoke.mjs        # quick-capture window with the real companion and a fake Host
 node testkit/toast-smoke.mjs        # reminder notification cards
+companion\node_modules\electron\dist\electron.exe testkit\kbd-focus-smoke.cjs   # the shortcuts' focus mechanics in a real browser
 python testkit/readme-shots.py tour # refresh the README screenshots from the running app
 ```
 
-The two companion smoke tests need the Electron binary from `companion/` (the `npm install` above).
+The two companion smoke tests and the keyboard focus smoke need the Electron binary from `companion/` (the `npm install` above).
 
 ## License
 

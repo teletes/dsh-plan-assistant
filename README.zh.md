@@ -40,7 +40,7 @@
 
 1. **安装**：`dsh plugin add dsh-plan-assistant`，或从插件市场安装（见[安装](#安装)）。
 2. **打开**：点击左侧栏的**计划**。
-3. **添加**：按 `N`，输入一行，回车。按 `?` 查看全部快捷键。
+3. **添加**：按 `N`，输入一行，回车。按 `?` 查看全部快捷键。面板打开后或点一下面板任意位置，快捷键就能直接用，不必先点某个按钮。
 
 ## 安装
 
@@ -97,7 +97,15 @@ dsh plugin add dsh-plan-assistant
 <details>
 <summary><strong>键盘快捷键</strong></summary>
 
-`N` 新建 · `/` 搜索 · `1`–`5` 切换页签 · `V` 时间轴 / 四象限 · `↑` `↓`（或 `j` `k`）移动焦点 · `Space` 完成 / 重开 · `E` 行内编辑 · `P` 循环优先级 · `Shift+P` 置顶 · `X` 加入多选 · `A` 全选当前视图 · `Del` 删除（可撤销）· `Esc` 清除或关闭 · `?` 完整列表
+面板获得焦点即可使用：打开面板或在面板任意处点一下都会让它获得焦点；点过的那一行同时成为键盘光标所在行，行操作键立刻对它生效。没有在行之间移动光标的按键——想操作哪一行就点哪一行。
+
+| | |
+|---|---|
+| **导航** | `N` 新建 · `/` 搜索 · `1`–`5` 切换页签 · `V` 时间轴 / 四象限 · `?` 快捷键列表 |
+| **操作点选的行** | `Space` 完成 / 重开 · `Enter` 展开 / 收起计划 · `E` 行内编辑 · `P` 循环优先级 · `Shift+P` 置顶 · `Del` 或 `Backspace` 删除 · `Ctrl/Cmd+Z` 撤销刚才的删除 |
+| **多选** | `X` 加入多选 · `Esc` 清除选择 / 关闭 |
+
+字母键按物理键位识别，开着 Caps Lock 也不会把 `j` 变成别的快捷键；输入框和打开的对话框保留自己的按键。
 
 </details>
 
@@ -115,14 +123,15 @@ dsh plugin add dsh-plan-assistant
 仓库根目录即包目录；`npm pack --dry-run` 可查看发布文件清单。
 
 ```sh
-npm test                            # node --test — 188 项检查
+npm test                            # node --test — 191 项检查
 node testkit/stats-render-smoke.mjs # 渲染统计页的各个视图
 node testkit/quick-smoke.mjs        # 用真实 companion 与假宿主跑通快速捕获窗口
 node testkit/toast-smoke.mjs        # 提醒通知卡片
+companion\node_modules\electron\dist\electron.exe testkit\kbd-focus-smoke.cjs   # 在真实浏览器里验证快捷键的焦点机制
 python testkit/readme-shots.py tour # 从正在运行的 DSH 重新截取 README 截图
 ```
 
-两个 companion 冒烟测试需要 `companion/` 里的 Electron（即上面的 `npm install`）。
+两个 companion 冒烟测试和键盘焦点冒烟测试需要 `companion/` 里的 Electron（即上面的 `npm install`）。
 
 ## 许可证
 

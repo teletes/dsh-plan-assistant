@@ -137,7 +137,6 @@ const state = {
   busy: false,
   error: null,
   showDone: false,
-  kbdId: null,
   pinned: false,
   hotkey: 'Alt+Space',
   stream: null,
@@ -807,7 +806,7 @@ function renderRow(todo, now, nextUpId, showPin) {
   const clock = showPin ? '' : clockChip(todo, now)
   const priority = todo.priority === undefined ? '' : ' ' + todo.priority
   return h('div', {
-    class: 'row' + (todo.done ? ' done' : flags.inProgress ? ' now' : '') + (state.kbdId === todo.id ? ' kbd' : ''),
+    class: 'row' + (todo.done ? ' done' : flags.inProgress ? ' now' : ''),
     'data-id': todo.id, tabindex: '-1',
   },
     h('span', { class: 'tm num' }, showPin ? icon('pin') : clock),
@@ -956,34 +955,19 @@ function scheduleTick() {
   }, 1000)
 }
 
-// ── Keyboard on the list ──
+// ── Keyboard outside the input ──
 
-function kbdRows() {
-  return [...app.querySelectorAll('.row')]
-}
-
+// The list has no keyboard cursor: a row is completed by clicking its
+// checkbox. Outside the input, V switches the layout and Esc hides the
+// window; the arrow keys keep their native scrolling.
 document.addEventListener('keydown', (event) => {
-  const inField = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLButtonElement
+  const inField = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement
   if (inField || event.isComposing) return
   if (event.key === 'v' || event.key === 'V') {
     event.preventDefault()
     setLayout(state.layout === 'quad' ? 'timeline' : 'quad')
-    return
-  }
-  const rows = kbdRows()
-  if (rows.length === 0) return
-  const index = rows.findIndex((row) => row.dataset.id === state.kbdId)
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    event.preventDefault()
-    const next = event.key === 'ArrowDown' ? Math.min(rows.length - 1, index + 1) : Math.max(0, index < 0 ? 0 : index - 1)
-    state.kbdId = rows[next].dataset.id
-    for (const row of rows) row.classList.toggle('kbd', row.dataset.id === state.kbdId)
-  } else if ((event.key === ' ' || event.key === 'Enter') && index >= 0) {
-    event.preventDefault()
-    mutate({ action: 'toggle', id: state.kbdId })
   } else if (event.key === 'Escape') {
-    if (state.kbdId !== null) { state.kbdId = null; for (const row of rows) row.classList.remove('kbd') }
-    else hideWindow()
+    hideWindow()
   }
 })
 

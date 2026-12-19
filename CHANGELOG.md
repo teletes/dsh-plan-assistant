@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Removed
+
+- The `↑`/`↓`/`j`/`k` "move focus" shortcut and the `A` "select all visible" shortcut. The keyboard cursor is the row you click (the batch bar keeps its own select-all button), the arrow keys are left to the browser, and the quick-capture window's list cursor is gone the same way.
+
+### Fixed
+
+- Pressing `N` and then `Esc` left every shortcut dead until the panel was clicked again: the composer's autofocused input took the focus with it when the dialog unmounted, the browser then focused nothing, and no key reached the panel. The same happened after any click on a button whose row then left the list (complete, postpone). The panel now tracks whether focus lives inside it and, after every commit, brings the focus back when a removal dropped it — a deliberate move away (Tab into the chat, a click outside) still leaves it gone.
+- Keyboard shortcuts only answered while a button inside the panel happened to hold focus: the panel root is focusable by click and by code now (`tabindex=-1`, never in the Tab order), opening the panel brings focus to it unless a text field holds it, and clicking a row makes that row the keyboard cursor *and* moves DOM focus onto it — so `N`, `/`, `Space`, `E`, `P`, `X` and `Del` work right after a click, and `Space`/`Enter` act on the clicked row instead of re-clicking the last-clicked button.
+- `p` was case-sensitive, so Caps Lock turned it into the pin key; letters now follow the physical key and only Shift picks the uppercase variant. An IME composition no longer fires shortcuts, and switching tabs clears the cursor so a key never acts on a row that is not visible.
+
+### Changed
+
+- The shortcuts help (`?`) is grouped into Navigate / Act on the clicked row / Selection with every chord drawn as separate keycaps (⌘ on macOS).
+- `Ctrl/Cmd+Z` restores the deletion the undo bar offers, through the same restore path as its button.
+
 ## [1.5.0] - 2026-12-19
 
 First public release as the npm package `dsh-plan-assistant`. Development versions before 1.5.0 were installed locally only and never published.
