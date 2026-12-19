@@ -424,8 +424,10 @@ test('a blocked until stays unspawned and extending it resumes the series', () =
   // The next date (today) is past yesterday's until: no spawn, flag unset.
   assert.equal(ctx.store.listTodos().length, 1)
   assert.equal(ctx.store.listTodos()[0].spawned, undefined)
-  // Extending until to today lets exactly one round spawn; its own next is blocked again.
-  ctx.store.updateTodo(added.id, { repeat: { freq: 'daily', until: localKey(now) } })
+  // Extending until to the next round's own date lets exactly that round spawn;
+  // the round after it is blocked again. (not "today": between midnight and
+  // 01:00 the round after next also falls on today's date and would spawn.)
+  ctx.store.updateTodo(added.id, { repeat: { freq: 'daily', until: localKey(due + 24 * 3600 * 1000) } })
   const resumed = ctx.store.listTodos()
   assert.equal(resumed.length, 2)
   assert.equal(resumed.filter((todo) => todo.spawned === true).length, 1)

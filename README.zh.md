@@ -59,7 +59,7 @@ dsh plugin add dsh-plan-assistant
 
 **从 tgz 或本地目录。** 下载 [GitHub Release](https://github.com/Teletes/dsh-plan-assistant/releases) 附带的 `.tgz`，或执行 `npm pack`，然后以 tgz 路径为目标调用 `plugin_manager` 的 `install_bundle`；本地目录可通过**插件 › 添加插件**安装。
 
-发布不到 24 小时的版本可能还解析不到；请写明版本号，例如 `dsh plugin add dsh-plan-assistant@1.5.0`。
+发布不到 24 小时的版本可能还解析不到；请写明版本号，例如 `dsh plugin add dsh-plan-assistant@1.6.0`。
 
 **可选：快速捕获与桌面通知卡片。** 悬浮窗与通知卡片需要 Electron companion。在已安装包的 `companion/` 目录里执行一次 `npm install`（会下载 Electron，约 270 MB），然后重启 DSH。不安装 companion 时其余功能照常可用，提醒仍以面板横幅显示。
 

@@ -59,7 +59,7 @@ Or search for "plan assistant" / "计划助手" on the dshmarket Discover page. 
 
 **From a tarball or a local directory.** Download the `.tgz` attached to a [GitHub Release](https://github.com/Teletes/dsh-plan-assistant/releases), or run `npm pack`, then install it through `plugin_manager` `install_bundle` with the tarball path as the target, or use **Plugins › Add plugin** for a local directory.
 
-A release published less than 24 hours ago may not resolve yet; name the version explicitly, for example `dsh plugin add dsh-plan-assistant@1.5.0`.
+A release published less than 24 hours ago may not resolve yet; name the version explicitly, for example `dsh plugin add dsh-plan-assistant@1.6.0`.
 
 **Optional: quick capture and desktop notification cards.** The floating window and the notification cards need the Electron companion. Run `npm install` once inside the installed package's `companion/` directory (downloads Electron, about 270 MB), then restart DSH. Without it everything else works, and reminders still show as panel banners.
 

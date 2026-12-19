@@ -2,7 +2,11 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-20
+
+### Added
+
+- README screenshots of every tab (captured from the running panel by `testkit/readme-shots.py`) and a raster storefront icon (`assets/icon-256.png`, rendered from `icon.svg` by `testkit/icon-raster.cjs`).
 
 ### Removed
 
@@ -39,4 +43,5 @@ First public release as the npm package `dsh-plan-assistant`. Development versio
 - The `plan` tool's declared output schema omitted the schema v12 `firstDue` and `postponeCount` fields, so the DSH tool executor refused every result that carried items (`add`, `list`, `today`, …) as invalid output. Both fields are declared now, and a test validates every action's result against the declared schema.
 - A batch `add` with `items[]` now joins the caller's top-level `planId` when an item names no plan of its own, so "add a plan, then add its steps" works in one write.
 
+[1.6.0]: https://github.com/Teletes/dsh-plan-assistant/releases/tag/v1.6.0
 [1.5.0]: https://github.com/Teletes/dsh-plan-assistant/releases/tag/v1.5.0
