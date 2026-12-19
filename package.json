@@ -1,6 +1,6 @@
 {
   "name": "dsh-plan-assistant",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Plan assistant for the DeepSeek Harness sidebar: today's agenda in timeline and Eisenhower quadrant layouts, a month calendar with drag rescheduling, multi-day plans with steps, recurring tasks, completion statistics, due-time reminders, and a shared plan agent tool with an agent-drafted plan generator.",
   "type": "module",
   "license": "MIT",
@@ -45,6 +45,7 @@
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
     "docs/preview.svg",
+    "docs/screenshots/*.png",
     "quick",
     "companion/main.js",
     "companion/preload.js",

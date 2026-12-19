@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [1.6.1] - 2026-12-20
+
+### Fixed
+
+- The README's screenshots are part of the npm tarball now (`docs/screenshots/*.png` were referenced but not shipped, so the package page and every storefront that reads the README showed broken images).
+
+### Added
+
+- A `screenshots.json` beside `package.json` that declares the seven tab screenshots for plugin storefronts.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added
