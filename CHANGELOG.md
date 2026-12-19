@@ -13,7 +13,7 @@ First public release as the npm package `dsh-plan-assistant`. Development versio
 - Recurring todos (daily, weekly on chosen weekdays, every N days, monthly) with fixed-schedule rolling and a per-round skip.
 - Due-time reminders scheduled by the Host process, delivered as a panel banner and — through the optional Electron companion — as desktop notification cards with Done / Snooze / Postpone actions; quiet hours and snooze.
 - Plan generator: a five-step wizard in which an agent researches and drafts a whole plan in a background conversation, asks only the questions that change it, and writes nothing until the draft is confirmed.
-- The shared `plan` agent tool (29 actions), including the generator's `gen_*` protocol, with live push sync to every open panel.
+- The shared `plan` agent tool (30 actions), including the generator's `gen_*` protocol, with live push sync to every open panel.
 - Quick-capture floating window on a global hotkey (`Alt+Space`) through the optional Electron companion.
 - 188 automated checks under `npm test`.
 
