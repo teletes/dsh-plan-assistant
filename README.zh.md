@@ -70,9 +70,11 @@ dsh plugin add dsh-plan-assistant
 
 或在 dshmarket 的「发现」页搜索「计划助手」/ "plan assistant"。
 
-**启用 `Alt+Space` 快速捕获与桌面通知卡片。** 这两项功能由一个约 3 MB 的原生小程序提供（Tauri 2 + 系统自带的 WebView：Windows 的 WebView2 随 Windows 11 内置、绝大多数 Windows 10 也已预装）。它按平台打成 `dsh-plan-assistant-shell-win32-x64`、`-darwin-arm64`、`-darwin-x64`、`-linux-x64`、`-linux-arm64` 五个包，列在插件的 `optionalDependencies` 里，安装插件时 pnpm 只会带上匹配当前系统的那个——不需要 Node、不需要 `npm install`、也不下载 Electron。装好插件后重启 DSH 即可按 `Alt+Space`。
+**启用 `Alt+Space` 快速捕获与桌面通知卡片。** 这两项功能由一个约 3 MB 的原生小程序提供（Tauri 2 + 系统自带的 WebView：Windows 用 WebView2，随 Windows 11 内置、绝大多数 Windows 10 也已预装；macOS 用自带的 WKWebView）。它按平台打成 `dsh-plan-assistant-shell-win32-x64`、`-darwin-arm64`、`-darwin-x64`、`-linux-x64`、`-linux-arm64` 五个包，列在插件的 `optionalDependencies` 里，安装插件时 pnpm 只会带上匹配当前系统的那个——不需要 Node、不需要 `npm install`、也不下载 Electron。装好插件后重启 DSH 即可按 `Alt+Space`。
 
 插件状态里的 `backend` 字段显示实际使用的是哪种后端：`shell` 表示原生壳，`electron` 表示开发机上的回退方案（见 `companion/README.md`）。平台包尚未发布或当前平台没有对应包时，可以用配置项 `companionExecutable` 指向一个自行构建的可执行文件（`cd shell/src-tauri && cargo build --release`，产物在 `target/release/`）；两者都没有时其余功能照常可用，提醒仍以面板横幅显示。
+
+**在 macOS 上使用。** 原生壳同样支持 macOS 10.15 及以上，Apple 芯片和 Intel 各有一个包（`dsh-plan-assistant-shell-darwin-arm64` / `-darwin-x64`），安装插件时自动带上。包里是一个 `dsh-plan-assistant-shell.app`，由 Host 在后台启动：没有 Dock 图标、不出现在 Cmd+Tab 里，也不需要「辅助功能」之类的任何权限。默认快捷键 `Alt+Space` 在 Mac 上就是 `⌥Space`（Option+空格）；如果与输入法或其他软件冲突，在配置里把 `hotkey` 换成别的组合（例如 `CmdOrCtrl+Shift+Space`）。提醒卡片在 Mac 上和 Windows 一样是窗口卡片，不是系统通知。通过 npm / pnpm 安装的包可以直接运行；如果是自己下载或拷贝过来的构建，首次启动可能被 Gatekeeper 拦下（「无法打开，因为无法验证开发者」），在终端执行 `xattr -dr com.apple.quarantine <路径>/dsh-plan-assistant-shell.app` 即可。要在 Mac 上自行构建：装好 Xcode 命令行工具后执行 `cd shell/src-tauri && cargo build --release`，再执行 `node scripts/pack-shell.mjs --platform darwin-arm64 --binary shell/src-tauri/target/release/dsh-plan-assistant-shell`，把生成的 `dist/dsh-plan-assistant-shell-darwin-arm64/` 放进插件的 `node_modules/`，或者用 `PLAN_QUICK_SHELL` 指向其中的可执行文件；验证用 `PLAN_QUICK_SMOKE_PROTOCOL_ONLY=1 node testkit/quick-smoke.mjs`。网页视图的 cookie 由系统 WebKit 保存（`~/Library/WebKit/` 下），与 Windows 的 `%LOCALAPPDATA%\dsh-plan-assistant\companion` 对应。
 
 其他安装方式：
 

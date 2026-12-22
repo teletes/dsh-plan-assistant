@@ -196,6 +196,27 @@ test('shellPlatformId names the five supported platforms and nothing else', () =
   assert.equal(shellPackageName('win32-x64'), 'dsh-plan-assistant-shell-win32-x64')
 })
 
+test('a macOS shell package resolves to the executable inside its .app bundle, or a loose binary', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-shell-darwin-'))
+  const manifest = path.join(dir, 'package.json')
+  const resolve = () => manifest
+  try {
+    fs.writeFileSync(manifest, '{}')
+    assert.equal(resolveShellPackage('darwin-arm64', resolve), null, 'no binary, no shell')
+    const binary = 'dsh-plan-assistant-shell'
+    const bundled = path.join(dir, 'dsh-plan-assistant-shell.app', 'Contents', 'MacOS')
+    fs.mkdirSync(bundled, { recursive: true })
+    fs.writeFileSync(path.join(bundled, binary), '')
+    assert.equal(resolveShellPackage('darwin-arm64', resolve), path.join(bundled, binary), 'the bundled executable wins')
+    fs.writeFileSync(path.join(dir, binary), '')
+    assert.equal(resolveShellPackage('darwin-arm64', resolve), path.join(bundled, binary), 'a loose binary next to the bundle does not shadow it')
+    fs.rmSync(path.join(dir, 'dsh-plan-assistant-shell.app'), { recursive: true })
+    assert.equal(resolveShellPackage('darwin-arm64', resolve), path.join(dir, binary), 'a loose binary is accepted on its own')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('the page, its assets and the status route are served from the package', async () => {
   const world = fakeScope()
   const { status } = mountQuick(world.scope, { packageDir: bundleDir, config: { companion: false }, logger: world.scope.logger, spawn: world.spawn })
@@ -369,13 +390,19 @@ test('a connection without authenticatedUrl reports missing instead of launching
 test('a missing companion install reports it instead of launching', () => {
   const world = fakeScope()
   const dir = fakePackage(false)
-  const { status } = mountQuick(world.scope, { packageDir: dir, config: {}, logger: world.scope.logger, spawn: world.spawn })
-  assert.equal(status.phase, 'missing')
-  assert.match(status.message, /dsh-plan-assistant-shell-/)
-  assert.equal(status.backend, null)
-  assert.equal(world.launches.length, 0)
-  assert.equal(world.routes.size, 5, 'the page routes still serve')
-  fs.rmSync(dir, { recursive: true, force: true })
+  try {
+    // The resolver is injected so a shell package really installed on this
+    // machine (the development workspace has one) cannot stand in for "missing".
+    const { status } = mountQuick(world.scope, { packageDir: dir, config: {}, logger: world.scope.logger, spawn: world.spawn, resolve: () => { throw new Error('no shell package') } })
+    assert.equal(status.phase, 'missing')
+    assert.match(status.message, /dsh-plan-assistant-shell-/)
+    assert.equal(status.backend, null)
+    assert.equal(world.launches.length, 0)
+    assert.equal(world.routes.size, 5, 'the page routes still serve')
+  } finally {
+    world.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('a companion exit or spawn failure lands in the status, with the stderr tail on exit', async () => {

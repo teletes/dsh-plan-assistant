@@ -184,7 +184,9 @@ export function resolveShellPackage(platformId = shellPlatformId(), resolve = re
   const name = shellPackageName(platformId)
   try {
     const manifest = resolve(`${name}/package.json`)
-    const executable = shellExecutable(path.dirname(manifest))
+    // The id carries the platform: the executable's place depends on it (an
+    // .app bundle on macOS), not on the machine running the lookup.
+    const executable = shellExecutable(path.dirname(manifest), platformId.split('-')[0])
     return existsSync(executable) ? executable : null
   } catch (_error) {
     return null
@@ -315,7 +317,7 @@ export function mountQuickCompanion(scope, options) {
     return idle
   }
   try {
-    const command = options.command !== undefined ? options.command : companionCommand(packageDir, { executable: config.companionExecutable ?? undefined })
+    const command = options.command !== undefined ? options.command : companionCommand(packageDir, { executable: config.companionExecutable ?? undefined, resolve: options.resolve })
     if (command === null) {
       const platformId = shellPlatformId()
       settle('missing', {

@@ -87,12 +87,15 @@ pub fn show(app: &AppHandle) {
 }
 
 /// Hide the window; a hidden window keeps its page, so the next show is instant.
+/// On macOS the app was activated to give the input the keyboard, so the
+/// keyboard is handed back here (a blur already did that through the other app).
 pub fn hide(app: &AppHandle) {
     let Some(window) = app.get_webview_window(QUICK_LABEL) else { return };
     if !window.is_visible().unwrap_or(false) {
         return;
     }
     let _ = window.hide();
+    platform::release_focus(app);
     out(json!({ "type": "hidden" }));
 }
 

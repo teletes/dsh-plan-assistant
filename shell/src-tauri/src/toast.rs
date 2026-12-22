@@ -189,7 +189,7 @@ impl ToastHost {
         let label = format!("toast-{}", self.seq);
         let (loaded_tx, loaded_rx) = tokio::sync::watch::channel(false);
         let loaded = loaded_tx;
-        let window = match WebviewWindowBuilder::new(app, &label, WebviewUrl::App("toast.html".into()))
+        let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("toast.html".into()))
             .title("计划助手 · 提醒")
             .inner_size(WIDTH, MIN_HEIGHT)
             .decorations(false)
@@ -203,7 +203,17 @@ impl ToastHost {
             .visible_on_all_workspaces(true)
             .visible(false)
             .focused(false)
-            .data_directory(crate::data_directory())
+            .data_directory(crate::data_directory());
+        #[cfg(target_os = "macos")]
+        let builder = builder
+            // tao's `show` is `makeKeyAndOrderFront`: a card that can never be
+            // key cannot pull the keyboard away from the quick window being
+            // typed into when a reminder arrives.
+            .focusable(false)
+            // The first click on an inactive app's window is swallowed by
+            // default; a card must answer its × and buttons at once.
+            .accept_first_mouse(true);
+        let window = match builder
             .initialization_script(crate::init_script())
             // The page is the only thing this window may show.
             .on_navigation(|url| navigation_allowed(&None, url.as_str()))
@@ -279,7 +289,7 @@ impl ToastHost {
         if !self.live[index].shown && !self.live[index].closing.load(Ordering::SeqCst) {
             self.live[index].shown = true;
             self.layout(app, area, scale);
-            platform::show_inactive(&window);
+            platform::show_inactive(app, &window);
             let id = self.live[index].id.clone();
             out(json!({ "type": "notify-shown", "id": id }));
             let app = app.clone();

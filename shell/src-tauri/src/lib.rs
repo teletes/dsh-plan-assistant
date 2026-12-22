@@ -151,6 +151,11 @@ pub fn run() {
                 page_loads: tx,
                 toasts: Mutex::new(toast::ToastHost::new()),
             });
+            // macOS: no Dock icon and no Cmd-Tab entry — a companion, not an app
+            // the user switches to (the bundle's LSUIElement says the same for
+            // a packaged copy; this also covers a bare binary).
+            #[cfg(target_os = "macos")]
+            platform::become_accessory(app.handle());
             quick::create_window(app)?;
             // The Host names the hotkey in the launch environment so the grab
             // is right from the first moment; a later `hotkey` command re-registers it.
@@ -193,7 +198,9 @@ pub fn run() {
 /// overrides it — the smoke tests use a private directory, because WebView2
 /// refuses a second process on a user-data folder whose browser options
 /// differ (`0x8007139F`), and a test instance asks for a DevTools port while
-/// a live companion does not.
+/// a live companion does not. WebView2 (Windows) is the only webview that
+/// honours the setting; on macOS and Linux the system webview keeps its own
+/// default store, which persists the same way.
 pub fn data_directory() -> std::path::PathBuf {
     if let Some(dir) = std::env::var_os("PLAN_QUICK_DATA_DIR").filter(|value| !value.is_empty()) {
         return std::path::PathBuf::from(dir);

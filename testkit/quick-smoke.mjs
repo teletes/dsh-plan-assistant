@@ -11,9 +11,11 @@
  *   node testkit/quick-smoke.mjs                                   # Electron companion
  *   PLAN_QUICK_TEST_SHELL=shell/src-tauri/target/release/dsh-plan-assistant-shell.exe \
  *     node testkit/quick-smoke.mjs                                 # native shell
+ *   PLAN_QUICK_SMOKE_PROTOCOL_ONLY=1 node testkit/quick-smoke.mjs   # protocol only (macOS too)
  *
  * Electron requires `npm install` inside companion/; the native shell
- * exposes DevTools through WebView2's additional browser arguments.
+ * exposes DevTools through WebView2's additional browser arguments, which
+ * only exist on Windows — the protocol-only mode is the one to run on macOS.
  */
 import http from 'node:http'
 import fs from 'node:fs'
@@ -175,6 +177,22 @@ try {
   send({ type: 'show' })
   check('show confirms with a shown message', await waitFor(() => messages.some((message) => message.type === 'shown')))
 
+  // PLAN_QUICK_SMOKE_PROTOCOL_ONLY=1 skips the DevTools part: WKWebView (macOS)
+  // has no DevTools port, so the page's own report through the bridge (the
+  // `page` event) stands in for it — it proves the custom-scheme fetch, the
+  // auth exchange and the store load — and the window and card commands are
+  // checked through the protocol alone.
+  if (process.env.PLAN_QUICK_SMOKE_PROTOCOL_ONLY) {
+    check('the page reached the store and reported online through the bridge', await waitFor(() => status.pageState !== null && status.pageState.online === true), JSON.stringify(status.pageState))
+    send({ type: 'toggle' })
+    check('toggle hides the visible window', await waitFor(() => messages.some((message) => message.type === 'hidden')))
+    send({ type: 'show' })
+    check('show brings the window back', await waitFor(() => messages.filter((message) => message.type === 'shown').length >= 2))
+    send({ type: 'notify', id: 'smoke-1', title: '即将到期：协议冒烟', body: '卡片经桥接上报高度', actions: ['完成', '稍后 10 分钟'], channel: 'window' })
+    check('a reminder card is shown after reporting its height through the bridge', await waitFor(() => messages.some((message) => message.type === 'notify-shown' && message.id === 'smoke-1')))
+    send({ type: 'notify-close', id: 'smoke-1' })
+    check('notify-close recalls the card', await waitFor(() => messages.some((message) => message.type === 'notify-closed' && message.id === 'smoke-1')))
+  } else {
   const page = await cdp()
   // Any script error or unhandled rejection on the page fails the run: a
   // throwing render once left the window stuck on "starting…".
@@ -340,6 +358,7 @@ try {
   const pageErrors = await page.evaluate('window.__errs')
   check('no script errors on the page', pageErrors.length === 0, pageErrors.join(' | '))
   page.close()
+  }
 } catch (error) {
   check('smoke run completed without throwing', false, error.message)
 } finally {

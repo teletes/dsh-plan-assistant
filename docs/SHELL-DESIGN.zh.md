@@ -71,18 +71,20 @@ dsh-plan-assistant-shell.exe（Rust，Tauri 2）
 | 行为 | Electron 实现 | Tauri 实现 |
 |---|---|---|
 | 热键 | `globalShortcut.register('Alt+Space', toggle)` | `tauri_plugin_global_shortcut::register("Alt+Space")`，失败 → `hotkey-taken` |
-| 唤起位置 | 光标所在显示器工作区居中 | `cursor_position()` + 显示器矩形匹配；工作区用 `MonitorFromPoint`+`GetMonitorInfoW`（Windows） |
+| 唤起位置 | 光标所在显示器工作区居中 | `cursor_position()` + `monitor_from_point().work_area()`（Windows 取 `rcWork`，macOS 取 `visibleFrame`，都不含任务栏 / Dock / 菜单栏） |
 | 尺寸 | 宽 640，高随内容 160–760，顶边不动 | `set_size` + `set_position` 钉住左上角 |
 | 置顶 | `setAlwaysOnTop(true,'screen-saver')` | `always_on_top(true)` + `visible_on_all_workspaces(true)` |
+| 不进任务栏 / Dock | 跳过任务栏 | `skip_taskbar(true)`（Windows）；macOS 上 tao 忽略它，改为 Accessory 激活策略（无 Dock 图标、不进 Cmd+Tab），`.app` 的 `LSUIElement` 再兜一层 |
 | 失焦即隐 | `blur` 事件（未钉住时） | `WindowEvent::Focused(false)` |
+| 键盘交还 | — | macOS：热键唤起时 tao 的 `set_focus` 会激活本应用，窗口收起后调用 `NSApplication.deactivate()` 把键盘还给原来的应用，否则按键会落空 |
 | 拖拽 | `.qc-top { -webkit-app-region: drag }` | `.qc-top` 加 `data-tauri-drag-region` |
 | 导航限制 | 只允许 Host 来源 | `on_navigation` 只放行 allowedOrigin |
 | Esc 收起 | 页面调用 `planQuick.hide()` | 同左 |
 | 跟随深浅色 | `nativeTheme` 事件 + 页面 `prefers-color-scheme` | WebView2 原生支持媒体查询；`ThemeChanged` 事件转发给页面 |
-| 提醒卡片 `showInactive` | `win.showInactive()` | `ShowWindow(hwnd, SW_SHOWNOACTIVATE)` |
+| 提醒卡片 `showInactive` | `win.showInactive()` | Windows：`ShowWindow(hwnd, SW_SHOWNOACTIVATE)`；macOS：卡片建为 `focusable(false)` + `accept_first_mouse(true)`（不会抢走快速窗口的键盘，首次点击即生效），用 `NSWindow.orderFrontRegardless` 显示 |
 | 打开主窗口 | `shell.openExternal('dsh://open')` | `ShellExecuteW("dsh://open")` / `open` / `xdg-open` |
 | 退出 | 通道关闭 / `quit` → `app.quit()`；退出前注销热键 | 同左；`RunEvent::Exit` 里 `unregister_all()` |
-| 用户数据 | Electron 默认目录 | `%LOCALAPPDATA%\dsh-plan-assistant\companion`（不写进 node_modules） |
+| 用户数据 | Electron 默认目录 | `%LOCALAPPDATA%\dsh-plan-assistant\companion`（不写进 node_modules）；macOS 由系统 WebKit 保存在 `~/Library/WebKit/` 下 |
 
 ## 4. 分发
 
@@ -95,10 +97,10 @@ dsh-plan-assistant（插件）
     dsh-plan-assistant-shell-linux-x64     …
 ```
 
-每个平台包：`dsh-plan-assistant-shell[.exe]` + `NOTICE` + `package.json`。Host 侧解析顺序：
+每个平台包：`dsh-plan-assistant-shell[.exe]` + `NOTICE` + `package.json`。macOS 的包里不是裸二进制，而是一个最小的 `dsh-plan-assistant-shell.app`（`Contents/MacOS/dsh-plan-assistant-shell`、带 `LSUIElement` 与 `NSHighResolutionCapable` 的 `Info.plist`、图标）：Mac 上裸跑的可执行文件没有 Retina 缩放、会显示 Dock 图标，也没有 bundle 身份。`.app` 只是目录结构，由 `scripts/pack-shell.mjs` 在任何系统上都能生成。Host 侧解析顺序：
 
 1. 配置 `companionExecutable` / 环境变量 `PLAN_QUICK_SHELL`（显式路径，调试与自建用）；
-2. `require.resolve('dsh-plan-assistant-shell-<os>-<arch>/package.json')` 同目录下的可执行文件；
+2. `require.resolve('dsh-plan-assistant-shell-<os>-<arch>/package.json')` 同目录下的可执行文件（macOS 优先取 `.app` 内的那个）；
 3. 开发机回退：`companion/node_modules/electron/dist/electron[.exe]` + `companion/` 作为应用；
 4. 都没有 → `phase: 'missing'`，面板提示"当前平台的原生壳尚未安装"。
 
@@ -106,22 +108,24 @@ dsh-plan-assistant（插件）
 
 ## 5. 构建与发布
 
-- 本机：`cd shell && cargo build --release`（需要 Rust ≥ 1.94 与 MSVC；首次编译约 3–6 分钟）。
+- 本机：`cd shell && cargo build --release`（Windows 需要 Rust ≥ 1.94 与 MSVC；macOS 需要 Xcode 命令行工具）。
 - 体积优化：`opt-level = "s"`、`lto = true`、`codegen-units = 1`、`panic = "abort"`、`strip = true`。
-- CI：`.github/workflows/shell.yml` 在 `shell-v*` 标签上为五个平台构建并发布平台包（macOS/Linux 不能在 Windows 上交叉编译）。
-- 发布脚本：`scripts/pack-shell.mjs` 把二进制、NOTICE 与 package.json 组装成平台包目录。
+- CI：`.github/workflows/shell.yml` 在 `shell-v*` 标签上为五个平台构建并发布平台包（macOS/Linux 二进制不能在 Windows 上交叉编译；Intel 版在 ARM runner 上以 `--target x86_64-apple-darwin` 交叉构建）。GitHub 的构建产物不保留可执行位，发布任务先 `chmod +x` 再 `npm publish`。
+- 发布脚本：`scripts/pack-shell.mjs` 把二进制（macOS 先装进 `.app`）、NOTICE 与 package.json 组装成平台包目录。
+- macOS 之外的机器也能对 macOS 做类型检查：`rustup target add aarch64-apple-darwin && cargo check --target aarch64-apple-darwin`（`objc2-exception-helper` 的构建脚本需要面向 Apple 目标的 C 编译器，检查时可临时换成构建脚本为空的桩）。
 
 ## 6. 验证
 
 1. `cargo build --release` 成功，记录体积。
-2. `node --test`：quick-host 测试覆盖新的解析顺序（显式路径 → 平台包 → Electron 回退 → missing）。
+2. `node --test`：quick-host 测试覆盖新的解析顺序（显式路径 → 平台包 → Electron 回退 → missing）与 macOS 的 `.app` 布局。
 3. `node testkit/quick-smoke.mjs`：假 Host + 真实原生壳，经 CDP 驱动真实页面
   （WebView2 通过 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…` 开放 CDP），
    覆盖热键注册、auth 导航换 Cookie、渲染、录入待办、钉住/收起、高度自适应。
-4. `node testkit/toast-smoke.mjs`：提醒卡片能力上报 → 显示 → 按钮回报 → 撤回。
-5. 真机：在 DSH 配置里设 `companionExecutable` 指向构建产物，重启 DSH，按 `Alt+Space`。
+4. `PLAN_QUICK_SMOKE_PROTOCOL_ONLY=1 node testkit/quick-smoke.mjs`：WKWebView 没有 DevTools 端口，macOS 用这个模式——页面经桥接自行上报 `online`（证明自定义协议 fetch、auth 换 Cookie、加载存储都通），再用协议检查显示 / 收起 / 卡片。
+5. `node testkit/toast-smoke.mjs`：提醒卡片能力上报 → 显示 → 按钮回报 → 撤回。
+6. 真机：在 DSH 配置里设 `companionExecutable` 指向构建产物，重启 DSH，按 `Alt+Space`（macOS 上即 `⌥Space`）。
 
 ## 7. 不在本次范围
 
 - 原生系统通知（`reminderChannel: "native"`）：先统一走卡片，能力上报 `native: false`；后续可接 `tauri-plugin-notification`。
-- macOS 的 `.app` 打包与签名、Windows 代码签名：CI 产出裸二进制；签名在发布流程稳定后补。
+- macOS 代码签名与公证、Windows 代码签名：CI 产出未签名的构建；签名在发布流程稳定后补（未签名的包经 npm 安装可直接运行，手动下载的需去掉隔离属性）。
