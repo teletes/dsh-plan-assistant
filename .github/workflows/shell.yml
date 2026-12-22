@@ -26,9 +26,14 @@ jobs:
           - { platform: darwin-arm64, os: macos-latest, exe: dsh-plan-assistant-shell, target: aarch64-apple-darwin }
           # The Intel build cross-compiles on the ARM runner (the macos-13 image is gone).
           - { platform: darwin-x64, os: macos-latest, exe: dsh-plan-assistant-shell, target: x86_64-apple-darwin }
-          - { platform: linux-x64, os: ubuntu-22.04, exe: dsh-plan-assistant-shell }
-          - { platform: linux-arm64, os: ubuntu-22.04, exe: dsh-plan-assistant-shell, target: aarch64-unknown-linux-gnu }
+          # Linux is paused for now (the Linux steps below stay, so re-adding a
+          # line is all it takes):
+          # - { platform: linux-x64, os: ubuntu-22.04, exe: dsh-plan-assistant-shell }
+          # - { platform: linux-arm64, os: ubuntu-22.04, exe: dsh-plan-assistant-shell, target: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
+    # A hung step (a stuck apt mirror has done it) must not keep a cancelled
+    # run from finishing.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,10 +58,11 @@ jobs:
       - name: Build
         working-directory: shell/src-tauri
         run: cargo build --release ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+      # The binary path is spelled with an expression, not an environment
+      # variable: the Windows runner's default shell is pwsh, where
+      # "$BIN_DIR/..." expands to nothing (bash expands it on Linux).
       - name: Pack
-        env:
-          BIN_DIR: ${{ matrix.target && format('shell/src-tauri/target/{0}/release', matrix.target) || 'shell/src-tauri/target/release' }}
-        run: node scripts/pack-shell.mjs --platform ${{ matrix.platform }} --binary "$BIN_DIR/${{ matrix.exe }}"
+        run: node scripts/pack-shell.mjs --platform ${{ matrix.platform }} --binary "${{ matrix.target && format('shell/src-tauri/target/{0}/release', matrix.target) || 'shell/src-tauri/target/release' }}/${{ matrix.exe }}"
       - uses: actions/upload-artifact@v4
         with:
           name: dsh-plan-assistant-shell-${{ matrix.platform }}
