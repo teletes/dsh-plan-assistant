@@ -1,0 +1,44 @@
+[package]
+name = "dsh-plan-assistant-shell"
+version = "1.0.0"
+description = "Native shell for the plan-assistant DSH plugin: the Alt+Space quick-capture window and reminder cards, on the system WebView (Tauri 2)."
+authors = ["Teletes"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.94"
+default-run = "dsh-plan-assistant-shell"
+publish = false
+
+[[bin]]
+name = "dsh-plan-assistant-shell"
+path = "src/main.rs"
+
+[lib]
+name = "dsh_plan_assistant_shell"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "io-util", "time", "sync", "macros", "rt"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Shell",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+incremental = false

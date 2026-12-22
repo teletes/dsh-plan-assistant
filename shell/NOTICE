@@ -1,0 +1,11 @@
+dsh-plan-assistant-shell — the native quick-capture shell of the plan-assistant
+DSH plugin (MIT, see ../LICENSE).
+
+It is distributed with the plugin as a per-platform optional dependency and is
+not a standalone application: the DSH Host launches it and talks to it over a
+named pipe / Unix socket.
+
+Built with Tauri 2 (wry, tao); the page is rendered by the WebView the
+operating system provides (WebView2 on Windows, WKWebView on macOS,
+webkit2gtk on Linux). Third-party components keep their own licenses and
+notices (Tauri, wry and tao under the MIT or Apache-2.0 licenses).

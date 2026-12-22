@@ -2,14 +2,18 @@
  * Local smoke test for the quick-capture window, outside DSH: a real HTTP
  * server stands in for the Host (same routes, a fake launch token, an
  * in-memory plan store), mountQuick() wires the real page routes, and the
- * real companion Electron is spawned the way ctx.subprocess would. The page
- * is then driven over the Chromium DevTools Protocol to prove the whole
- * chain: hotkey registration, auth navigation, rendering, adding a todo,
- * window commands, and content-fit resizing.
+ * real companion is spawned the way the Host does — the native Tauri shell
+ * when PLAN_QUICK_TEST_SHELL names its executable, otherwise the Electron
+ * companion. The page is then driven over the Chromium DevTools Protocol to
+ * prove the whole chain: hotkey registration, auth navigation, rendering,
+ * adding a todo, window commands, and content-fit resizing.
  *
- *   node testkit/quick-smoke.mjs            # runs the checks and exits 0/1
+ *   node testkit/quick-smoke.mjs                                   # Electron companion
+ *   PLAN_QUICK_TEST_SHELL=shell/src-tauri/target/release/dsh-plan-assistant-shell.exe \
+ *     node testkit/quick-smoke.mjs                                 # native shell
  *
- * Requires `npm install` inside companion/ (Electron present).
+ * Electron requires `npm install` inside companion/; the native shell
+ * exposes DevTools through WebView2's additional browser arguments.
  */
 import http from 'node:http'
 import fs from 'node:fs'
@@ -22,6 +26,7 @@ import { mountQuick, QUICK_PAGE_PATH, QUICK_STATUS_PATH } from '../quick-host.js
 
 const packageDir = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const DEBUG_PORT = 9333
+const shellExecutable = process.env.PLAN_QUICK_TEST_SHELL ? path.resolve(process.env.PLAN_QUICK_TEST_SHELL) : null
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // ── A fake plan store behind the real route shapes (times relative to now) ──
@@ -105,18 +110,28 @@ const scope = {
 // The companion is launched with child_process (see launchCompanion); the
 // harness only adds the DevTools port it drives the page through.
 const launchWithDevtools = (program, args, options) => {
-  // A private user-data-dir keeps Electron's single-instance lock from
-  // colliding with a companion that a live DSH is running on this machine.
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-quick-profile-'))
-  child = spawn(program, ['--remote-debugging-port=' + DEBUG_PORT, '--user-data-dir=' + profile, ...args], options)
+  const nativeShell = path.basename(program).startsWith('dsh-plan-assistant-shell')
+  if (nativeShell) {
+    // WebView2 takes the DevTools port from its environment. A private
+    // data directory keeps the test instance off the live companion's
+    // folder: WebView2 refuses a second process there when the browser
+    // options differ (the DevTools port).
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-quick-data-'))
+    child = spawn(program, args, { ...options, env: { ...options.env, PLAN_QUICK_DATA_DIR: dataDir, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + DEBUG_PORT } })
+  } else {
+    // A private user-data-dir keeps Electron's single-instance lock from
+    // colliding with a companion that a live DSH is running on this machine.
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-quick-profile-'))
+    child = spawn(program, ['--remote-debugging-port=' + DEBUG_PORT, '--user-data-dir=' + profile, ...args], options)
+  }
   child.stderr.on('data', (chunk) => console.log('[companion stderr] ' + String(chunk).trim()))
   return child
 }
-const mounted = mountQuick(scope, { packageDir, config: { hotkey: 'Ctrl+Alt+Shift+Q' }, logger: scope.logger, spawn: launchWithDevtools })
+const mounted = mountQuick(scope, { packageDir, config: { hotkey: 'Ctrl+Alt+Shift+Q', companionExecutable: shellExecutable }, logger: scope.logger, spawn: launchWithDevtools })
 const status = mounted.status
 const send = (message) => mounted.send(message)
 const messages = []
-createInterface({ input: child.stdout }).on('line', (line) => { try { messages.push(JSON.parse(line)) } catch { /* ignore */ } })
+createInterface({ input: child.stdout }).on('line', (line) => { try { const message = JSON.parse(line); messages.push(message); if (process.env.PLAN_QUICK_SMOKE_VERBOSE && message.type === 'log') console.log('[companion ' + message.level + '] ' + message.msg) } catch { /* ignore */ } })
 
 // ── Checks ──
 const results = []
@@ -242,7 +257,7 @@ try {
   // With the trail in place the window must have grown to show the live block
   // (up to the display's limit, beyond which the list scrolls inside).
   await sleep(400)
-  const fit = await page.evaluate('(() => { const list = document.querySelector(".qc-list"); const a = document.getElementById("app"); a.style.maxHeight = "none"; const natural = a.getBoundingClientRect().height; a.style.maxHeight = ""; return { natural, content: a.getBoundingClientRect().height, inner: window.innerHeight, width: document.documentElement.scrollWidth, innerWidth: window.innerWidth, liveBottom: document.querySelector(".gen-live").getBoundingClientRect().bottom, page: document.documentElement.scrollHeight, listScrolls: list !== null && list.scrollHeight > list.clientHeight + 1 } })()')
+  const fit = await page.evaluate('(() => { const list = document.querySelector(".qc-list"); const a = document.getElementById("app"); a.style.maxHeight = "none"; const natural = a.getBoundingClientRect().height; a.style.maxHeight = ""; return { natural, content: a.getBoundingClientRect().height, inner: window.innerHeight, width: document.documentElement.scrollWidth, innerWidth: window.innerWidth, outer: window.outerWidth, dpr: window.devicePixelRatio, liveBottom: document.querySelector(".gen-live").getBoundingClientRect().bottom, page: document.documentElement.scrollHeight, listScrolls: list !== null && list.scrollHeight > list.clientHeight + 1 } })()')
   check('the window grew to show the live block; past the display limit the list scrolls inside', fit.liveBottom <= fit.inner && fit.page <= fit.inner + 1 && fit.width <= fit.innerWidth && (fit.natural > fit.inner ? fit.listScrolls : true), JSON.stringify(fit))
   // The Today list is gone, so the window hugs the progress card alone.
   const hugged = await waitFor(async () => (await page.evaluate('window.innerHeight')) <= Math.ceil(fit.natural) + 1, 5000)
@@ -318,7 +333,10 @@ try {
   await page.evaluate('window.planQuick.hide()')
   check('hide confirms with a hidden message', await waitFor(() => messages.some((message) => message.type === 'hidden')))
   const info = await page.evaluate('window.planQuick.info()')
-  check('the bridge exposes the hotkey and Electron', info.hotkey === 'Ctrl+Alt+Shift+Q' && typeof info.electron === 'string', JSON.stringify(info))
+  // Whichever backend the default resolution picked (the native shell when its
+  // package is installed, Electron otherwise) reports itself here.
+  const backend = shellExecutable === null ? typeof info.electron === 'string' || info.shell === 'tauri' : info.shell === 'tauri'
+  check('the bridge exposes the hotkey and the backend', info.hotkey === 'Ctrl+Alt+Shift+Q' && backend, JSON.stringify(info))
   const pageErrors = await page.evaluate('window.__errs')
   check('no script errors on the page', pageErrors.length === 0, pageErrors.join(' | '))
   page.close()

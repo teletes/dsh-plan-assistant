@@ -17,6 +17,7 @@ import { EventEmitter } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import {
   mountQuick, mountQuickCompanion, companionCommand, quickConfig, channelEndpoint, companionEnvironment, createQuickStatus,
+  shellPlatformId, shellPackageName, resolveShellPackage,
   QUICK_PAGE_PATH, QUICK_STATUS_PATH, QUICK_ASSETS, CHANNEL_ENV, HOTKEY_ENV,
 } from '../quick-host.js'
 
@@ -130,14 +131,69 @@ test('companionEnvironment scrubs the parent env and drops the Node-mode flag', 
   }
 })
 
-test('companionCommand points at the companion Electron when installed', () => {
+test('companionCommand falls back to the companion Electron when no native shell is available', () => {
   const dir = fakePackage(true)
-  const command = companionCommand(dir, 'win32')
-  assert.deepEqual(command, { argv: [path.join(dir, 'companion', 'node_modules', 'electron', 'dist', 'electron.exe'), path.join(dir, 'companion')], cwd: path.join(dir, 'companion') })
-  const empty = fakePackage(false)
-  assert.equal(companionCommand(empty, 'win32'), null)
+  const previous = process.env.PLAN_QUICK_SHELL
+  delete process.env.PLAN_QUICK_SHELL
+  try {
+    const command = companionCommand(dir, { platform: 'win32', arch: 'x64', resolve: () => { throw new Error('no shell package') } })
+    assert.deepEqual(command, {
+      argv: [path.join(dir, 'companion', 'node_modules', 'electron', 'dist', 'electron.exe'), path.join(dir, 'companion')],
+      cwd: path.join(dir, 'companion'),
+      backend: 'electron',
+      executable: path.join(dir, 'companion', 'node_modules', 'electron', 'dist', 'electron.exe'),
+    })
+    const empty = fakePackage(false)
+    assert.equal(companionCommand(empty, { platform: 'win32', arch: 'x64', resolve: () => { throw new Error('no shell package') } }), null)
+  } finally {
+    if (previous !== undefined) process.env.PLAN_QUICK_SHELL = previous
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('companionCommand prefers the native shell package installed with the plugin', () => {
+  const dir = fakePackage(true)
+  const shellDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-shell-'))
+  const exe = path.join(shellDir, process.platform === 'win32' ? 'dsh-plan-assistant-shell.exe' : 'dsh-plan-assistant-shell')
+  fs.writeFileSync(exe, '')
+  const resolve = (request) => {
+    assert.equal(request, 'dsh-plan-assistant-shell-' + shellPlatformId() + '/package.json')
+    return path.join(shellDir, 'package.json')
+  }
+  const command = companionCommand(dir, { resolve })
+  assert.deepEqual(command, { argv: [exe], cwd: shellDir, backend: 'shell', executable: exe })
+  // A package whose executable is missing is no package at all.
+  fs.rmSync(exe)
+  assert.equal(resolveShellPackage(shellPlatformId(), resolve), null)
   fs.rmSync(dir, { recursive: true, force: true })
-  fs.rmSync(empty, { recursive: true, force: true })
+  fs.rmSync(shellDir, { recursive: true, force: true })
+})
+
+test('companionCommand honours an explicit executable and the PLAN_QUICK_SHELL override', () => {
+  const dir = fakePackage(true)
+  const custom = path.join(os.tmpdir(), 'plan-assistant-custom-shell-' + process.pid + '.exe')
+  fs.writeFileSync(custom, '')
+  try {
+    const command = companionCommand(dir, { executable: custom, resolve: () => { throw new Error('ignored') } })
+    assert.deepEqual(command, { argv: [custom], cwd: path.dirname(custom), backend: 'shell', executable: custom })
+    // An explicit path that does not exist is not silently replaced: the
+    // operator asked for that binary, so the status route says it is missing.
+    assert.equal(companionCommand(dir, { executable: custom + '.missing', resolve: () => { throw new Error('ignored') } }), null)
+    const viaEnv = companionCommand(dir, { env: { PLAN_QUICK_SHELL: '  ' + custom + '  ' }, resolve: () => { throw new Error('ignored') } })
+    assert.equal(viaEnv.executable, custom)
+  } finally {
+    fs.rmSync(custom, { force: true })
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('shellPlatformId names the five supported platforms and nothing else', () => {
+  assert.equal(shellPlatformId('win32', 'x64'), 'win32-x64')
+  assert.equal(shellPlatformId('darwin', 'arm64'), 'darwin-arm64')
+  assert.equal(shellPlatformId('linux', 'arm64'), 'linux-arm64')
+  assert.equal(shellPlatformId('win32', 'ia32'), null)
+  assert.equal(shellPlatformId('freebsd', 'x64'), null)
+  assert.equal(shellPackageName('win32-x64'), 'dsh-plan-assistant-shell-win32-x64')
 })
 
 test('the page, its assets and the status route are served from the package', async () => {
@@ -315,7 +371,8 @@ test('a missing companion install reports it instead of launching', () => {
   const dir = fakePackage(false)
   const { status } = mountQuick(world.scope, { packageDir: dir, config: {}, logger: world.scope.logger, spawn: world.spawn })
   assert.equal(status.phase, 'missing')
-  assert.match(status.message, /npm install/)
+  assert.match(status.message, /dsh-plan-assistant-shell-/)
+  assert.equal(status.backend, null)
   assert.equal(world.launches.length, 0)
   assert.equal(world.routes.size, 5, 'the page routes still serve')
   fs.rmSync(dir, { recursive: true, force: true })

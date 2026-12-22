@@ -1,9 +1,16 @@
 # plan-assistant companion
 
-The Electron half of the plan-assistant quick-capture window. The DSH Host
-plugin cannot open windows or register OS-level hotkeys, so it spawns this
-program and talks to it; the window shows the quick page the Host serves on
-its loopback origin.
+The Electron companion — the **development fallback** for the quick-capture
+window. Since 1.7.0 the window is owned by the native shell in `../shell/`
+(Tauri 2, about 3 MB, installed with the plugin); this Electron program is
+what runs on a development machine that has `npm install`ed here and no shell
+package. Both speak the same wire protocol, and the Host side
+(`../quick-host.js`) launches whichever it finds first. The design is in
+`../docs/SHELL-DESIGN.zh.md`.
+
+The DSH Host plugin cannot open windows or register OS-level hotkeys, so it
+spawns this program and talks to it; the window shows the quick page the Host
+serves on its loopback origin.
 
 ## How it is launched
 

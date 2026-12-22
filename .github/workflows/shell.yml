@@ -1,0 +1,86 @@
+# Builds the native shell (shell/src-tauri) for every supported platform and
+# publishes the per-platform packages `dsh-plan-assistant-shell-<os>-<arch>`
+# that the plugin lists in its optionalDependencies.
+#
+# Triggered by pushing a `shell-v*` tag (for example shell-v1.0.0) or by hand
+# from the Actions tab. Publishing needs an NPM_TOKEN secret with rights to
+# the dsh-plan-assistant-shell-* packages; without it the run only uploads
+# the packages as build artifacts.
+name: shell
+
+on:
+  push:
+    tags: ['shell-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: win32-x64, os: windows-latest, exe: dsh-plan-assistant-shell.exe }
+          - { platform: darwin-arm64, os: macos-latest, exe: dsh-plan-assistant-shell, target: aarch64-apple-darwin }
+          - { platform: darwin-x64, os: macos-13, exe: dsh-plan-assistant-shell, target: x86_64-apple-darwin }
+          - { platform: linux-x64, os: ubuntu-22.04, exe: dsh-plan-assistant-shell }
+          - { platform: linux-arm64, os: ubuntu-22.04, exe: dsh-plan-assistant-shell, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell/src-tauri
+      - name: Linux system libraries for webkit2gtk
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Cross-compile prerequisites
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo 'CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc' >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: shell/src-tauri
+        run: cargo build --release ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+      - name: Pack
+        env:
+          BIN_DIR: ${{ matrix.target && format('shell/src-tauri/target/{0}/release', matrix.target) || 'shell/src-tauri/target/release' }}
+        run: node scripts/pack-shell.mjs --platform ${{ matrix.platform }} --binary "$BIN_DIR/${{ matrix.exe }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-plan-assistant-shell-${{ matrix.platform }}
+          path: dist/dsh-plan-assistant-shell-${{ matrix.platform }}
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/shell-v')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org/
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dsh-plan-assistant-shell-*
+          merge-multiple: true
+      - name: Publish every platform package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for dir in dist/dsh-plan-assistant-shell-*; do
+            echo "::group::npm publish $dir"
+            (cd "$dir" && npm publish --access public)
+            echo "::endgroup::"
+          done

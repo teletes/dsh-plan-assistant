@@ -60,7 +60,7 @@
 
 小窗失焦时自动收起（点图钉图标可以钉住），按 `Esc` 收起，按住顶栏拖动可以移动，高度随内容变化，并跟随系统的深浅色。快捷键可以在配置里用 `hotkey` 更换；它被其他程序占用时插件不会争抢，换一个组合后重启 DSH 即可。
 
-> 快速捕获需要 companion：安装插件后，在包的 `companion/` 目录里执行一次 `npm install` 并重启 DSH，详见[安装](#安装)。没有安装时，按 `Alt+Space` 不会有任何反应，其余功能不受影响。
+> `Alt+Space` 快速捕获与提醒卡片由一个约 3 MB 的原生小程序（`dsh-plan-assistant-shell-<平台>`，基于 Tauri 2 与系统自带的 WebView）提供，它作为可选依赖随插件安装，不需要额外步骤；详见[安装](#安装)。
 
 ## 安装
 
@@ -70,7 +70,9 @@ dsh plugin add dsh-plan-assistant
 
 或在 dshmarket 的「发现」页搜索「计划助手」/ "plan assistant"。
 
-**启用 `Alt+Space` 快速捕获与桌面通知卡片（可选）。** 这两项功能由一个小型 Electron companion 提供，需要单独安装一次：在已安装包的 `companion/` 目录（`$DSH_HOME/profiles/<配置名>/node_modules/dsh-plan-assistant/companion`）里执行 `npm install`（会下载 Electron，约 270 MB），然后重启 DSH。不安装 companion 时其余功能照常可用，提醒仍以面板横幅显示。
+**启用 `Alt+Space` 快速捕获与桌面通知卡片。** 这两项功能由一个约 3 MB 的原生小程序提供（Tauri 2 + 系统自带的 WebView：Windows 的 WebView2 随 Windows 11 内置、绝大多数 Windows 10 也已预装）。它按平台打成 `dsh-plan-assistant-shell-win32-x64`、`-darwin-arm64`、`-darwin-x64`、`-linux-x64`、`-linux-arm64` 五个包，列在插件的 `optionalDependencies` 里，安装插件时 pnpm 只会带上匹配当前系统的那个——不需要 Node、不需要 `npm install`、也不下载 Electron。装好插件后重启 DSH 即可按 `Alt+Space`。
+
+插件状态里的 `backend` 字段显示实际使用的是哪种后端：`shell` 表示原生壳，`electron` 表示开发机上的回退方案（见 `companion/README.md`）。平台包尚未发布或当前平台没有对应包时，可以用配置项 `companionExecutable` 指向一个自行构建的可执行文件（`cd shell/src-tauri && cargo build --release`，产物在 `target/release/`）；两者都没有时其余功能照常可用，提醒仍以面板横幅显示。
 
 其他安装方式：
 
@@ -83,7 +85,7 @@ dsh plugin add dsh-plan-assistant
 
 **从 tgz 或本地目录。** 下载 [GitHub Release](https://github.com/Teletes/dsh-plan-assistant/releases) 附带的 `.tgz`，或执行 `npm pack`，然后以 tgz 路径为目标调用 `plugin_manager` 的 `install_bundle`；本地目录可通过**插件 › 添加插件**安装。
 
-发布不到 24 小时的版本可能还解析不到；请写明版本号，例如 `dsh plugin add dsh-plan-assistant@1.6.2`。
+发布不到 24 小时的版本可能还解析不到；请写明版本号，例如 `dsh plugin add dsh-plan-assistant@1.7.0`。
 
 </details>
 
@@ -106,7 +108,7 @@ dsh plugin add dsh-plan-assistant
 |---|---|---|
 | `hotkey` | `Alt+Space` | 快速捕获窗口的全局快捷键。 |
 | `companion` | `true` | 启动 Electron companion（快速捕获与通知卡片）。 |
-| `companionExecutable` | — | 自定义 Electron 可执行文件的路径。 |
+| `companionExecutable` | — | 自定义的快速捕获程序路径：优先于随插件安装的原生壳；也可用环境变量 `PLAN_QUICK_SHELL` 指定。 |
 | `defaultRemindOffsetMin` | `0` | 新建带时间待办的默认提醒提前量；`0` = 到时提醒，`null` = 不默认提醒。 |
 | `quietHours` | — | `{ "from": "22:00", "to": "08:00" }`，静默时段内的提醒顺延到时段结束。 |
 | `snoozeMinutes` | `10` | 「推迟 10 分钟」实际推迟的分钟数。 |
@@ -145,7 +147,7 @@ dsh plugin add dsh-plan-assistant
 仓库根目录即包目录；`npm pack --dry-run` 可查看发布文件清单。
 
 ```sh
-npm test                            # node --test — 191 项检查
+npm test                            # node --test — 194 项检查
 node testkit/stats-render-smoke.mjs # 渲染统计页的各个视图
 node testkit/quick-smoke.mjs        # 用真实 companion 与假宿主跑通快速捕获窗口
 node testkit/toast-smoke.mjs        # 提醒通知卡片
@@ -154,7 +156,7 @@ node testkit/quick-shot.mjs         # 重新截取快速捕获窗口的两张 RE
 companion\node_modules\electron\dist\electron.exe testkit\kbd-focus-smoke.cjs   # 在真实浏览器里验证快捷键的焦点机制
 ```
 
-两个 companion 冒烟测试、键盘焦点冒烟测试和快速捕获截图脚本都需要 `companion/` 里的 Electron（即上面的 `npm install`）。
+两个 companion 冒烟测试默认使用 `companion/` 里的 Electron；设置 `PLAN_QUICK_TEST_SHELL=<可执行文件>` 则改为驱动原生壳（例如 `PLAN_QUICK_TEST_SHELL=shell/src-tauri/target/release/dsh-plan-assistant-shell.exe`），经 WebView2 的 DevTools 协议检查同一套页面。键盘焦点冒烟测试和快速捕获截图脚本仍需要 Electron（在 `companion/` 里执行一次 `npm install`）。原生壳的构建、验证与打包见 [shell/README.md](shell/README.md)。
 
 ## 许可证
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-plan-assistant",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "description": "Plan assistant for the DeepSeek Harness sidebar: today's agenda in timeline and Eisenhower quadrant layouts, a month calendar with drag rescheduling, multi-day plans with steps, recurring tasks, completion statistics, due-time reminders, and a shared plan agent tool with an agent-drafted plan generator.",
   "type": "module",
   "license": "MIT",
@@ -55,6 +55,8 @@
     "companion/toast-preload.js",
     "companion/package.json",
     "companion/README.md",
+    "shell/README.md",
+    "docs/SHELL-DESIGN.zh.md",
     "README.md",
     "README.zh.md",
     "LICENSE",
@@ -70,6 +72,13 @@
     "@deepseek-ai/dsh-tools": {
       "optional": true
     }
+  },
+  "optionalDependencies": {
+    "dsh-plan-assistant-shell-win32-x64": "1.0.0",
+    "dsh-plan-assistant-shell-darwin-arm64": "1.0.0",
+    "dsh-plan-assistant-shell-darwin-x64": "1.0.0",
+    "dsh-plan-assistant-shell-linux-x64": "1.0.0",
+    "dsh-plan-assistant-shell-linux-arm64": "1.0.0"
   },
   "repository": {
     "type": "git",

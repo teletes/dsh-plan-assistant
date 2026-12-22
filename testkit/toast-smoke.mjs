@@ -1,14 +1,16 @@
 /**
  * Local smoke test for the reminder toast windows, outside DSH: the real
- * companion Electron is spawned the way the Host does (mountQuick wires the
- * real control channel), a `notify` goes over the named pipe, and the card
- * is inspected over the Chromium DevTools Protocol: it renders with its
+ * companion is spawned the way the Host does (mountQuick wires the real
+ * control channel), a `notify` goes over the named pipe, and the card is
+ * inspected over the Chromium DevTools Protocol: it renders with its
  * buttons, a press reports `notify-action`, a `notify-close` recalls it.
  *
- *   node testkit/toast-smoke.mjs            # runs the checks and exits 0/1
+ *   node testkit/toast-smoke.mjs                                   # Electron companion
+ *   PLAN_QUICK_TEST_SHELL=shell/src-tauri/target/release/dsh-plan-assistant-shell.exe \
+ *     node testkit/toast-smoke.mjs                                 # native shell
  *
- * Requires `npm install` inside companion/ (Electron present). A private
- * --user-data-dir keeps the single-instance lock from colliding with a
+ * Electron requires `npm install` inside companion/ and a private
+ * --user-data-dir so its single-instance lock does not collide with a
  * companion that a live DSH is running.
  */
 import fs from 'node:fs'
@@ -21,6 +23,7 @@ import { mountQuick } from '../quick-host.js'
 
 const packageDir = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const DEBUG_PORT = 9334
+const shellExecutable = process.env.PLAN_QUICK_TEST_SHELL ? path.resolve(process.env.PLAN_QUICK_TEST_SHELL) : null
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const disposers = []
@@ -35,12 +38,19 @@ const scope = {
   logger: { warn: (message) => console.log('[warn] ' + message), error: (message) => console.log('[error] ' + message) },
 }
 const launch = (program, args, options) => {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-toast-profile-'))
-  child = spawn(program, ['--remote-debugging-port=' + DEBUG_PORT, '--user-data-dir=' + profile, ...args], options)
+  if (path.basename(program).startsWith('dsh-plan-assistant-shell')) {
+    // A private data directory: WebView2 refuses a second process on the live
+    // companion's folder when the browser options differ (the DevTools port).
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-toast-data-'))
+    child = spawn(program, args, { ...options, env: { ...options.env, PLAN_QUICK_DATA_DIR: dataDir, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + DEBUG_PORT } })
+  } else {
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-assistant-toast-profile-'))
+    child = spawn(program, ['--remote-debugging-port=' + DEBUG_PORT, '--user-data-dir=' + profile, ...args], options)
+  }
   child.stderr.on('data', (chunk) => console.log('[companion stderr] ' + String(chunk).trim()))
   return child
 }
-const mounted = mountQuick(scope, { packageDir, config: { hotkey: 'Ctrl+Alt+Shift+W' }, logger: scope.logger, spawn: launch })
+const mounted = mountQuick(scope, { packageDir, config: { hotkey: 'Ctrl+Alt+Shift+W', companionExecutable: shellExecutable }, logger: scope.logger, spawn: launch })
 const messages = []
 createInterface({ input: child.stdout }).on('line', (line) => { try { messages.push(JSON.parse(line)) } catch { /* ignore */ } })
 
@@ -99,9 +109,14 @@ try {
         title: document.getElementById('title').textContent,
         body: document.getElementById('body').textContent,
         buttons: [...document.querySelectorAll('.btn')].map((b) => b.textContent),
+        close: document.getElementById('close').textContent,
+        closeLabel: document.getElementById('close').getAttribute('aria-label'),
         visible: document.getElementById('card').getBoundingClientRect().height > 0,
       })`)
       check('the card renders the title, body, and three buttons', rendered.title === '到期了：冒烟测试' && rendered.body === '12:00 到期 · 计划：测试' && rendered.buttons.length === 3, JSON.stringify(rendered))
+      // The page's own static text must survive the build: the × is U+00D7 and
+      // its label is Chinese, not the mojibake of a UTF-8 file read as GBK.
+      check('the static page text is intact (× is U+00D7, the label is Chinese)', rendered.close === '\u00d7' && rendered.closeLabel === '关闭', JSON.stringify({ close: rendered.close, code: rendered.close.codePointAt(0)?.toString(16), label: rendered.closeLabel }))
       await page.evaluate(`document.querySelectorAll('.btn')[0].click()`)
       const action = await waitFor(() => seen('notify-action', (message) => message.id === 'smoke-1'))
       check('pressing the first button reports action 0', action && seen('notify-action', (message) => message.id === 'smoke-1').actionIndex === 0)

@@ -60,7 +60,7 @@ Below the input is a compact **Today**: the overdue card, pinned items, the quad
 
 The window hides when it loses focus (the pin icon keeps it open), closes on `Esc`, moves by dragging its top bar, is exactly as tall as its content, and follows the system's light or dark mode. Set `hotkey` in the configuration to change the key; if another application owns it, the plugin never fights for it — pick another combination and restart DSH.
 
-> Quick capture needs the companion: after installing the plugin, run `npm install` once inside the package's `companion/` directory and restart DSH — see [Install](#install). Without it `Alt+Space` does nothing, and everything else works as usual.
+> `Alt+Space` quick capture and the reminder cards come from a native program of about 3 MB (`dsh-plan-assistant-shell-<platform>`, built on Tauri 2 and the system WebView) that is installed with the plugin as an optional dependency — nothing else to set up; see [Install](#install).
 
 ## Install
 
@@ -70,7 +70,9 @@ dsh plugin add dsh-plan-assistant
 
 Or search for "plan assistant" / "计划助手" on the dshmarket Discover page.
 
-**Turn on `Alt+Space` quick capture and the desktop notification cards (optional).** Both come from a small Electron companion that is installed separately, once: run `npm install` inside the installed package's `companion/` directory (`$DSH_HOME/profiles/<profile>/node_modules/dsh-plan-assistant/companion` — it downloads Electron, about 270 MB), then restart DSH. Without the companion everything else works, and reminders still show as panel banners.
+**Turn on `Alt+Space` quick capture and the desktop notification cards.** Both come from a native program of about 3 MB (Tauri 2 plus the WebView the operating system ships: WebView2 is part of Windows 11 and preinstalled on most Windows 10 machines). It is published as five platform packages — `dsh-plan-assistant-shell-win32-x64`, `-darwin-arm64`, `-darwin-x64`, `-linux-x64` and `-linux-arm64` — listed in the plugin's `optionalDependencies`, so installing the plugin brings exactly the one matching your system: no Node, no `npm install`, no Electron download. Restart DSH after installing and `Alt+Space` works.
+
+The plugin's status reports which backend is in use through its `backend` field: `shell` is the native program, `electron` the development fallback (see `companion/README.md`). While a platform package is not published yet, or on a platform without one, the `companionExecutable` config row can point at a binary you built yourself (`cd shell/src-tauri && cargo build --release`, the result is under `target/release/`); without either, everything else works as usual and reminders still show as panel banners.
 
 More ways to install:
 
@@ -83,7 +85,7 @@ More ways to install:
 
 **From a tarball or a local directory.** Download the `.tgz` attached to a [GitHub Release](https://github.com/Teletes/dsh-plan-assistant/releases), or run `npm pack`, then install it through `plugin_manager` `install_bundle` with the tarball path as the target, or use **Plugins › Add plugin** for a local directory.
 
-A release published less than 24 hours ago may not resolve yet; name the version explicitly, for example `dsh plugin add dsh-plan-assistant@1.6.2`.
+A release published less than 24 hours ago may not resolve yet; name the version explicitly, for example `dsh plugin add dsh-plan-assistant@1.7.0`.
 
 </details>
 
@@ -106,7 +108,7 @@ Settings live in the plugin's row config (**Plugins › Plan assistant**). The d
 | ------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hotkey`                 | `Alt+Space` | Global hotkey of the quick-capture window.                                                                                                           |
 | `companion`              | `true`      | Start the Electron companion (quick capture and notification cards).                                                                                 |
-| `companionExecutable`    | —           | Path to a custom Electron binary.                                                                                                                    |
+| `companionExecutable`    | —           | Path to a custom quick-capture program; takes precedence over the native shell installed with the plugin. The `PLAN_QUICK_SHELL` environment variable does the same. |
 | `defaultRemindOffsetMin` | `0`         | Reminder offset for new timed todos; `0` = at the time, `null` = no default reminder.                                                                |
 | `quietHours`             | —           | `{ "from": "22:00", "to": "08:00" }` — reminders inside the window wait for its end.                                                                 |
 | `snoozeMinutes`          | `10`        | How long "Postpone 10 min" postpones.                                                                                                                |
@@ -145,7 +147,7 @@ Everything stays on this machine: one JSON file at `$DSH_HOME/storages/plan-assi
 The repository root is the package; `npm pack --dry-run` lists the published files.
 
 ```sh
-npm test                            # node --test — 191 checks
+npm test                            # node --test — 194 checks
 node testkit/stats-render-smoke.mjs # renders the Stats tab's views
 node testkit/quick-smoke.mjs        # quick-capture window with the real companion and a fake Host
 node testkit/toast-smoke.mjs        # reminder notification cards
@@ -154,7 +156,7 @@ node testkit/quick-shot.mjs         # refresh the two quick-capture README scree
 companion\node_modules\electron\dist\electron.exe testkit\kbd-focus-smoke.cjs   # the shortcuts' focus mechanics in a real browser
 ```
 
-The two companion smoke tests, the keyboard focus smoke and the quick-capture screenshot script need the Electron binary from `companion/` (the `npm install` above).
+The two companion smoke tests use the Electron binary from `companion/` by default; set `PLAN_QUICK_TEST_SHELL=<executable>` to drive the native shell instead (for example `PLAN_QUICK_TEST_SHELL=shell/src-tauri/target/release/dsh-plan-assistant-shell.exe`) and check the same page through WebView2's DevTools protocol. The keyboard focus smoke and the quick-capture screenshot script still need Electron (the `npm install` above). Building, verifying and packing the native shell is described in [shell/README.md](shell/README.md).
 
 ## License
 

@@ -6,3 +6,9 @@ node_modules/
 .DS_Store
 Thumbs.db
 __pycache__/
+
+# The native shell's build tree and the packed platform packages.
+shell/src-tauri/target/
+shell/src-tauri/gen/
+shell/*.log
+dist/

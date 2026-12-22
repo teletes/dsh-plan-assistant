@@ -3,11 +3,13 @@
  *
  * The DSH Host cannot open windows or grab OS-level hotkeys, so this module
  * does the two things it can: serve the standalone quick page from the
- * Host's own loopback origin, and launch the companion Electron program.
- * The companion owns the hotkey and the window; the page it shows talks to
- * the plan store through the existing `/api/plan-assistant/*` routes with
- * the cookie its auth navigation minted (`ctx.connection.authenticatedUrl`,
- * accepted only at `GET /`).
+ * Host's own loopback origin, and launch the companion program — the native
+ * Tauri shell (`shell/`, a few MB, installed with the plugin as
+ * `dsh-plan-assistant-shell-<platform>`), or Electron on a development
+ * machine (`companion/`). The companion owns the hotkey and the window; the
+ * page it shows talks to the plan store through the existing
+ * `/api/plan-assistant/*` routes with the cookie its auth navigation minted
+ * (`ctx.connection.authenticatedUrl`, accepted only at `GET /`).
  *
  * Two mounts, so a problem in one never takes the other down:
  * - `mountQuickPage` needs only `webServer`: the page, its assets, and the
@@ -18,20 +20,23 @@
  * `launchCompanion` for why not `ctx.subprocess`). Control channel: the Host
  * listens on a named pipe (a Unix socket elsewhere) and the companion
  * connects back; commands are ndjson Host → companion, events ndjson
- * companion → Host on stdout (see companion/main.js for why stdin is not
- * used).
+ * companion → Host on stdout (the same protocol for both backends; see
+ * shell/src-tauri/src/channel.rs and companion/main.js).
  *
  * The module is pure about its collaborators — a fake webServer /
  * connection / spawn drives it in test/quick-host.test.js exactly as the
  * Host does.
  */
 import { readFileSync, existsSync, appendFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { createInterface } from 'node:readline'
 import { createServer } from 'node:net'
 import { spawn as spawnProcess } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+
+const require = createRequire(import.meta.url)
 
 /** The quick page, served from the same origin as the GUI. */
 export const QUICK_PAGE_PATH = '/plan-assistant/quick'
@@ -130,12 +135,14 @@ export function quickConfig(config) {
 /**
  * The status both halves report on and the status route serves:
  * `page` (the page routes) and `phase` (the companion), plus the hotkey and
- * the last message. `notify` is the companion's reminder-toast capability as
- * it reported it (`supported`, `actions`), which the panel reads to decide
- * whether it must fall back to browser notifications.
+ * the last message. `backend` names what was launched (`shell` = the native
+ * Tauri shell, `electron` = the development fallback). `notify` is the
+ * companion's reminder-toast capability as it reported it (`supported`,
+ * `actions`), which the panel reads to decide whether it must fall back to
+ * browser notifications.
  */
 export function createQuickStatus(config) {
-  return { page: 'pending', phase: 'starting', hotkey: quickConfig(config).hotkey, message: null, detail: null, generation: 0, events: [], pageState: null, notify: { supported: false, actions: false, native: false, channel: 'window', error: null } }
+  return { page: 'pending', phase: 'starting', backend: null, hotkey: quickConfig(config).hotkey, message: null, detail: null, generation: 0, events: [], pageState: null, notify: { supported: false, actions: false, native: false, channel: 'window', error: null } }
 }
 
 /** Append one lifecycle event to the status timeline (bounded). */
@@ -144,18 +151,75 @@ function record(status, event, extra) {
   if (status.events.length > 30) status.events.splice(0, status.events.length - 30)
 }
 
+/** Platform id of the native shell package for this machine, or null when none matches. */
+export function shellPlatformId(platform = process.platform, arch = process.arch) {
+  const os = platform === 'win32' || platform === 'darwin' || platform === 'linux' ? platform : null
+  const cpu = arch === 'x64' || arch === 'arm64' ? arch : null
+  return os !== null && cpu !== null ? `${os}-${cpu}` : null
+}
+
+/** The native shell package name for a platform id (`dsh-plan-assistant-shell-win32-x64`). */
+export function shellPackageName(platformId) {
+  return `dsh-plan-assistant-shell-${platformId}`
+}
+
+/** The executable inside a native shell package directory, per platform. */
+export function shellExecutable(shellDir, platform = process.platform) {
+  if (platform === 'darwin') {
+    const bundled = path.join(shellDir, 'dsh-plan-assistant-shell.app', 'Contents', 'MacOS', 'dsh-plan-assistant-shell')
+    if (existsSync(bundled)) return bundled
+  }
+  return path.join(shellDir, platform === 'win32' ? 'dsh-plan-assistant-shell.exe' : 'dsh-plan-assistant-shell')
+}
+
 /**
- * The command that launches the companion from a package directory: the
- * Electron binary the companion's own node_modules provides, with the app
- * directory as its argument. Null when Electron has not been installed there.
- * @param packageDir - the plugin's package directory.
- * @param platform - `process.platform`, injectable for tests.
+ * Locate the native shell package installed next to this plugin: resolved
+ * from this module's own location so npm's nested and pnpm's hoisted layouts
+ * both work (the way dsh-mobile-plugin finds its shell). Null when the
+ * package for this platform is not installed.
+ * @param resolve - `require.resolve`, injectable for tests.
  */
-export function companionCommand(packageDir, platform = process.platform) {
+export function resolveShellPackage(platformId = shellPlatformId(), resolve = require.resolve) {
+  if (platformId === null) return null
+  const name = shellPackageName(platformId)
+  try {
+    const manifest = resolve(`${name}/package.json`)
+    const executable = shellExecutable(path.dirname(manifest))
+    return existsSync(executable) ? executable : null
+  } catch (_error) {
+    return null
+  }
+}
+
+/**
+ * The command that launches the companion from a package directory, best
+ * first: an explicit executable (the `companionExecutable` config row or the
+ * `PLAN_QUICK_SHELL` environment variable), then the native shell package
+ * installed with the plugin (a few MB, no download), then the Electron binary
+ * the companion's own node_modules provides (development machines). Each
+ * result names its `backend` so the status route can tell them apart. Null
+ * when nothing is available.
+ * @param packageDir - the plugin's package directory.
+ * @param options - `{ executable?, platform?, arch?, resolve?, env? }`; `executable`
+ *   overrides the lookup, the rest are injectable for tests.
+ */
+export function companionCommand(packageDir, options = {}) {
+  const platform = options.platform ?? process.platform
+  const arch = options.arch ?? process.arch
+  const env = options.env ?? process.env
+  const explicit = typeof options.executable === 'string' && options.executable.trim() !== ''
+    ? options.executable.trim()
+    : typeof env.PLAN_QUICK_SHELL === 'string' && env.PLAN_QUICK_SHELL.trim() !== '' ? env.PLAN_QUICK_SHELL.trim() : null
+  if (explicit !== null) {
+    if (existsSync(explicit)) return { argv: [explicit], cwd: path.dirname(explicit), backend: 'shell', executable: explicit }
+    return null
+  }
+  const shell = resolveShellPackage(shellPlatformId(platform, arch), options.resolve ?? require.resolve)
+  if (shell !== null) return { argv: [shell], cwd: path.dirname(shell), backend: 'shell', executable: shell }
   const companionDir = path.join(packageDir, 'companion')
   const binary = path.join(companionDir, 'node_modules', 'electron', 'dist', platform === 'win32' ? 'electron.exe' : 'electron')
   if (!existsSync(binary)) return null
-  return { argv: [binary, companionDir], cwd: companionDir }
+  return { argv: [binary, companionDir], cwd: companionDir, backend: 'electron', executable: binary }
 }
 
 /** One static file from the package, read per request so edits show up on reload. */
@@ -251,13 +315,19 @@ export function mountQuickCompanion(scope, options) {
     return idle
   }
   try {
-    const command = options.command !== undefined ? options.command : companionCommand(packageDir)
+    const command = options.command !== undefined ? options.command : companionCommand(packageDir, { executable: config.companionExecutable ?? undefined })
     if (command === null) {
-      settle('missing', { message: 'companion Electron is not installed: run `npm install` inside companion/' })
+      const platformId = shellPlatformId()
+      settle('missing', {
+        message: platformId === null
+          ? 'quick capture has no companion for this platform (' + process.platform + '-' + process.arch + ')'
+          : 'the native quick-capture shell is not installed (dsh-plan-assistant-shell-' + platformId + '); reinstall the plugin or set companionExecutable',
+      })
       record(status, 'missing')
-      logger.warn('plan-assistant quick capture: companion Electron is not installed (run npm install inside companion/)')
+      logger.warn('plan-assistant quick capture: ' + status.message)
       return idle
     }
+    settle('starting', { backend: command.backend ?? null })
     let origin
     try {
       origin = (scope.webServer ?? owner.webServer).getOrigin()

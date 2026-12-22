@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>快速记录 · 计划助手</title>
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: grid; place-items: center;
+    background: #ffffff; color: #6b7280;
+    font: 13px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; user-select: none;
+  }
+  @media (prefers-color-scheme: dark) { body { background: #1f1f22; color: #9aa1af; } }
+  .loading { opacity: .8; }
+</style>
+</head>
+<body>
+  <div class="loading" id="state">加载中…</div>
+  <script>
+    // The Host's `auth` command navigates this window to the quick page; the
+    // placeholder only shows before that and when the Host cannot be reached.
+    (function () {
+      var params = new URLSearchParams(location.search);
+      var error = params.get('error');
+      if (error) document.getElementById('state').textContent = error;
+    })();
+  </script>
+</body>
+</html>
