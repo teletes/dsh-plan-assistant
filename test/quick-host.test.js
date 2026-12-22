@@ -16,9 +16,10 @@ import { createConnection } from 'node:net'
 import { EventEmitter } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import {
-  mountQuick, mountQuickCompanion, companionCommand, quickConfig, channelEndpoint, companionEnvironment, createQuickStatus,
+  mountQuick, mountQuickCompanion, mountQuickPage, companionCommand, quickConfig, channelEndpoint, companionEnvironment, createQuickStatus,
   shellPlatformId, shellPackageName, resolveShellPackage,
   QUICK_PAGE_PATH, QUICK_STATUS_PATH, QUICK_ASSETS, CHANNEL_ENV, HOTKEY_ENV,
+  registerQuickAuth, carriesQuickAuth, QUICK_AUTH_QUERY, QUICK_AUTH_COOKIE,
 } from '../quick-host.js'
 
 const bundleDir = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -403,6 +404,95 @@ test('a missing companion install reports it instead of launching', () => {
     world.dispose()
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('carriesQuickAuth matches the one-time query token and its cookie, nothing else', () => {
+  const secret = 'S'
+  assert.equal(carriesQuickAuth({ url: 'http://127.0.0.1:58909' + QUICK_PAGE_PATH + '?' + QUICK_AUTH_QUERY + '=' + secret }, secret), true)
+  assert.equal(carriesQuickAuth({ url: '/plan-assistant/quick?' + QUICK_AUTH_QUERY + '=' + secret }, secret), true)
+  assert.equal(carriesQuickAuth({ url: '/plan-assistant/quick?' + QUICK_AUTH_QUERY + '=other' }, secret), false)
+  assert.equal(carriesQuickAuth({ headers: new Headers({ cookie: QUICK_AUTH_COOKIE + '=' + secret + '; other=x' }) }, secret), true)
+  assert.equal(carriesQuickAuth({ headers: { cookie: 'other=x; ' + QUICK_AUTH_COOKIE + '=' + secret } }, secret), true)
+  assert.equal(carriesQuickAuth({ headers: { cookie: QUICK_AUTH_COOKIE + '=other' } }, secret), false)
+  assert.equal(carriesQuickAuth({ headers: {} }, secret), false)
+  assert.equal(carriesQuickAuth({}, secret), false)
+  assert.equal(carriesQuickAuth(null, secret), false)
+})
+
+test('registerQuickAuth mints one secret and one owner Peer, and re-registration keeps them stable', () => {
+  const world = fakeScope()
+  const providers = []
+  const peer = { signal: { aborted: false } }
+  const scope = {
+    connection: {
+      createPeer: (options) => {
+        assert.deepEqual(options, { principal: { kind: 'owner' }, interactions: 'none' })
+        return peer
+      },
+      authentication: { register: (provider) => { providers.push(provider); return () => {} } },
+    },
+  }
+  const holder = { secret: null, peer: null }
+  registerQuickAuth(scope, holder, { logger: world.scope.logger })
+  assert.match(holder.secret, /^[0-9a-f-]{36}$/)
+  assert.equal(holder.peer, peer)
+  registerQuickAuth(scope, holder, { logger: world.scope.logger })
+  assert.equal(providers.length, 2, 'a fiber re-activation registers the provider again')
+  assert.equal(holder.peer, peer, 'the second registration reuses the secret and the Peer')
+  const provider = providers[0]
+  assert.equal(provider.authenticate({ url: '/plan-assistant/quick?' + QUICK_AUTH_QUERY + '=' + holder.secret }), peer)
+  assert.equal(provider.authenticate({ headers: { cookie: QUICK_AUTH_COOKIE + '=' + holder.secret } }), peer)
+  assert.equal(provider.authenticate({ headers: { cookie: 'session=other' } }), undefined)
+  peer.signal.aborted = true
+  assert.equal(provider.authenticate({ url: '/plan-assistant/quick?' + QUICK_AUTH_QUERY + '=' + holder.secret }), undefined, 'a disposed Peer admits nothing')
+})
+
+test('registerQuickAuth is a no-op where authenticatedUrl exists or neither mechanism does', () => {
+  const world = fakeScope()
+  const holder = { secret: null, peer: null }
+  registerQuickAuth({ connection: { authenticatedUrl: () => 'u' } }, holder, { logger: world.scope.logger })
+  assert.equal(holder.secret, null, 'the legacy flow needs no provider')
+  registerQuickAuth({ connection: {} }, holder, { logger: world.scope.logger })
+  assert.equal(holder.secret, null)
+  registerQuickAuth({ connection: { createPeer: () => ({ signal: { aborted: false } }) } }, holder, { logger: world.scope.logger })
+  assert.equal(holder.secret, null, 'without the registry there is nothing to register')
+})
+
+test('the quick page exchanges its one-time query token for a cookie', async () => {
+  const world = fakeScope()
+  const quickAuth = { secret: 'S', peer: { signal: { aborted: false } } }
+  mountQuickPage(world.scope, { packageDir: bundleDir, status: createQuickStatus({}), quickAuth, logger: world.scope.logger })
+  const page = world.routes.get(QUICK_PAGE_PATH)
+  const tokenized = await page.resource(new Request('http://127.0.0.1:58909' + QUICK_PAGE_PATH + '?' + QUICK_AUTH_QUERY + '=S'))
+  assert.equal(tokenized.status, 200)
+  assert.match(tokenized.headers.get('set-cookie'), new RegExp('^' + QUICK_AUTH_COOKIE + '=S;'))
+  const plain = await page.resource(new Request('http://127.0.0.1:58909' + QUICK_PAGE_PATH))
+  assert.equal(plain.headers.get('set-cookie'), null, 'a request without the token mints no cookie')
+  const wrong = await page.resource(new Request('http://127.0.0.1:58909' + QUICK_PAGE_PATH + '?' + QUICK_AUTH_QUERY + '=other'))
+  assert.equal(wrong.headers.get('set-cookie'), null, 'a wrong token mints no cookie')
+  world.dispose()
+})
+
+test('a provider-capable connection delivers the tokenized page URL over the channel', async () => {
+  const world = fakeScope()
+  const quickAuth = { secret: null, peer: null }
+  const peer = { signal: { aborted: false } }
+  world.scope.connection = {
+    createPeer: () => peer,
+    authentication: { register: () => () => {} },
+  }
+  registerQuickAuth(world.scope, quickAuth, { logger: world.scope.logger })
+  const endpoint = channelEndpoint()
+  mountQuick(world.scope, { packageDir: bundleDir, config: {}, quickAuth, logger: world.scope.logger, command: { argv: ['x'], cwd: bundleDir }, endpoint, spawn: world.spawn })
+  const lines = await connectAndRead(endpoint)
+  const message = JSON.parse(lines[0])
+  assert.deepEqual(message, {
+    type: 'auth',
+    url: 'http://127.0.0.1:58909' + QUICK_PAGE_PATH + '?' + QUICK_AUTH_QUERY + '=' + quickAuth.secret,
+    page: 'http://127.0.0.1:58909' + QUICK_PAGE_PATH,
+  })
+  assert.equal(world.launches.length, 1)
+  world.dispose()
 })
 
 test('a companion exit or spawn failure lands in the status, with the stderr tail on exit', async () => {

@@ -55,6 +55,10 @@ export const CHANNEL_ENV = 'PLAN_QUICK_CHANNEL'
 export const HOTKEY_ENV = 'PLAN_QUICK_HOTKEY'
 /** Activation failures also land here, for a Host whose logs are not reachable. */
 export const DEBUG_LOG = path.join(os.tmpdir(), 'plan-assistant-quick.log')
+/** The quick page's own credential (dsh 0.2.2-rc.2 and later): a one-time
+ * query token on the page URL, exchanged for a cookie by the page route. */
+export const QUICK_AUTH_QUERY = 'quickAuth'
+export const QUICK_AUTH_COOKIE = 'plan-assistant-quick'
 /** How much of the companion's stderr the Host keeps for a failure report. */
 const STDERR_TAIL_BYTES = 8 * 1024
 
@@ -270,6 +274,95 @@ function reportFailure(status, half, error, logger) {
 }
 
 /**
+ * Whether one trust request carries this plugin instance's quick-page
+ * credential: the one-time query token on the page URL (the shell's first
+ * navigation) or the cookie that navigation's response set for the requests
+ * that follow.
+ * @param request - a ConnectionTrustRequest (`{ headers, url? }`).
+ */
+export function carriesQuickAuth(request, secret) {
+  if (typeof request !== 'object' || request === null) return false
+  if (typeof request.url === 'string' && request.url !== '') {
+    try {
+      if (new URL(request.url, 'http://dsh.invalid').searchParams.get(QUICK_AUTH_QUERY) === secret) return true
+    } catch (_error) { /* not URL-shaped: fall through to the cookie */ }
+  }
+  const headers = request.headers
+  const cookie = typeof headers?.get === 'function' ? headers.get('cookie') : headers?.cookie
+  return typeof cookie === 'string' && cookie.split(';').some((part) => part.trim() === QUICK_AUTH_COOKIE + '=' + secret)
+}
+
+/**
+ * The quick page's own credential where `connection.authenticatedUrl` no
+ * longer exists (removed from the connection service in dsh 0.2.2-rc.2):
+ * one secret minted per plugin instance, an owner Peer created through
+ * `connection.createPeer`, and a provider registered through
+ * `connection.authentication` that admits requests carrying the secret.
+ * Register on every fiber activation — the credential registry is recreated
+ * whenever the connection service is re-provided — while `holder` keeps one
+ * stable secret for the companion already running with its cookie. A no-op
+ * where `authenticatedUrl` still exists (that flow needs no provider) or
+ * where neither mechanism is available.
+ * @param scope - an injected Cordis scope providing `connection`.
+ * @param holder - `{ secret: string | null, peer: PeerScope | null }`, shared
+ * with `mountQuickPage` (which exchanges the query token for its cookie) and
+ * `mountQuickCompanion` (which builds the tokenized page URL from it).
+ * @returns a disposer withdrawing this registration.
+ */
+export function registerQuickAuth(scope, holder, options = {}) {
+  const logger = options.logger ?? console
+  const connection = scope.connection
+  if (typeof connection?.authenticatedUrl === 'function') return () => {}
+  if (typeof connection?.createPeer !== 'function') return () => {}
+  const registry = quickAuthRegistry(scope, connection, options)
+  if (registry === null) return () => {}
+  let peer = holder.peer
+  if (holder.peer === null) {
+    try {
+      peer = connection.createPeer({ principal: { kind: 'owner' }, interactions: 'none' })
+    } catch (error) {
+      logger.warn('plan-assistant quick capture: creating the quick-page Peer failed: ' + (error instanceof Error ? error.message : String(error)))
+      return () => {}
+    }
+    holder.peer = peer
+  }
+  if (holder.secret === null) holder.secret = randomUUID()
+  const secret = holder.secret
+  const registered = registry.register({
+    authenticate: (request) => (peer !== null && !peer.signal.aborted && carriesQuickAuth(request, secret) ? peer : undefined),
+  })
+  return () => {
+    try {
+      const withdrawal = registered()
+      if (withdrawal !== undefined && typeof withdrawal.catch === 'function') withdrawal.catch(() => {})
+    } catch (_error) { /* the registry went away with its fiber */ }
+  }
+}
+
+/**
+ * The credential registry, without a nested inject declaration:
+ * `connection.authentication` is its own service key whose direct member
+ * access throws unless the caller injects it, so it is resolved as an
+ * optional service first (`ctx.get`, undefined on hosts without it) and
+ * through the connection service's member only where that is a plain object
+ * (tests, older hosts).
+ */
+function quickAuthRegistry(scope, connection, options) {
+  const root = options.root ?? scope
+  if (typeof root.get === 'function') {
+    try {
+      const direct = root.get('connection.authentication')
+      if (direct !== undefined && direct !== null && typeof direct.register === 'function') return direct
+    } catch (_error) { /* not available in this composition */ }
+  }
+  try {
+    const nested = connection?.authentication
+    if (nested !== undefined && typeof nested.register === 'function') return nested
+  } catch (_error) { /* the nested member needs its own inject on this host */ }
+  return null
+}
+
+/**
  * The page half: the quick page, its assets and the status route, on a
  * scope that provides `webServer`. Returns the disposer.
  * @param scope - an injected Cordis scope (`scope.effect` registers effects).
@@ -277,10 +370,28 @@ function reportFailure(status, half, error, logger) {
  */
 export function mountQuickPage(scope, options) {
   const { packageDir, status, logger = console } = options
+  const quickAuth = options.quickAuth ?? { secret: null, peer: null }
   try {
     scope.effect(() => {
+      const page = fileResource(packageDir, 'quick/page.html', 'text/html; charset=utf-8', logger)
       const disposers = [
-        scope.webServer.register({ kind: 'exact', path: QUICK_PAGE_PATH, resource: fileResource(packageDir, 'quick/page.html', 'text/html; charset=utf-8', logger) }),
+        scope.webServer.register({
+          kind: 'exact',
+          path: QUICK_PAGE_PATH,
+          // The shell's first navigation carries the one-time query token;
+          // its response sets the cookie every later request authenticates
+          // with (see registerQuickAuth).
+          resource: async (request, peer) => {
+            const response = await page(request, peer)
+            if (quickAuth.secret !== null && carriesQuickAuth(request ?? {}, quickAuth.secret)) {
+              // The cookie is `HttpOnly`: only the HTTP layer needs it. The
+              // shell's own cookie probe on macOS never sees it (wry), which
+              // only costs one harmless timeline line per launch.
+              response.headers.append('set-cookie', QUICK_AUTH_COOKIE + '=' + quickAuth.secret + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000')
+            }
+            return response
+          },
+        }),
         scope.webServer.register({
           kind: 'exact',
           path: QUICK_STATUS_PATH,
@@ -317,6 +428,7 @@ export function mountQuickCompanion(scope, options) {
   // the scope itself for tests and the smoke harness.
   const owner = options.owner ?? scope
   const config = quickConfig(options.config)
+  const quickAuth = options.quickAuth ?? { secret: null, peer: null }
   const generation = ++status.generation
   const settle = (phase, patch = {}) => Object.assign(status, { phase, ...patch })
   const idle = { status, send: () => false }
@@ -353,19 +465,39 @@ export function mountQuickCompanion(scope, options) {
     // auth service is resolved through it at the moment it is used.
     const connectionOf = () => {
       const root = owner ?? scope
-      const service = typeof root.get === 'function' ? root.get('connection') : undefined
-      if (service !== undefined && service !== null && typeof service.authenticatedUrl === 'function') return service
-      try {
-        const scoped = scope.connection
-        return typeof scoped?.authenticatedUrl === 'function' ? scoped : undefined
-      } catch (_error) {
-        return undefined
+      let service
+      if (typeof root.get === 'function') {
+        try { service = root.get('connection') } catch (_error) { service = undefined }
       }
+      if (service === undefined || service === null) {
+        try { service = scope.connection } catch (_error) { service = undefined }
+      }
+      return service === undefined || service === null ? null : service
     }
-    if (connectionOf() === undefined) {
-      settle('missing', { message: 'the connection service cannot mint an authenticated URL' })
+    /**
+     * The auth URL for the quick page, through whichever mechanism this DSH
+     * version offers: `connection.authenticatedUrl` (before dsh 0.2.2-rc.2)
+     * or the plugin's own one-time query token (later versions, where the
+     * connection service no longer mints URLs; see registerQuickAuth).
+     */
+    const authMechanism = () => {
+      const service = connectionOf()
+      if (service === null) return null
+      if (typeof service.authenticatedUrl === 'function') return 'legacy'
+      if (quickAuth.secret !== null) return 'provider'
+      return null
+    }
+    if (authMechanism() === null) {
+      settle('missing', { message: 'the connection service can neither mint an authenticated URL nor register the quick-page credential' })
       record(status, 'missing', { message: status.message })
       return idle
+    }
+    const mintAuthUrl = () => {
+      const service = connectionOf()
+      if (service === null) throw new Error('the connection service is not available yet')
+      if (typeof service.authenticatedUrl === 'function') return service.authenticatedUrl(origin + '/')
+      if (quickAuth.secret !== null) return origin + QUICK_PAGE_PATH + '?' + QUICK_AUTH_QUERY + '=' + quickAuth.secret
+      throw new Error('the connection service can neither mint an authenticated URL nor register the quick-page credential')
     }
     // The control channel: this process listens, the companion connects back
     // (an Electron main process cannot read a piped stdin on Windows).
@@ -396,9 +528,7 @@ export function mountQuickCompanion(scope, options) {
     const deliverAuth = (connection) => {
       let url
       try {
-        const service = connectionOf()
-        if (service === undefined) throw new Error('the connection service is not available yet')
-        url = service.authenticatedUrl(origin + '/')
+        url = mintAuthUrl()
       } catch (error) {
         authAttempts += 1
         status.message = 'waiting for the connection auth: ' + (error instanceof Error ? error.message : String(error))
@@ -548,8 +678,9 @@ export function mountQuickCompanion(scope, options) {
  */
 export function mountQuick(scope, options) {
   const status = options.status ?? createQuickStatus(options.config)
-  mountQuickPage(scope, { ...options, status })
-  const companion = mountQuickCompanion(scope, { ...options, status })
+  const quickAuth = options.quickAuth ?? { secret: null, peer: null }
+  mountQuickPage(scope, { ...options, quickAuth, status })
+  const companion = mountQuickCompanion(scope, { ...options, quickAuth, status })
   return { status, send: companion.send }
 }
 

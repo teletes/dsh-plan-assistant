@@ -44,7 +44,7 @@ import { createStore } from './store.js'
 import { planToolDefinition } from './tool.js'
 import { itemsRoute, eventsRoute, statsRoute } from './routes.js'
 import { activityOfEvent, createStreamCounter } from './activity.js'
-import { mountQuickPage, mountQuickCompanion, createQuickStatus } from './quick-host.js'
+import { mountQuickPage, mountQuickCompanion, createQuickStatus, registerQuickAuth } from './quick-host.js'
 import { createReminderDispatcher, reminderConfig } from './reminders.js'
 
 /** Registered route below the shared `/api` channel: the panel's data. */
@@ -150,6 +150,12 @@ export function apply(ctx, config) {
   })
   const deps = { schedule: undefined, sessionController: undefined, companionSend: undefined, dispatcher: undefined }
   const quickStatus = createQuickStatus(config)
+  // The quick page's own credential on dsh 0.2.2-rc.2 and later, where the
+  // connection service no longer mints authenticated URLs: filled by
+  // registerQuickAuth below, shared with the page routes (which exchange the
+  // query token for a cookie) and the companion mount (which builds the
+  // tokenized page URL from it).
+  const quickAuth = { secret: null, peer: null }
   ctx.inject(['tools'], (scope) => {
     scope.effect(() => scope.tools.register(definePlanTool(store, deps)), 'plan-assistant: plan tool')
   })
@@ -197,13 +203,19 @@ export function apply(ctx, config) {
   // instead of taking the other half down.
   ctx.inject(['webServer'], (scope) => {
     const logger = quickLogger(scope)
-    scope.effect(() => mountQuickPage(scope, { packageDir: PACKAGE_DIR, status: quickStatus, logger }), 'plan-assistant: quick page routes')
+    scope.effect(() => mountQuickPage(scope, { packageDir: PACKAGE_DIR, status: quickStatus, quickAuth, logger }), 'plan-assistant: quick page routes')
   })
   // The companion is launched once the auth service is available, but it is
   // owned by the plugin's own effect scope: a later re-provision of that
   // service restarts this injected fiber, and must not kill a running window.
   let companionMounted = false
   ctx.inject(['webServer', 'connection'], (scope) => {
+    // The credential registry is recreated whenever the connection service is
+    // re-provided, so the provider is registered on every activation of this
+    // fiber; the holder keeps one stable secret for the companion that
+    // already runs with its cookie. A no-op where connection.authenticatedUrl
+    // still exists (see registerQuickAuth).
+    scope.effect(() => registerQuickAuth(scope, quickAuth, { logger: quickLogger(scope), root: ctx }), 'plan-assistant: quick page credential')
     if (companionMounted) return
     companionMounted = true
     const logger = quickLogger(scope)
@@ -212,6 +224,7 @@ export function apply(ctx, config) {
         packageDir: PACKAGE_DIR,
         config,
         status: quickStatus,
+        quickAuth,
         logger,
         owner: ctx,
         // A toast's buttons complete or snooze the todos it named; a click
