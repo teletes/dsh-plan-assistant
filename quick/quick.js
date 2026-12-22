@@ -582,7 +582,7 @@ function renderChip(chip) {
     h('button', { type: 'button', 'aria-label': '×', onClick: () => removeChip(chip.key) }, icon('x')))
 }
 
-/** "1:23" for a duration in seconds, the panel's clock. */
+/** "1:23" for a duration in milliseconds, the panel's clock. */
 function formatClock(ms) {
   const seconds = Math.max(0, Math.floor(ms / 1000))
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
@@ -718,7 +718,7 @@ function renderGenLive(record) {
     h('div', { class: 'gen-live-main' },
       h('div', { class: 'gen-live-head' },
         h('span', { class: 'gen-live-label' }, h('span', { class: 'gen-live-text', 'data-gen-head': record.id }, head), waiting === null ? activityGlyph(latest) : null),
-        h('span', { class: 'gen-live-time num', 'data-gen-clock': record.id }, t('gen.elapsed', { time: formatClock(elapsed) })),
+        h('span', { class: 'gen-live-time num', 'data-gen-clock': record.id }, t('gen.elapsed', { time: formatClock(elapsed * 1000) })),
       ),
       activity.length > 1 ? h('ul', { class: 'trail', 'aria-label': t('gen.activity.trail') },
         activity.slice(0, -1).reverse().slice(0, GEN_TRAIL_ROWS).map((entry) => h('li', { class: 'trail-row' },

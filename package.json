@@ -46,6 +46,7 @@
     "docs/DETAIL.zh.md",
     "docs/preview.svg",
     "docs/screenshots/*.png",
+    "screenshots.json",
     "quick",
     "companion/main.js",
     "companion/preload.js",

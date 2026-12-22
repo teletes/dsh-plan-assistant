@@ -141,9 +141,10 @@ test('a pre-v12 file backfills its done todos (list and trash) into the ledger e
       { id: 'open', text: 'open', due: at(19), done: false, createdAt: 1 },
       { id: 'reopened', text: 'reopened', due: at(14), done: false, createdAt: 1 },
     ],
+    // Deleted an hour ago: the trash keeps seven days against the real clock, so a fixed date would one day be pruned on load.
     trash: [
-      { kind: 'todo', record: { id: 'done2', text: 'done in trash', due: at(13), done: true, doneAt: at(13, 9), createdAt: 1 }, deletedAt: at(14, 16) },
-      { kind: 'todo', record: { id: 'open2', text: 'open in trash', due: at(13), done: false, createdAt: 1 }, deletedAt: at(14, 16) },
+      { kind: 'todo', record: { id: 'done2', text: 'done in trash', due: at(13), done: true, doneAt: at(13, 9), createdAt: 1 }, deletedAt: Date.now() - 3600 * 1000 },
+      { kind: 'todo', record: { id: 'open2', text: 'open in trash', due: at(13), done: false, createdAt: 1 }, deletedAt: Date.now() - 3600 * 1000 },
     ],
   }))
   const store = createStore(file, path.join(dir, 'no-legacy.json'))

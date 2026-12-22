@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The README now presents the `Alt+Space` quick-capture window as a feature of its own — two screenshots (`docs/screenshots/quick-capture.png`, `quick-plan.png`, captured by `testkit/quick-shot.mjs`), a dedicated section, a quick-start step, and the companion's one-time `npm install` moved out of the folded install notes. Both screenshots are declared in `screenshots.json`, which is part of the npm tarball now.
+
+### Fixed
+
+- The quick-capture window's "elapsed" clock stayed at `0:00` for the first sixteen minutes of a plan generation: it was given seconds where milliseconds were expected. `testkit/quick-smoke.mjs` checks the clock against a generation that started two minutes earlier.
+- A statistics test fixed its trash entries to calendar dates, so the store's seven-day trash retention dropped them on load once that date had passed; the entries are deleted "an hour ago" now.
+
 ## [1.6.1] - 2026-12-20
 
 ### Fixed

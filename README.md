@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-%E2%89%A5%200.2.2--rc.5-4176e6)](https://github.com/deepseek-ai/deepseek-harness)
 
-**A plan and to-do panel for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) sidebar — plus an agent that plans with you.** Type one line to schedule a task, drag it to another day to move it, turn a goal into a step-by-step plan, and get reminded even while the window is closed.
+**A plan and to-do panel for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) sidebar — plus an agent that plans with you.** Type one line to schedule a task, drag it to another day to move it, turn a goal into a step-by-step plan, and get reminded even while the window is closed. Press `Alt+Space` in any application to jot something down.
 
 [中文说明](README.zh.md) · [Full feature reference](docs/DETAIL.md) · [Changelog](CHANGELOG.md)
 
@@ -27,20 +27,40 @@
 | [![Stats tab](docs/screenshots/stats.png)](docs/screenshots/stats.png)                  | [![All tab](docs/screenshots/all.png)](docs/screenshots/all.png)                                    |
 | Completion statistics for the week, month or year: rates, streaks, trends and insights. | Every todo with search, filters, markdown / JSON import, ICS / JSON export and a recoverable trash. |
 
+| **Capture anywhere · `Alt+Space`**                                                                                | **Capture anywhere · drafting a plan**                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| [![The quick-capture window opened from any application with Alt+Space](docs/screenshots/quick-capture.png)](docs/screenshots/quick-capture.png) | [![The quick-capture window in Plan mode, following the plan generator](docs/screenshots/quick-plan.png)](docs/screenshots/quick-plan.png) |
+| A small window summoned from any application with `Alt+Space`: type a line, see it parsed into removable chips, press Enter to save — with a compact Today list below. | Switch to **Plan**, type a goal and press Enter: the window follows the generator's progress live; the draft is confirmed in the panel before anything is written. |
+
 ## What you can do with it
 
 - **Plan the day in one line.** Press `N` and type `明天 15:00-16:00 整理 Redis 缓存穿透笔记 p1 #面试 备注：带上那篇文章`. The date, time block, priority, tag and note become chips you can correct before saving. Numeric dates and clocks work in any language: `12/26 15:00-16:00 Sort Redis notes p1 #interview note: bring the article`.
+- **Capture from anywhere.** Press `Alt+Space` in any application, type a line, press Enter — no need to switch back to DSH. Switch the window to **Plan** and type a goal, and the plan generator starts drafting in the background with its progress shown right there.
 - **Move things by dragging.** Drop a todo on another day in the calendar to reschedule it, or on the undated tray to clear its time. One click pushes everything overdue to tomorrow.
 - **Break a goal into steps.** Create a plan with a deadline and timed steps — or type the goal into the bar at the top of the **Plans** tab and let the plan generator research and draft it in a background conversation. It asks only the questions that change the plan, and nothing is written until you confirm the preview.
 - **Let the agent manage the list.** In any conversation, ask: *"Add a plan to ship the plugin within a week, one step per day"* or *"What did I get done this week?"* The `plan` tool (30 actions) reads and writes the same list, and every change appears in the panel instantly.
 - **Get reminded on time.** Reminders are scheduled by the DSH Host, so they fire while the window is closed: a banner in the panel and, with the optional companion, a desktop card with Done / Snooze / Postpone.
-- **Repeat, review, capture anywhere.** Recurring todos (daily / weekly / every N days / monthly), a Monday weekly review with week / month / year statistics, and an optional `Alt+Space` quick-capture window.
+- **Repeat and review.** Recurring todos (daily / weekly / every N days / monthly), a Monday weekly review with week / month / year statistics.
 
 ## Quick start
 
 1. **Install** it: `dsh plugin add dsh-plan-assistant`, or from the plugin market (see [Install](#install)).
 2. **Open** it: click **Plan** in the left sidebar.
 3. **Add** a task: press `N`, type a line, press Enter. Press `?` to see every shortcut. The keys work as soon as the panel is open or clicked — no need to click a button first.
+4. **Capture anywhere**: press `Alt+Space` in any application, type a line, press Enter. This needs the companion, a one-time install (see [Install](#install)).
+
+## Capture from anywhere with `Alt+Space`
+
+No need to switch back to DSH: in any application, press `Alt+Space` and a small always-on-top window opens at the centre of the screen your cursor is on, with the input already focused.
+
+- **Add a todo.** Type a line such as `12/26 15:00-16:00 Sort Redis notes p1 #interview`. The date, time, priority and tag are parsed into chips you can remove one by one; press Enter to save.
+- **Draft a plan.** Switch to **Plan**, type a goal such as `prepare the year-end review in two weeks`, press Enter. The plan generator starts working in a background conversation and the window shows live which stage it is on (Understand → Research → Decide → Draft → Preview → Write); when a question is waiting or the draft is ready, **Answer** or **Review draft** takes you to the panel. As in the panel, nothing is written before you confirm the preview.
+
+Below the input is a compact **Today**: the overdue card, pinned items, the quadrant or timeline layout and the folded done line. The window, the panel and the agent share one list, so what you capture here shows up in the panel at once.
+
+The window hides when it loses focus (the pin icon keeps it open), closes on `Esc`, moves by dragging its top bar, is exactly as tall as its content, and follows the system's light or dark mode. Set `hotkey` in the configuration to change the key; if another application owns it, the plugin never fights for it — pick another combination and restart DSH.
+
+> Quick capture needs the companion: after installing the plugin, run `npm install` once inside the package's `companion/` directory and restart DSH — see [Install](#install). Without it `Alt+Space` does nothing, and everything else works as usual.
 
 ## Install
 
@@ -48,10 +68,14 @@
 dsh plugin add dsh-plan-assistant
 ```
 
-Or search for "plan assistant" / "计划助手" on the dshmarket Discover page. More ways:
+Or search for "plan assistant" / "计划助手" on the dshmarket Discover page.
+
+**Turn on `Alt+Space` quick capture and the desktop notification cards (optional).** Both come from a small Electron companion that is installed separately, once: run `npm install` inside the installed package's `companion/` directory (`$DSH_HOME/profiles/<profile>/node_modules/dsh-plan-assistant/companion` — it downloads Electron, about 270 MB), then restart DSH. Without the companion everything else works, and reminders still show as panel banners.
+
+More ways to install:
 
 <details>
-<summary><strong>Market, agent, tarball, local directory, optional companion</strong></summary>
+<summary><strong>Market, agent, tarball, local directory</strong></summary>
 
 **From a plugin market.** Search for "plan assistant" or "计划助手" on the dshmarket Discover page (the [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) catalogue), then install it from its card.
 
@@ -60,8 +84,6 @@ Or search for "plan assistant" / "计划助手" on the dshmarket Discover page. 
 **From a tarball or a local directory.** Download the `.tgz` attached to a [GitHub Release](https://github.com/Teletes/dsh-plan-assistant/releases), or run `npm pack`, then install it through `plugin_manager` `install_bundle` with the tarball path as the target, or use **Plugins › Add plugin** for a local directory.
 
 A release published less than 24 hours ago may not resolve yet; name the version explicitly, for example `dsh plugin add dsh-plan-assistant@1.6.0`.
-
-**Optional: quick capture and desktop notification cards.** The floating window and the notification cards need the Electron companion. Run `npm install` once inside the installed package's `companion/` directory (downloads Electron, about 270 MB), then restart DSH. Without it everything else works, and reminders still show as panel banners.
 
 </details>
 
@@ -127,11 +149,12 @@ npm test                            # node --test — 191 checks
 node testkit/stats-render-smoke.mjs # renders the Stats tab's views
 node testkit/quick-smoke.mjs        # quick-capture window with the real companion and a fake Host
 node testkit/toast-smoke.mjs        # reminder notification cards
-companion\node_modules\electron\dist\electron.exe testkit\kbd-focus-smoke.cjs   # the shortcuts' focus mechanics in a real browser
 python testkit/readme-shots.py tour # refresh the README screenshots from the running app
+node testkit/quick-shot.mjs         # refresh the two quick-capture README screenshots
+companion\node_modules\electron\dist\electron.exe testkit\kbd-focus-smoke.cjs   # the shortcuts' focus mechanics in a real browser
 ```
 
-The two companion smoke tests and the keyboard focus smoke need the Electron binary from `companion/` (the `npm install` above).
+The two companion smoke tests, the keyboard focus smoke and the quick-capture screenshot script need the Electron binary from `companion/` (the `npm install` above).
 
 ## License
 

@@ -198,6 +198,9 @@ try {
   check('the window shows the generation alone: title, stage rail, the live block, no Today list', startView.block && !startView.list && /插件开发上线/.test(startView.title ?? '') && started && /启动生成器|Starting/.test(startView.head ?? '') && /调研|Research/.test(startView.stage ?? '') && /预览|preview/.test(startView.note ?? ''), JSON.stringify(startView))
   // Research reports a fact and a finished tool call; the trail shows the line it said before.
   Object.assign(generations[0], {
+    // Started two minutes ago, so the elapsed clock below has something to count.
+    createdAt: Date.now() - 125000,
+    lastActivityAt: Date.now() - 1000,
     facts: [{ id: 'f1', text: '现有计划有三步', kind: 'ok', at: Date.now() }],
     activity: [
       { at: Date.now() - 4000, kind: 'say', text: '先看现有计划。' },
@@ -213,7 +216,7 @@ try {
     }
     return null
   })()
-  check('research shows the running tool call, the trail, the fact count and the clock', researchView !== null && researchView.glyph === '⟳' && researchView.rows.length === 1 && /先看现有计划/.test(researchView.rows[0]) && /调研|Research/.test(researchView.stage ?? '') && /1 条事实|1 fact/.test(researchView.hint ?? '') && /\d+:\d\d$/.test(researchView.clock ?? ''), JSON.stringify(researchView))
+  check('research shows the running tool call, the trail, the fact count and the clock', researchView !== null && researchView.glyph === '⟳' && researchView.rows.length === 1 && /先看现有计划/.test(researchView.rows[0]) && /调研|Research/.test(researchView.stage ?? '') && /1 条事实|1 fact/.test(researchView.hint ?? '') && /已进行 2:0\d$|2:0\d elapsed$/.test(researchView.clock ?? ''), JSON.stringify(researchView))
   // The answers are in, so research is already the drafting: a model call streams the draft.
   Object.assign(generations[0], {
     status: 'drafting', answeredAt: Date.now() - 3000, lastActivityAt: Date.now(),
