@@ -2,11 +2,11 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.6.2] - 2026-12-22
 
 ### Added
 
-- The README now presents the `Alt+Space` quick-capture window as a feature of its own — two screenshots (`docs/screenshots/quick-capture.png`, `quick-plan.png`, captured by `testkit/quick-shot.mjs`), a dedicated section, a quick-start step, and the companion's one-time `npm install` moved out of the folded install notes. Both screenshots are declared in `screenshots.json`, which is part of the npm tarball now.
+- The README now presents the `Alt+Space` quick-capture window as a feature of its own — two screenshots (`docs/screenshots/quick-capture.png`, `quick-plan.png`, captured by `testkit/quick-shot.mjs`), a dedicated section, a quick-start step, and the companion's one-time `npm install` moved out of the folded install notes. `screenshots.json` declares both for plugin storefronts (eight images, the list's maximum, so the composite hero image is no longer declared) and is part of the npm tarball now.
 
 ### Fixed
 
@@ -64,5 +64,7 @@ First public release as the npm package `dsh-plan-assistant`. Development versio
 - The `plan` tool's declared output schema omitted the schema v12 `firstDue` and `postponeCount` fields, so the DSH tool executor refused every result that carried items (`add`, `list`, `today`, …) as invalid output. Both fields are declared now, and a test validates every action's result against the declared schema.
 - A batch `add` with `items[]` now joins the caller's top-level `planId` when an item names no plan of its own, so "add a plan, then add its steps" works in one write.
 
+[1.6.2]: https://github.com/Teletes/dsh-plan-assistant/releases/tag/v1.6.2
+[1.6.1]: https://github.com/Teletes/dsh-plan-assistant/releases/tag/v1.6.1
 [1.6.0]: https://github.com/Teletes/dsh-plan-assistant/releases/tag/v1.6.0
 [1.5.0]: https://github.com/Teletes/dsh-plan-assistant/releases/tag/v1.5.0

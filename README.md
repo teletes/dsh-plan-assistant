@@ -83,7 +83,7 @@ More ways to install:
 
 **From a tarball or a local directory.** Download the `.tgz` attached to a [GitHub Release](https://github.com/Teletes/dsh-plan-assistant/releases), or run `npm pack`, then install it through `plugin_manager` `install_bundle` with the tarball path as the target, or use **Plugins › Add plugin** for a local directory.
 
-A release published less than 24 hours ago may not resolve yet; name the version explicitly, for example `dsh plugin add dsh-plan-assistant@1.6.0`.
+A release published less than 24 hours ago may not resolve yet; name the version explicitly, for example `dsh plugin add dsh-plan-assistant@1.6.2`.
 
 </details>
 
