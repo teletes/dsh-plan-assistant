@@ -116,7 +116,16 @@ export function launchCompanion(command, env, spawn = spawnProcess) {
  */
 export function channelEndpoint(platform = process.platform) {
   const id = randomUUID()
-  return platform === 'win32' ? '\\\\.\\pipe\\plan-assistant-quick-' + id : path.join(os.tmpdir(), 'plan-assistant-quick-' + id + '.sock')
+  if (platform === 'win32') return '\\\\.\\pipe\\plan-assistant-quick-' + id
+  const name = 'plan-assistant-quick-' + id + '.sock'
+  const preferred = path.join(os.tmpdir(), name)
+  // A Unix socket must fit sockaddr_un's sun_path (104 bytes on macOS), and
+  // a deep per-user TMPDIR (`/var/folders/…`) spends about 50 of them; Node
+  // binds an over-long path by silently truncating it, so the companion
+  // would connect to a socket the Host never bound. When the usual endpoint
+  // would not fit, the socket falls back to /tmp, which every Unix host
+  // keeps short.
+  return preferred.length <= 100 ? preferred : path.join('/tmp', name)
 }
 
 /**
